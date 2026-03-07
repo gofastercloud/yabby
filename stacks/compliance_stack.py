@@ -105,12 +105,13 @@ class ComplianceStack(Stack):
             role_arn=config_role.role_arn,
             recording_group=config.CfnConfigurationRecorder.RecordingGroupProperty(
                 all_supported=False,
-                include_global_resource_types=True,
+                include_global_resource_types=False,
                 resource_types=[
                     "AWS::EC2::Instance",
                     "AWS::EC2::SecurityGroup",
                     "AWS::IAM::Role",
                     "AWS::IAM::Policy",
+                    "AWS::IAM::User",
                     "AWS::S3::Bucket",
                     "AWS::Lambda::Function",
                     "AWS::ElasticLoadBalancingV2::LoadBalancer",
