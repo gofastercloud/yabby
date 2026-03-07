@@ -85,9 +85,19 @@ ROOT = Path(__file__).resolve().parent
 CDK_JSON_PATH = ROOT / "cdk.json"
 
 REQUIRED_REGION = "ap-southeast-2"
-ACCOUNT_ID = "603273546445"
 LOG_BUCKET_PREFIX = "openclaw-logs"
-LOG_BUCKET_NAME = f"{LOG_BUCKET_PREFIX}-{ACCOUNT_ID}"
+
+
+def _get_account_id() -> str:
+    """Read account ID from cdk.json context."""
+    if CDK_JSON_PATH.exists():
+        with open(CDK_JSON_PATH) as f:
+            ctx = json.load(f).get("context", {})
+            if ctx.get("account_id"):
+                return ctx["account_id"]
+    raise RuntimeError(
+        "Cannot determine account ID. Ensure cdk.json exists with context.account_id."
+    )
 
 # Destruction order: leaf stacks first, foundation last.
 STACK_DESTRUCTION_ORDER = [
@@ -105,11 +115,11 @@ SECRETS_PATHS = [
     "/openclaw/owner/email",
     "/openclaw/owner/mobile",
     "/openclaw/cognito/google-client-secret",
-    "/openclaw/cognito/apple-client-secret",
     "/openclaw/slack/bot-token",
     "/openclaw/gmail/imap-password",
     "/openclaw/caldav/credentials",
     "/openclaw/gdrive/oauth-token",
+    "/openclaw/telegram/bot-token",
 ]
 
 
@@ -145,12 +155,12 @@ def load_cdk_context() -> dict:
     return {}
 
 
-def build_manifest(sm_client) -> dict:
+def build_manifest(sm_client, account_id: str) -> dict:
     """Build the teardown manifest (no secret values, only ARNs + metadata)."""
     timestamp = datetime.now(timezone.utc).isoformat()
     return {
         "teardown_timestamp": timestamp,
-        "account_id": ACCOUNT_ID,
+        "account_id": account_id,
         "region": REQUIRED_REGION,
         "stacks_to_destroy": STACK_DESTRUCTION_ORDER,
         "secrets_manager_arns": collect_secret_arns(sm_client),
@@ -158,7 +168,7 @@ def build_manifest(sm_client) -> dict:
     }
 
 
-def upload_manifest(s3_client, manifest: dict) -> str:
+def upload_manifest(s3_client, manifest: dict, log_bucket_name: str) -> str:
     """Upload manifest JSON to the S3 log bucket. Returns the S3 URI."""
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     key = f"teardown-snapshots/{timestamp}/manifest.json"
@@ -166,12 +176,12 @@ def upload_manifest(s3_client, manifest: dict) -> str:
 
     try:
         s3_client.put_object(
-            Bucket=LOG_BUCKET_NAME,
+            Bucket=log_bucket_name,
             Key=key,
             Body=body.encode("utf-8"),
             ContentType="application/json",
         )
-        s3_uri = f"s3://{LOG_BUCKET_NAME}/{key}"
+        s3_uri = f"s3://{log_bucket_name}/{key}"
         ok(f"Manifest uploaded: {s3_uri}")
         return s3_uri
     except Exception as exc:
@@ -230,13 +240,13 @@ def delete_secrets(sm_client) -> int:
     return deleted
 
 
-def empty_and_delete_bucket(s3_client, s3_resource) -> bool:
+def empty_and_delete_bucket(s3_client, s3_resource, log_bucket_name: str) -> bool:
     """Empty and delete the S3 log bucket. Returns True on success."""
     subheading("Deleting S3 Log Bucket")
-    print(f"  Emptying bucket {BOLD}{LOG_BUCKET_NAME}{RESET}...")
+    print(f"  Emptying bucket {BOLD}{log_bucket_name}{RESET}...")
 
     try:
-        bucket = s3_resource.Bucket(LOG_BUCKET_NAME)
+        bucket = s3_resource.Bucket(log_bucket_name)
         # Delete all object versions (handles versioned buckets)
         try:
             versions = bucket.object_versions.all()
@@ -268,12 +278,12 @@ def empty_and_delete_bucket(s3_client, s3_resource) -> bool:
                 ok(f"Deleted {obj_count} objects")
 
         # Delete the bucket itself
-        s3_client.delete_bucket(Bucket=LOG_BUCKET_NAME)
-        ok(f"Deleted bucket: {LOG_BUCKET_NAME}")
+        s3_client.delete_bucket(Bucket=log_bucket_name)
+        ok(f"Deleted bucket: {log_bucket_name}")
         return True
 
     except s3_client.exceptions.NoSuchBucket:
-        warn(f"Bucket {LOG_BUCKET_NAME} does not exist (already deleted)")
+        warn(f"Bucket {log_bucket_name} does not exist (already deleted)")
         return True
     except Exception as exc:
         fail(f"Could not delete bucket: {exc}")
@@ -289,6 +299,7 @@ def print_summary(
     full: bool,
     secrets_deleted: int,
     bucket_deleted: bool,
+    log_bucket_name: str,
 ) -> None:
     heading("Teardown Summary")
 
@@ -310,12 +321,12 @@ def print_summary(
         else:
             warn("Secrets Manager: no entries were deleted")
         if bucket_deleted:
-            ok(f"S3 bucket {LOG_BUCKET_NAME}: deleted")
+            ok(f"S3 bucket {log_bucket_name}: deleted")
         else:
-            fail(f"S3 bucket {LOG_BUCKET_NAME}: could not be deleted")
+            fail(f"S3 bucket {log_bucket_name}: could not be deleted")
     else:
         warn(
-            f"S3 log bucket {BOLD}{LOG_BUCKET_NAME}{RESET} "
+            f"S3 log bucket {BOLD}{log_bucket_name}{RESET} "
             f"{YELLOW}preserved{RESET} (RemovalPolicy.RETAIN)"
         )
         warn(
@@ -359,10 +370,14 @@ def main() -> None:
             "    uv pip install boto3"
         )
 
+    # --- Resolve account ID and bucket name ---
+    account_id = _get_account_id()
+    log_bucket_name = f"{LOG_BUCKET_PREFIX}-{account_id}"
+
     # --- Confirmation ---
     print(
         f"  {RED}{BOLD}WARNING:{RESET} This will destroy ALL OpenDeclawed "
-        f"CDK stacks in account {ACCOUNT_ID}."
+        f"CDK stacks in account {account_id}."
     )
     if args.full:
         print(
@@ -388,8 +403,8 @@ def main() -> None:
 
     # --- Export snapshot ---
     heading("Exporting Config Snapshot")
-    manifest = build_manifest(sm_client)
-    upload_manifest(s3_client, manifest)
+    manifest = build_manifest(sm_client, account_id)
+    upload_manifest(s3_client, manifest, log_bucket_name)
 
     # --- Destroy stacks ---
     heading("Destroying Stacks")
@@ -417,10 +432,10 @@ def main() -> None:
         secrets_deleted = delete_secrets(sm_client)
 
         s3_resource = session.resource("s3")
-        bucket_deleted = empty_and_delete_bucket(s3_client, s3_resource)
+        bucket_deleted = empty_and_delete_bucket(s3_client, s3_resource, log_bucket_name)
 
     # --- Summary ---
-    print_summary(destroyed, failed, args.full, secrets_deleted, bucket_deleted)
+    print_summary(destroyed, failed, args.full, secrets_deleted, bucket_deleted, log_bucket_name)
 
 
 if __name__ == "__main__":

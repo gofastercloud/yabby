@@ -124,12 +124,9 @@ class SecurityStack(Stack):
                     "logs:CreateLogStream",
                     "logs:PutLogEvents",
                 ],
-                resources=["*"],
-                conditions={
-                    "StringEquals": {
-                        "aws:RequestedRegion": self.region,
-                    }
-                },
+                resources=[
+                    f"arn:aws:logs:{self.region}:{self.account}:log-group:/openclaw/*",
+                ],
             )
         )
 
@@ -155,7 +152,6 @@ class SecurityStack(Stack):
             self,
             "InstanceProfile",
             role=self.instance_role,
-            instance_profile_name=f"OpenDeclawed-InstanceProfile-{self.region}",
         )
 
         # ---------------------------------------------------------------------
@@ -174,11 +170,14 @@ class SecurityStack(Stack):
         # ---------------------------------------------------------------------
         # SNS Topic -- security alerts
         # ---------------------------------------------------------------------
+        sns_key = kms.Alias.from_alias_name(self, "SnsKey", "alias/aws/sns")
+
         self.sns_topic = sns.Topic(
             self,
             "SecurityAlertsTopic",
             topic_name="openclaw-security-alerts",
             display_name="OpenDeclawed Security Alerts",
+            master_key=sns_key,
         )
         self.sns_topic.apply_removal_policy(cdk.RemovalPolicy.RETAIN)
 
@@ -198,6 +197,7 @@ class SecurityStack(Stack):
             self,
             "Detector",
             enable=True,
+            finding_publishing_frequency="FIFTEEN_MINUTES",
         )
 
         # EventBridge rule -- GuardDuty findings -> SNS
@@ -244,7 +244,7 @@ class SecurityStack(Stack):
                     "s3KeyPrefix": "ssm-sessions",
                     "s3EncryptionEnabled": True,
                     "cloudWatchLogGroupName": ssm_session_log_group.log_group_name,
-                    "cloudWatchEncryptionEnabled": False,
+                    "cloudWatchEncryptionEnabled": True,
                     "cloudWatchStreamingEnabled": True,
                     "idleSessionTimeout": "20",
                     "maxSessionDuration": "60",
@@ -367,5 +367,4 @@ class SecurityStack(Stack):
         # ---------------------------------------------------------------------
         # Tags
         # ---------------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Security")

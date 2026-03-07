@@ -62,7 +62,6 @@ class BackupStack(Stack):
         vault = backup.BackupVault(
             self,
             "BackupVault",
-            backup_vault_name="openclaw-vault",
             encryption_key=backup_key,
             removal_policy=cdk.RemovalPolicy.RETAIN,
             notification_topic=sns_topic,
@@ -91,7 +90,6 @@ class BackupStack(Stack):
         plan = backup.BackupPlan(
             self,
             "BackupPlan",
-            backup_plan_name="openclaw-backup-plan",
         )
 
         # Daily rule -- 2:00 AM AEST = 15:00 UTC (previous day)
@@ -151,5 +149,4 @@ class BackupStack(Stack):
         # -----------------------------------------------------------------
         # Tags
         # -----------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Backup")

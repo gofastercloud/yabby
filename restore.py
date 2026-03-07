@@ -84,9 +84,19 @@ ROOT = Path(__file__).resolve().parent
 CDK_JSON_PATH = ROOT / "cdk.json"
 
 REQUIRED_REGION = "ap-southeast-2"
-ACCOUNT_ID = "603273546445"
 LOG_BUCKET_PREFIX = "openclaw-logs"
-LOG_BUCKET_NAME = f"{LOG_BUCKET_PREFIX}-{ACCOUNT_ID}"
+
+
+def _get_account_id() -> str:
+    """Read account ID from cdk.json context."""
+    if CDK_JSON_PATH.exists():
+        with open(CDK_JSON_PATH) as f:
+            ctx = json.load(f).get("context", {})
+            if ctx.get("account_id"):
+                return ctx["account_id"]
+    raise RuntimeError(
+        "Cannot determine account ID. Ensure cdk.json exists with context.account_id."
+    )
 
 # Secrets that setup.py creates, keyed by their SM path.
 # The value is a human-readable label used in prompts.
@@ -103,11 +113,6 @@ SECRETS_INFO = {
     },
     "/openclaw/cognito/google-client-secret": {
         "label": "Google OAuth Client Secret",
-        "validator": "nonempty",
-        "secret_input": True,
-    },
-    "/openclaw/cognito/apple-client-secret": {
-        "label": "Apple Sign In private key (PEM)",
         "validator": "nonempty",
         "secret_input": True,
     },
@@ -129,6 +134,11 @@ SECRETS_INFO = {
     "/openclaw/gdrive/oauth-token": {
         "label": "Google Drive OAuth token (JSON)",
         "validator": "json",
+        "secret_input": True,
+    },
+    "/openclaw/telegram/bot-token": {
+        "label": "Telegram bot token (from @BotFather)",
+        "validator": "nonempty",
         "secret_input": True,
     },
 }
@@ -328,13 +338,13 @@ def discover_secrets(sm_client) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 # Discovery: S3 teardown snapshots
 # ---------------------------------------------------------------------------
-def discover_snapshots(s3_client) -> list[dict]:
+def discover_snapshots(s3_client, log_bucket_name: str) -> list[dict]:
     """List available teardown snapshots in S3. Returns list sorted newest first."""
     snapshots = []
     try:
         paginator = s3_client.get_paginator("list_objects_v2")
         for page in paginator.paginate(
-            Bucket=LOG_BUCKET_NAME,
+            Bucket=log_bucket_name,
             Prefix="teardown-snapshots/",
         ):
             for obj in page.get("Contents", []):
@@ -346,7 +356,7 @@ def discover_snapshots(s3_client) -> list[dict]:
                         "size": obj["Size"],
                     })
     except s3_client.exceptions.NoSuchBucket:
-        warn(f"S3 bucket {LOG_BUCKET_NAME} does not exist")
+        warn(f"S3 bucket {log_bucket_name} does not exist")
         return []
     except Exception as exc:
         warn(f"Could not list S3 snapshots: {exc}")
@@ -357,10 +367,10 @@ def discover_snapshots(s3_client) -> list[dict]:
     return snapshots
 
 
-def load_snapshot(s3_client, key: str) -> dict | None:
+def load_snapshot(s3_client, key: str, log_bucket_name: str) -> dict | None:
     """Download and parse a snapshot manifest from S3."""
     try:
-        resp = s3_client.get_object(Bucket=LOG_BUCKET_NAME, Key=key)
+        resp = s3_client.get_object(Bucket=log_bucket_name, Key=key)
         body = resp["Body"].read().decode("utf-8")
         return json.loads(body)
     except Exception as exc:
@@ -632,6 +642,10 @@ def main() -> None:
     sm_client = session.client("secretsmanager")
     s3_client = session.client("s3")
 
+    # --- Resolve account ID and bucket name ---
+    account_id = _get_account_id()
+    log_bucket_name = f"{LOG_BUCKET_PREFIX}-{account_id}"
+
     # --- Step 1: Discover existing secrets ---
     heading("Step 1: Discovering Existing Secrets")
     secrets = discover_secrets(sm_client)
@@ -658,7 +672,7 @@ def main() -> None:
     # --- Step 2: Check for S3 teardown snapshots ---
     heading("Step 2: Checking for Teardown Snapshots")
     snapshot_context = None
-    snapshots = discover_snapshots(s3_client)
+    snapshots = discover_snapshots(s3_client, log_bucket_name)
 
     if snapshots:
         ok(f"Found {len(snapshots)} teardown snapshot(s)")
@@ -673,7 +687,7 @@ def main() -> None:
         print(f"  Date: {ts_str}")
 
         if confirm("Restore from this snapshot?"):
-            manifest = load_snapshot(s3_client, latest["key"])
+            manifest = load_snapshot(s3_client, latest["key"], log_bucket_name)
             if manifest:
                 ok("Snapshot loaded successfully")
                 snapshot_context = manifest.get("cdk_context", {})

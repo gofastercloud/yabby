@@ -17,7 +17,10 @@ from aws_cdk import (
     aws_elasticloadbalancingv2_actions as elbv2_actions,
     aws_lambda as _lambda,
     aws_iam as iam,
+    aws_logs as logs,
+    aws_kms as kms,
     aws_route53 as route53,
+    aws_s3 as s3,
     aws_secretsmanager as secretsmanager,
     aws_sns as sns,
 )
@@ -36,6 +39,7 @@ class AuthStack(Stack):
         alb_sg: ec2.ISecurityGroup,
         hosted_zone: route53.IHostedZone,
         target_group: elbv2.IApplicationTargetGroup,
+        log_bucket: s3.IBucket,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -57,14 +61,18 @@ class AuthStack(Stack):
             domain_name=domain_fqdn,
             validation=acm.CertificateValidation.from_dns(hosted_zone),
         )
+        certificate.apply_removal_policy(cdk.RemovalPolicy.RETAIN)
 
         # -----------------------------------------------------------------
         # SNS Topic -- login alert notifications
         # -----------------------------------------------------------------
+        sns_key = kms.Alias.from_alias_name(self, "SnsKey", "alias/aws/sns")
+
         login_alert_topic = sns.Topic(
             self,
             "LoginAlertTopic",
             display_name="OpenDeclawed Unauthorized Login Alerts",
+            master_key=sns_key,
         )
 
         # -----------------------------------------------------------------
@@ -132,6 +140,10 @@ class AuthStack(Stack):
         user_pool_client = self.user_pool.add_client(
             "AlbClient",
             generate_secret=True,
+            supported_identity_providers=[
+                cognito.UserPoolClientIdentityProvider.GOOGLE,
+                cognito.UserPoolClientIdentityProvider.COGNITO,
+            ],
             o_auth=cognito.OAuthSettings(
                 flows=cognito.OAuthFlows(authorization_code_grant=True),
                 scopes=[
@@ -143,13 +155,6 @@ class AuthStack(Stack):
             ),
             access_token_validity=Duration.hours(1),
             refresh_token_validity=Duration.minutes(1440),
-        )
-
-        # L1 escape hatch: set SupportedIdentityProviders
-        cfn_client = user_pool_client.node.default_child
-        cfn_client.add_property_override(
-            "SupportedIdentityProviders",
-            ["Google", "COGNITO"],
         )
 
         # Ensure providers are created before the client references them
@@ -170,6 +175,7 @@ class AuthStack(Stack):
             },
             timeout=Duration.seconds(10),
             memory_size=128,
+            log_retention=logs.RetentionDays.THREE_MONTHS,
         )
 
         owner_email_secret.grant_read(post_auth_fn)
@@ -190,6 +196,8 @@ class AuthStack(Stack):
             security_group=alb_sg,
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PUBLIC),
         )
+
+        self.alb.log_access_logs(log_bucket, prefix="alb-access-logs")
 
         # -----------------------------------------------------------------
         # Listeners
@@ -221,5 +229,4 @@ class AuthStack(Stack):
         # -----------------------------------------------------------------
         # Tags
         # -----------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Auth")

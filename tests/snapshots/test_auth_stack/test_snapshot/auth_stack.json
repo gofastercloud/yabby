@@ -1,0 +1,566 @@
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>"
+    }
+  },
+  "Resources": {
+    "Alb16C2F182": {
+      "Properties": {
+        "LoadBalancerAttributes": [
+          {
+            "Key": "deletion_protection.enabled",
+            "Value": "false"
+          },
+          {
+            "Key": "access_logs.s3.enabled",
+            "Value": "true"
+          },
+          {
+            "Key": "access_logs.s3.bucket",
+            "Value": {
+              "Fn::ImportValue": "TestFoundation:ExportsOutputRefLogBucketCC3B17E818DCEC53"
+            }
+          },
+          {
+            "Key": "access_logs.s3.prefix",
+            "Value": "alb-access-logs"
+          }
+        ],
+        "Scheme": "internet-facing",
+        "SecurityGroups": [
+          {
+            "Fn::ImportValue": "TestSecurity:ExportsOutputFnGetAttAlbSg1155C1BEGroupIdF2A72E65"
+          }
+        ],
+        "Subnets": [
+          {
+            "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpcPublicSubnet1Subnet5C2D37C4FFA2B456"
+          },
+          {
+            "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpcPublicSubnet2Subnet691E08A351552740"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ],
+        "Type": "application"
+      },
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer"
+    },
+    "AlbHttpListener00C8B33E": {
+      "Properties": {
+        "DefaultActions": [
+          {
+            "RedirectConfig": {
+              "Port": "443",
+              "Protocol": "HTTPS",
+              "StatusCode": "HTTP_301"
+            },
+            "Type": "redirect"
+          }
+        ],
+        "LoadBalancerArn": {
+          "Ref": "Alb16C2F182"
+        },
+        "Port": 80,
+        "Protocol": "HTTP"
+      },
+      "Type": "AWS::ElasticLoadBalancingV2::Listener"
+    },
+    "AlbHttpsListener2ADA614F": {
+      "Properties": {
+        "Certificates": [
+          {
+            "CertificateArn": {
+              "Ref": "Certificate4E7ABB08"
+            }
+          }
+        ],
+        "DefaultActions": [
+          {
+            "AuthenticateCognitoConfig": {
+              "UserPoolArn": {
+                "Fn::GetAtt": [
+                  "UserPool6BA7E5F2",
+                  "Arn"
+                ]
+              },
+              "UserPoolClientId": {
+                "Ref": "UserPoolAlbClientB3DD3EBF"
+              },
+              "UserPoolDomain": {
+                "Ref": "UserPoolCognitoDomainD6C7F9FA"
+              }
+            },
+            "Order": 1,
+            "Type": "authenticate-cognito"
+          },
+          {
+            "Order": 2,
+            "TargetGroupArn": {
+              "Fn::ImportValue": "TestCompute:ExportsOutputRefTargetGroup3D7CD9B851D89F1E"
+            },
+            "Type": "forward"
+          }
+        ],
+        "LoadBalancerArn": {
+          "Ref": "Alb16C2F182"
+        },
+        "Port": 443,
+        "Protocol": "HTTPS"
+      },
+      "Type": "AWS::ElasticLoadBalancingV2::Listener"
+    },
+    "Certificate4E7ABB08": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "DomainName": "claw.example.com",
+        "DomainValidationOptions": [
+          {
+            "DomainName": "claw.example.com",
+            "HostedZoneId": {
+              "Fn::ImportValue": "TestFoundation:ExportsOutputRefHostedZoneDB99F8662BBAE844"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "TestAuth/Certificate"
+          },
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ],
+        "ValidationMethod": "DNS"
+      },
+      "Type": "AWS::CertificateManager::Certificate",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "GoogleProvider566D8493": {
+      "Properties": {
+        "AttributeMapping": {
+          "email": "email",
+          "name": "name"
+        },
+        "ProviderDetails": {
+          "authorize_scopes": "email profile",
+          "client_id": "test-google-client-id.apps.googleusercontent.com",
+          "client_secret": "{{resolve:secretsmanager:/openclaw/cognito/google-client-secret:SecretString:::}}"
+        },
+        "ProviderName": "Google",
+        "ProviderType": "Google",
+        "UserPoolId": {
+          "Ref": "UserPool6BA7E5F2"
+        }
+      },
+      "Type": "AWS::Cognito::UserPoolIdentityProvider"
+    },
+    "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A": {
+      "DependsOn": [
+        "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB",
+        "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+      ],
+      "Properties": {
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-123456789012-ap-southeast-2",
+          "S3Key": "2819175352ad1ce0dae768e83fc328fb70fb5f10b4a8ff0ccbcb791f02b0716d.zip"
+        },
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB",
+            "Arn"
+          ]
+        },
+        "Runtime": "nodejs22.x",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ],
+        "Timeout": 900
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition"
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+              ]
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "logs:PutRetentionPolicy",
+                "logs:DeleteRetentionPolicy"
+              ],
+              "Effect": "Allow",
+              "Resource": "*"
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "PolicyName": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB",
+        "Roles": [
+          {
+            "Ref": "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Policy"
+    },
+    "LoginAlertTopic7F6BE31C": {
+      "Properties": {
+        "DisplayName": "OpenDeclawed Unauthorized Login Alerts",
+        "KmsMasterKeyId": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition"
+              },
+              ":kms:ap-southeast-2:123456789012:alias/aws/sns"
+            ]
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ]
+      },
+      "Type": "AWS::SNS::Topic"
+    },
+    "PostAuthFunction9544B230": {
+      "DependsOn": [
+        "PostAuthFunctionServiceRoleDefaultPolicyF06DE782",
+        "PostAuthFunctionServiceRole12090938"
+      ],
+      "Properties": {
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-123456789012-ap-southeast-2",
+          "S3Key": "048f463289f5dd7f3debbc3c5ad0440b2b27144062dbc1a0baa03b29eadba458.zip"
+        },
+        "Environment": {
+          "Variables": {
+            "OWNER_EMAIL_SECRET": "/openclaw/owner/email",
+            "SNS_TOPIC_ARN": {
+              "Ref": "LoginAlertTopic7F6BE31C"
+            }
+          }
+        },
+        "Handler": "index.handler",
+        "MemorySize": 128,
+        "Role": {
+          "Fn::GetAtt": [
+            "PostAuthFunctionServiceRole12090938",
+            "Arn"
+          ]
+        },
+        "Runtime": "python3.12",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ],
+        "Timeout": 10
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "PostAuthFunctionLogRetention850FB7AC": {
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Join": [
+            "",
+            [
+              "/aws/lambda/",
+              {
+                "Ref": "PostAuthFunction9544B230"
+              }
+            ]
+          ]
+        },
+        "RetentionInDays": 90,
+        "ServiceToken": {
+          "Fn::GetAtt": [
+            "LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A",
+            "Arn"
+          ]
+        }
+      },
+      "Type": "Custom::LogRetention"
+    },
+    "PostAuthFunctionServiceRole12090938": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition"
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+              ]
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Auth"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "PostAuthFunctionServiceRoleDefaultPolicyF06DE782": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "secretsmanager:GetSecretValue",
+                "secretsmanager:DescribeSecret"
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition"
+                    },
+                    ":secretsmanager:ap-southeast-2:123456789012:secret:/openclaw/owner/email-??????"
+                  ]
+                ]
+              }
+            },
+            {
+              "Action": "sns:Publish",
+              "Effect": "Allow",
+              "Resource": {
+                "Ref": "LoginAlertTopic7F6BE31C"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "PolicyName": "PostAuthFunctionServiceRoleDefaultPolicyF06DE782",
+        "Roles": [
+          {
+            "Ref": "PostAuthFunctionServiceRole12090938"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Policy"
+    },
+    "UserPool6BA7E5F2": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AccountRecoverySetting": {
+          "RecoveryMechanisms": [
+            {
+              "Name": "verified_email",
+              "Priority": 1
+            }
+          ]
+        },
+        "AdminCreateUserConfig": {
+          "AllowAdminCreateUserOnly": true
+        },
+        "AutoVerifiedAttributes": [
+          "email"
+        ],
+        "EmailVerificationMessage": "The verification code to your new account is {####}",
+        "EmailVerificationSubject": "Verify your new account",
+        "EnabledMfas": [
+          "SOFTWARE_TOKEN_MFA"
+        ],
+        "LambdaConfig": {
+          "PostAuthentication": {
+            "Fn::GetAtt": [
+              "PostAuthFunction9544B230",
+              "Arn"
+            ]
+          }
+        },
+        "MfaConfiguration": "ON",
+        "Policies": {
+          "PasswordPolicy": {
+            "MinimumLength": 12,
+            "RequireLowercase": true,
+            "RequireNumbers": true,
+            "RequireSymbols": true,
+            "RequireUppercase": true
+          }
+        },
+        "SmsVerificationMessage": "The verification code to your new account is {####}",
+        "UserPoolName": "OpenDeclawed-UserPool",
+        "UserPoolTags": {
+          "Stack": "Auth"
+        },
+        "UsernameAttributes": [
+          "email"
+        ],
+        "VerificationMessageTemplate": {
+          "DefaultEmailOption": "CONFIRM_WITH_CODE",
+          "EmailMessage": "The verification code to your new account is {####}",
+          "EmailSubject": "Verify your new account",
+          "SmsMessage": "The verification code to your new account is {####}"
+        }
+      },
+      "Type": "AWS::Cognito::UserPool",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "UserPoolAlbClientB3DD3EBF": {
+      "DependsOn": [
+        "GoogleProvider566D8493"
+      ],
+      "Properties": {
+        "AccessTokenValidity": 60,
+        "AllowedOAuthFlows": [
+          "code"
+        ],
+        "AllowedOAuthFlowsUserPoolClient": true,
+        "AllowedOAuthScopes": [
+          "openid",
+          "email",
+          "profile"
+        ],
+        "CallbackURLs": [
+          "https://claw.example.com/oauth2/idpresponse"
+        ],
+        "GenerateSecret": true,
+        "RefreshTokenValidity": 1440,
+        "SupportedIdentityProviders": [
+          "Google",
+          "COGNITO"
+        ],
+        "TokenValidityUnits": {
+          "AccessToken": "minutes",
+          "RefreshToken": "minutes"
+        },
+        "UserPoolId": {
+          "Ref": "UserPool6BA7E5F2"
+        }
+      },
+      "Type": "AWS::Cognito::UserPoolClient"
+    },
+    "UserPoolCognitoDomainD6C7F9FA": {
+      "Properties": {
+        "Domain": "openclaw-test",
+        "UserPoolId": {
+          "Ref": "UserPool6BA7E5F2"
+        }
+      },
+      "Type": "AWS::Cognito::UserPoolDomain"
+    },
+    "UserPoolPostAuthenticationCognito62FAB912": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PostAuthFunction9544B230",
+            "Arn"
+          ]
+        },
+        "Principal": "cognito-idp.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "UserPool6BA7E5F2",
+            "Arn"
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Permission"
+    }
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5"
+                  ],
+                  {
+                    "Ref": "BootstrapVersion"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+        }
+      ]
+    }
+  }
+}

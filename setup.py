@@ -84,10 +84,30 @@ CDK_JSON_PATH = ROOT / "cdk.json"
 CONFIG_YAML_PATH = ROOT / "config.yaml"
 
 REQUIRED_REGION = "ap-southeast-2"
-HOSTED_ZONE_NAME = "openclaw.gofaster.cloud"
-DOMAIN_FQDN = HOSTED_ZONE_NAME
 DEFAULT_BEDROCK_MODEL = "anthropic.claude-sonnet-4-6"
-ACCOUNT_ID = "784318225428"
+
+
+def _load_cdk_context() -> dict:
+    """Load context values from cdk.json if it exists."""
+    if CDK_JSON_PATH.exists():
+        with open(CDK_JSON_PATH) as f:
+            return json.load(f).get("context", {})
+    return {}
+
+
+def _get_account_id(session) -> str:
+    """Get account ID from cdk.json context, falling back to the current STS session."""
+    ctx = _load_cdk_context()
+    if ctx.get("account_id"):
+        return ctx["account_id"]
+    sts = session.client("sts")
+    return sts.get_caller_identity()["Account"]
+
+
+def _get_domain(key: str = "domain_fqdn", default: str = "claw.threatkrew.io") -> str:
+    """Get a domain value from cdk.json context."""
+    ctx = _load_cdk_context()
+    return ctx.get(key, default)
 
 SECRETS_MAP = {
     "/openclaw/owner/email": None,
@@ -166,10 +186,11 @@ def preflight_aws(session) -> dict:
         abort(f"AWS credentials invalid: {exc}")
 
     account = identity["Account"]
-    if account != ACCOUNT_ID:
-        warn(f"Account is {account} (expected {ACCOUNT_ID}) -- continuing")
+    expected_account = _load_cdk_context().get("account_id")
+    if expected_account and account != expected_account:
+        warn(f"Account is {account} (expected {expected_account}) -- continuing")
     else:
-        ok(f"Account ID matches: {account}")
+        ok(f"Account ID: {account}")
 
     if session.region_name != REQUIRED_REGION:
         abort(
@@ -189,9 +210,10 @@ def preflight_cdk_bootstrap(session):
         version = resp["Parameter"]["Value"]
         ok(f"CDK bootstrapped (version {version})")
     except ssm.exceptions.ParameterNotFound:
+        account = session.client("sts").get_caller_identity()["Account"]
         abort(
             "CDK is not bootstrapped in this account/region. Run:\n"
-            f"  cdk bootstrap aws://{ACCOUNT_ID}/{REQUIRED_REGION}"
+            f"  cdk bootstrap aws://{account}/{REQUIRED_REGION}"
         )
     except Exception as exc:
         abort(f"Could not check CDK bootstrap: {exc}")
@@ -228,8 +250,10 @@ def preflight_pnpm():
 
 def preflight_route53(session):
     subheading("Route53 Hosted Zone")
-    ok(f"Hosted zone {HOSTED_ZONE_NAME} will be created by CDK (FoundationStack)")
-    warn("After first deploy, delegate NS records from your parent DNS (gofaster.cloud)")
+    hosted_zone = _get_domain("hosted_zone_name")
+    ok(f"Hosted zone {hosted_zone} will be created by CDK (FoundationStack)")
+    parent_zone = ".".join(hosted_zone.split(".")[1:]) if "." in hosted_zone else hosted_zone
+    warn(f"After first deploy, delegate NS records from your parent DNS ({parent_zone})")
 
 
 def preflight_bedrock(session):
@@ -684,7 +708,8 @@ def store_all_secrets(session, data: dict) -> None:
 def print_manual_steps(sns_sandbox: bool, data: dict) -> None:
     heading("Manual Steps Required")
 
-    redirect_uri = f"https://{DOMAIN_FQDN}/oauth2/idpresponse"
+    domain_fqdn = _get_domain()
+    redirect_uri = f"https://{domain_fqdn}/oauth2/idpresponse"
 
     steps = [
         (

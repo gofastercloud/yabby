@@ -110,6 +110,4 @@ def handler(event, context):
         except Exception:
             logger.exception("Failed to publish SNS alert")
 
-    raise Exception(
-        f"Unauthorized: {login_email} is not the registered owner"
-    )
+    raise Exception("Authentication denied.")

@@ -55,21 +55,6 @@ class SecretsStack(Stack):
             secret.grant_read(instance_role)
 
         # -----------------------------------------------------------------
-        # Belt-and-suspenders: ensure Bedrock InvokeModel is granted
-        # -----------------------------------------------------------------
-        instance_role.add_to_policy(
-            iam.PolicyStatement(
-                sid="BedrockInvokeModel",
-                effect=iam.Effect.ALLOW,
-                actions=["bedrock:InvokeModel"],
-                resources=[
-                    f"arn:aws:bedrock:{self.region}::foundation-model/*",
-                ],
-            )
-        )
-
-        # -----------------------------------------------------------------
         # Tags
         # -----------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Secrets")

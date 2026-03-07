@@ -1,5 +1,6 @@
 # OpenDeclawed Configuration Template
-# Copy this to config.yaml and fill in your values.
+# Reference template documenting all configuration fields.
+# The actual deployment config lives in cdk.json context (populated by setup.py).
 # See also: secrets.example.yaml for sensitive credentials.
 
 # --- AWS ---

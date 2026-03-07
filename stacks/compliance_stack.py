@@ -53,12 +53,23 @@ class ComplianceStack(Stack):
         config_bucket = s3.Bucket(
             self,
             "ConfigBucket",
-            bucket_name=f"openclaw-config-{self.account}-{self.region}",
             versioned=True,
             encryption=s3.BucketEncryption.S3_MANAGED,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             removal_policy=cdk.RemovalPolicy.RETAIN,
             auto_delete_objects=False,
+            lifecycle_rules=[
+                s3.LifecycleRule(
+                    id="TransitionToIA",
+                    transitions=[
+                        s3.Transition(
+                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
+                            transition_after=cdk.Duration.days(90),
+                        ),
+                    ],
+                    expiration=cdk.Duration.days(365),
+                ),
+            ],
         )
 
         config_bucket.add_to_resource_policy(
@@ -93,8 +104,18 @@ class ComplianceStack(Stack):
             "ConfigRecorder",
             role_arn=config_role.role_arn,
             recording_group=config.CfnConfigurationRecorder.RecordingGroupProperty(
-                all_supported=True,
+                all_supported=False,
                 include_global_resource_types=True,
+                resource_types=[
+                    "AWS::EC2::Instance",
+                    "AWS::EC2::SecurityGroup",
+                    "AWS::IAM::Role",
+                    "AWS::IAM::Policy",
+                    "AWS::S3::Bucket",
+                    "AWS::Lambda::Function",
+                    "AWS::ElasticLoadBalancingV2::LoadBalancer",
+                    "AWS::SecretsManager::Secret",
+                ],
             ),
         )
 
@@ -173,5 +194,4 @@ class ComplianceStack(Stack):
         # -----------------------------------------------------------------
         # Tags
         # -----------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Compliance")

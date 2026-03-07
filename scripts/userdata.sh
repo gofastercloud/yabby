@@ -39,13 +39,28 @@ systemctl enable --now docker
 # ---------------------------------------------------------------------------
 # 3. Install Docker Compose v2 plugin
 # ---------------------------------------------------------------------------
+COMPOSE_VERSION="v2.32.4"
 COMPOSE_PLUGIN="/usr/local/lib/docker/cli-plugins/docker-compose"
 if [ ! -x "${COMPOSE_PLUGIN}" ]; then
-    log "Installing Docker Compose v2 plugin"
+    log "Installing Docker Compose ${COMPOSE_VERSION} plugin"
     mkdir -p /usr/local/lib/docker/cli-plugins
     curl -SL \
-        "https://github.com/docker/compose/releases/latest/download/docker-compose-${COMPOSE_ARCH}" \
+        "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-${COMPOSE_ARCH}" \
         -o "${COMPOSE_PLUGIN}"
+    # Verify checksum -- update these when bumping COMPOSE_VERSION
+    COMPOSE_SHA256_FILE=$(mktemp)
+    curl -SL \
+        "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/checksums.txt" \
+        -o "${COMPOSE_SHA256_FILE}"
+    EXPECTED_SHA=$(grep "docker-compose-${COMPOSE_ARCH}" "${COMPOSE_SHA256_FILE}" | awk '{print $1}')
+    ACTUAL_SHA=$(sha256sum "${COMPOSE_PLUGIN}" | awk '{print $1}')
+    rm -f "${COMPOSE_SHA256_FILE}"
+    if [ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]; then
+        log "ERROR: Docker Compose checksum mismatch! Expected=${EXPECTED_SHA} Got=${ACTUAL_SHA}"
+        rm -f "${COMPOSE_PLUGIN}"
+        exit 1
+    fi
+    log "Docker Compose checksum verified: ${ACTUAL_SHA}"
     chmod +x "${COMPOSE_PLUGIN}"
 fi
 log "Docker Compose version: $(docker compose version)"
@@ -153,6 +168,7 @@ cat > /etc/docker/daemon.json << 'DOCKEREOF'
 {
   "icc": false,
   "no-new-privileges": true,
+  "userns-remap": "default",
   "userland-proxy": false,
   "log-driver": "json-file",
   "log-opts": {
@@ -255,7 +271,9 @@ log "Writing OpenClaw Docker Compose configuration"
 cat > /etc/openclaw/docker-compose.yml << 'COMPOSEEOF'
 services:
   openclaw:
-    image: ghcr.io/openclaw/openclaw:latest
+    # TODO: Replace with a sha256 digest once a known-good build is verified:
+    #   image: ghcr.io/openclaw/openclaw@sha256:<digest>
+    image: ghcr.io/openclaw/openclaw:v0.25-stable
     container_name: openclaw
     restart: unless-stopped
     read_only: true
@@ -267,9 +285,9 @@ services:
       - /tmp:size=256m
       - /run:size=64m
     ports:
-      - "18789:18789"
+      - "127.0.0.1:18789:18789"
     environment:
-      - OPENCLAW_HOST=0.0.0.0
+      - OPENCLAW_HOST=127.0.0.1
       - OPENCLAW_PORT=18789
     volumes:
       - openclaw-data:/data
@@ -280,11 +298,17 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    networks:
+      - openclaw-net
     deploy:
       resources:
         limits:
           memory: 1536m
           cpus: "1.5"
+
+networks:
+  openclaw-net:
+    driver: bridge
 
 volumes:
   openclaw-data:

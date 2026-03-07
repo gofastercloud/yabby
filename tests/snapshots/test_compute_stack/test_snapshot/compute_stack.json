@@ -1,0 +1,187 @@
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>"
+    },
+    "SsmParameterValueawsserviceamiamazonlinuxlatestal2023amikernel61arm64C96584B6F00A464EAD1953AFF4B05118Parameter": {
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-arm64",
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"
+    }
+  },
+  "Resources": {
+    "InstanceC1063A87": {
+      "Properties": {
+        "AvailabilityZone": "dummy1a",
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "Encrypted": true,
+              "VolumeSize": 30,
+              "VolumeType": "gp3"
+            }
+          }
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceInstanceProfileAB5AEF02"
+        },
+        "ImageId": {
+          "Ref": "SsmParameterValueawsserviceamiamazonlinuxlatestal2023amikernel61arm64C96584B6F00A464EAD1953AFF4B05118Parameter"
+        },
+        "InstanceType": "t4g.small",
+        "LaunchTemplate": {
+          "LaunchTemplateName": "InstanceLaunchTemplate",
+          "Version": {
+            "Fn::GetAtt": [
+              "InstanceLaunchTemplateFB1C3D8B",
+              "LatestVersionNumber"
+            ]
+          }
+        },
+        "SecurityGroupIds": [
+          {
+            "Fn::ImportValue": "TestSecurity:ExportsOutputFnGetAttEc2SgF43886FEGroupIdBF85ED3A"
+          }
+        ],
+        "SubnetId": {
+          "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpcPrivateSubnet1Subnet536B997AFD4CC940"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "openclaw-instance"
+          },
+          {
+            "Key": "Stack",
+            "Value": "Compute"
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": "#!/bin/bash\n#!/usr/bin/env bash\n# ---------------------------------------------------------------------------\n# OpenDeclawed EC2 UserData -- Amazon Linux 2023 (Graviton / ARM64)\n#\n# Idempotent: safe to re-run on an already-provisioned instance.\n# ---------------------------------------------------------------------------\nset -euo pipefail\n\nLOG_TAG=\"[openclaw-userdata]\"\nlog() { echo \"${LOG_TAG} $(date '+%Y-%m-%dT%H:%M:%S%z') $*\"; }\n\nlog \"Starting OpenDeclawed instance provisioning\"\n\n# ---------------------------------------------------------------------------\n# Detect architecture for correct binary downloads\n# ---------------------------------------------------------------------------\nARCH=$(uname -m)\ncase \"${ARCH}\" in\n    aarch64) COMPOSE_ARCH=\"linux-aarch64\" ;;\n    x86_64)  COMPOSE_ARCH=\"linux-x86_64\" ;;\n    *)       log \"ERROR: Unsupported architecture ${ARCH}\"; exit 1 ;;\nesac\n\n# ---------------------------------------------------------------------------\n# 1. Security updates\n# ---------------------------------------------------------------------------\nlog \"Applying security updates\"\ndnf update -y --security\n\n# ---------------------------------------------------------------------------\n# 2. Install Docker\n# ---------------------------------------------------------------------------\nif ! command -v docker &>/dev/null; then\n    log \"Installing Docker\"\n    dnf install -y docker\nfi\nsystemctl enable --now docker\n\n# ---------------------------------------------------------------------------\n# 3. Install Docker Compose v2 plugin\n# ---------------------------------------------------------------------------\nCOMPOSE_VERSION=\"v2.32.4\"\nCOMPOSE_PLUGIN=\"/usr/local/lib/docker/cli-plugins/docker-compose\"\nif [ ! -x \"${COMPOSE_PLUGIN}\" ]; then\n    log \"Installing Docker Compose ${COMPOSE_VERSION} plugin\"\n    mkdir -p /usr/local/lib/docker/cli-plugins\n    curl -SL \\\n        \"https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-${COMPOSE_ARCH}\" \\\n        -o \"${COMPOSE_PLUGIN}\"\n    # Verify checksum -- update these when bumping COMPOSE_VERSION\n    COMPOSE_SHA256_FILE=$(mktemp)\n    curl -SL \\\n        \"https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/checksums.txt\" \\\n        -o \"${COMPOSE_SHA256_FILE}\"\n    EXPECTED_SHA=$(grep \"docker-compose-${COMPOSE_ARCH}\" \"${COMPOSE_SHA256_FILE}\" | awk '{print $1}')\n    ACTUAL_SHA=$(sha256sum \"${COMPOSE_PLUGIN}\" | awk '{print $1}')\n    rm -f \"${COMPOSE_SHA256_FILE}\"\n    if [ \"${EXPECTED_SHA}\" != \"${ACTUAL_SHA}\" ]; then\n        log \"ERROR: Docker Compose checksum mismatch! Expected=${EXPECTED_SHA} Got=${ACTUAL_SHA}\"\n        rm -f \"${COMPOSE_PLUGIN}\"\n        exit 1\n    fi\n    log \"Docker Compose checksum verified: ${ACTUAL_SHA}\"\n    chmod +x \"${COMPOSE_PLUGIN}\"\nfi\nlog \"Docker Compose version: $(docker compose version)\"\n\n# ---------------------------------------------------------------------------\n# 4. Install and configure CloudWatch Agent\n# ---------------------------------------------------------------------------\nif ! rpm -q amazon-cloudwatch-agent &>/dev/null; then\n    log \"Installing CloudWatch Agent\"\n    dnf install -y amazon-cloudwatch-agent\nfi\n\ncat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json << 'CWEOF'\n{\n  \"agent\": {\n    \"metrics_collection_interval\": 60,\n    \"run_as_user\": \"cwagent\"\n  },\n  \"metrics\": {\n    \"namespace\": \"OpenDeclawed/EC2\",\n    \"append_dimensions\": {\n      \"InstanceId\": \"${aws:InstanceId}\"\n    },\n    \"metrics_collected\": {\n      \"cpu\": {\n        \"measurement\": [\n          \"cpu_usage_idle\",\n          \"cpu_usage_user\",\n          \"cpu_usage_system\"\n        ],\n        \"totalcpu\": true\n      },\n      \"mem\": {\n        \"measurement\": [\n          \"mem_used_percent\",\n          \"mem_available_percent\"\n        ]\n      },\n      \"disk\": {\n        \"measurement\": [\n          \"used_percent\"\n        ],\n        \"resources\": [\"*\"],\n        \"ignore_file_system_types\": [\"tmpfs\", \"devtmpfs\", \"overlay\"]\n      }\n    }\n  },\n  \"logs\": {\n    \"logs_collected\": {\n      \"files\": {\n        \"collect_list\": [\n          {\n            \"file_path\": \"/var/log/messages\",\n            \"log_group_name\": \"/openclaw/system/messages\",\n            \"log_stream_name\": \"{instance_id}\",\n            \"retention_in_days\": 90\n          },\n          {\n            \"file_path\": \"/var/log/openclaw/*.log\",\n            \"log_group_name\": \"/openclaw/application\",\n            \"log_stream_name\": \"{instance_id}/{file_name}\",\n            \"retention_in_days\": 90\n          }\n        ]\n      }\n    }\n  }\n}\nCWEOF\n\nsystemctl enable --now amazon-cloudwatch-agent\n\n# ---------------------------------------------------------------------------\n# 5. SSM Agent (pre-installed on AL2023 -- ensure running)\n# ---------------------------------------------------------------------------\nlog \"Ensuring SSM Agent is running\"\nsystemctl enable --now amazon-ssm-agent\nsystemctl is-active amazon-ssm-agent || { log \"ERROR: SSM agent not running\"; exit 1; }\n\n# ---------------------------------------------------------------------------\n# 6. Create openclaw user\n# ---------------------------------------------------------------------------\nif ! id openclaw &>/dev/null; then\n    log \"Creating openclaw user\"\n    useradd -r -m -s /bin/bash openclaw\nfi\nusermod -aG docker openclaw\n\n# Create application log directory\nmkdir -p /var/log/openclaw\nchown openclaw:openclaw /var/log/openclaw\nchmod 0750 /var/log/openclaw\n\n# Create config directory\nmkdir -p /etc/openclaw\nchown openclaw:openclaw /etc/openclaw\nchmod 0750 /etc/openclaw\n\n# ---------------------------------------------------------------------------\n# 7. Docker daemon hardening\n# ---------------------------------------------------------------------------\nlog \"Hardening Docker daemon configuration\"\nmkdir -p /etc/docker\ncat > /etc/docker/daemon.json << 'DOCKEREOF'\n{\n  \"icc\": false,\n  \"no-new-privileges\": true,\n  \"userns-remap\": \"default\",\n  \"userland-proxy\": false,\n  \"log-driver\": \"json-file\",\n  \"log-opts\": {\n    \"max-size\": \"10m\",\n    \"max-file\": \"3\"\n  }\n}\nDOCKEREOF\n\nsystemctl restart docker\n\n# ---------------------------------------------------------------------------\n# 8. OpenClaw Docker Compose -- security-hardened\n# ---------------------------------------------------------------------------\nlog \"Writing OpenClaw security configuration\"\nmkdir -p /etc/openclaw/config\nGATEWAY_TOKEN=$(openssl rand -hex 32)\ncat > /etc/openclaw/config/openclaw.json << OCEOF\n{\n  \"gateway\": {\n    \"auth\": {\n      \"mode\": \"trusted-proxy\",\n      \"token\": \"${GATEWAY_TOKEN}\"\n    },\n    \"bind\": \"lan\",\n    \"port\": 18789,\n    \"trustedProxies\": [\"10.0.0.0/16\"],\n    \"controlUi\": {\n      \"allowedOrigins\": [\"https://claw.threatkrew.io\"],\n      \"allowInsecureAuth\": false,\n      \"dangerouslyDisableDeviceAuth\": false,\n      \"dangerouslyAllowHostHeaderOriginFallback\": false\n    },\n    \"http\": {\n      \"securityHeaders\": {\n        \"strictTransportSecurity\": true\n      }\n    }\n  },\n  \"channels\": {\n    \"telegram\": {\n      \"dmPolicy\": \"allowlist\"\n    },\n    \"slack\": {\n      \"dmPolicy\": \"allowlist\"\n    }\n  },\n  \"tools\": {\n    \"profile\": \"messaging\",\n    \"deny\": [\"gateway\", \"cron\", \"sessions_spawn\", \"sessions_send\"],\n    \"exec\": {\n      \"security\": \"deny\",\n      \"host\": \"sandbox\"\n    },\n    \"fs\": {\n      \"workspaceOnly\": true\n    },\n    \"elevated\": {\n      \"enabled\": false\n    }\n  },\n  \"agents\": {\n    \"defaults\": {\n      \"sandbox\": {\n        \"mode\": \"all\",\n        \"scope\": \"session\",\n        \"workspaceAccess\": \"ro\",\n        \"docker\": {\n          \"network\": \"none\",\n          \"dangerouslyAllowReservedContainerTargets\": false,\n          \"dangerouslyAllowExternalBindSources\": false,\n          \"dangerouslyAllowContainerNamespaceJoin\": false\n        }\n      }\n    }\n  },\n  \"browser\": {\n    \"ssrfPolicy\": {\n      \"dangerouslyAllowPrivateNetwork\": false\n    }\n  },\n  \"discovery\": {\n    \"mdns\": {\n      \"mode\": \"off\"\n    }\n  },\n  \"logging\": {\n    \"redactSensitive\": \"all\",\n    \"file\": \"/var/log/openclaw/openclaw.log\"\n  },\n  \"session\": {\n    \"dmScope\": \"per-channel-peer\"\n  }\n}\nOCEOF\nchmod 600 /etc/openclaw/config/openclaw.json\nchown openclaw:openclaw /etc/openclaw/config/openclaw.json\n\nlog \"Writing OpenClaw Docker Compose configuration\"\ncat > /etc/openclaw/docker-compose.yml << 'COMPOSEEOF'\nservices:\n  openclaw:\n    # TODO: Replace with a sha256 digest once a known-good build is verified:\n    #   image: ghcr.io/openclaw/openclaw@sha256:<digest>\n    image: ghcr.io/openclaw/openclaw:v0.25-stable\n    container_name: openclaw\n    restart: unless-stopped\n    read_only: true\n    security_opt:\n      - no-new-privileges:true\n    cap_drop:\n      - ALL\n    tmpfs:\n      - /tmp:size=256m\n      - /run:size=64m\n    ports:\n      - \"127.0.0.1:18789:18789\"\n    environment:\n      - OPENCLAW_HOST=127.0.0.1\n      - OPENCLAW_PORT=18789\n    volumes:\n      - openclaw-data:/data\n      - /var/log/openclaw:/var/log/openclaw\n      - /etc/openclaw/config/openclaw.json:/home/openclaw/.openclaw/openclaw.json:ro\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    networks:\n      - openclaw-net\n    deploy:\n      resources:\n        limits:\n          memory: 1536m\n          cpus: \"1.5\"\n\nnetworks:\n  openclaw-net:\n    driver: bridge\n\nvolumes:\n  openclaw-data:\nCOMPOSEEOF\n\nchown -R openclaw:openclaw /etc/openclaw\n\n# ---------------------------------------------------------------------------\n# 9. dnf-automatic -- security updates only, auto-apply\n# ---------------------------------------------------------------------------\nlog \"Configuring dnf-automatic for security updates\"\ndnf install -y dnf-automatic\n\ncat > /etc/dnf/automatic.conf << 'DNFEOF'\n[commands]\nupgrade_type = security\napply_updates = yes\nrandom_sleep = 360\n\n[emitters]\nemit_via = stdio\n\n[command]\ndownload_updates = yes\nDNFEOF\n\nsystemctl enable --now dnf-automatic-install.timer\n\n# ---------------------------------------------------------------------------\n# 10. Sysctl hardening\n# ---------------------------------------------------------------------------\nlog \"Applying sysctl hardening\"\ncat > /etc/sysctl.d/99-openclaw-hardening.conf << 'SYSEOF'\n# Disable IP forwarding -- not a router\nnet.ipv4.ip_forward = 0\n\n# Enable SYN cookies to mitigate SYN flood attacks\nnet.ipv4.tcp_syncookies = 1\n\n# Reject ICMP redirects (prevent MITM)\nnet.ipv4.conf.all.accept_redirects = 0\nnet.ipv4.conf.default.accept_redirects = 0\nnet.ipv6.conf.all.accept_redirects = 0\nnet.ipv6.conf.default.accept_redirects = 0\n\n# Don't send ICMP redirects\nnet.ipv4.conf.all.send_redirects = 0\nnet.ipv4.conf.default.send_redirects = 0\n\n# Enable reverse path filtering (anti-spoofing)\nnet.ipv4.conf.all.rp_filter = 1\nnet.ipv4.conf.default.rp_filter = 1\n\n# Ignore ICMP broadcast requests\nnet.ipv4.icmp_echo_ignore_broadcasts = 1\n\n# Log martian packets\nnet.ipv4.conf.all.log_martians = 1\n\n# Disable source routing\nnet.ipv4.conf.all.accept_source_route = 0\nnet.ipv4.conf.default.accept_source_route = 0\nnet.ipv6.conf.all.accept_source_route = 0\nnet.ipv6.conf.default.accept_source_route = 0\n\n# TCP timestamps (mitigate TIME-WAIT assassination)\nnet.ipv4.tcp_timestamps = 1\nSYSEOF\n\nsysctl --system\n\n# ---------------------------------------------------------------------------\n# 11. Disable unnecessary services\n# ---------------------------------------------------------------------------\nlog \"Disabling unnecessary services\"\nfor svc in bluetooth avahi-daemon cups; do\n    if systemctl list-unit-files \"${svc}.service\" &>/dev/null; then\n        systemctl disable --now \"${svc}.service\" 2>/dev/null || true\n    fi\ndone\n\n# ---------------------------------------------------------------------------\n# 12. Install and configure auditd\n# ---------------------------------------------------------------------------\nlog \"Configuring auditd\"\ndnf install -y audit\n\ncat > /etc/audit/rules.d/openclaw.rules << 'AUDITEOF'\n# Watch OpenClaw configuration directory\n-w /etc/openclaw -p wa -k openclaw-config\n\n# Watch openclaw home directory\n-w /home/openclaw -p wa -k openclaw-home\n\n# Watch runtime secrets mount point\n-w /run/secrets -p r -k openclaw-secrets\n\n# Watch sensitive system files\n-w /etc/passwd -p wa -k identity\n-w /etc/shadow -p wa -k identity\n-w /etc/sudoers -p wa -k actions\n-w /etc/sudoers.d/ -p wa -k actions\n\n# Docker daemon config\n-w /etc/docker -p wa -k docker-config\n-w /var/run/docker.sock -p r -k docker-socket\n\n# Docker Compose config\n-w /etc/openclaw/docker-compose.yml -p wa -k openclaw-compose\nAUDITEOF\n\nsystemctl enable --now auditd\n# Reload rules without restarting the service\naugenrules --load 2>/dev/null || true\n\n# ---------------------------------------------------------------------------\n# 13. CIS file permissions\n# ---------------------------------------------------------------------------\nlog \"Enforcing CIS file permissions\"\nchmod 0644 /etc/passwd\nchmod 0644 /etc/group\nchmod 0600 /etc/shadow\nchmod 0600 /etc/gshadow\n\n# ---------------------------------------------------------------------------\n# 14. Signal completion\n# ---------------------------------------------------------------------------\nif command -v /opt/aws/bin/cfn-signal &>/dev/null; then\n    INSTANCE_ID=$(ec2-metadata -i | cut -d' ' -f2 2>/dev/null || \\\n                  curl -sf http://169.254.169.254/latest/meta-data/instance-id)\n    REGION=$(ec2-metadata -z | cut -d' ' -f2 | sed 's/.$//' 2>/dev/null || \\\n             curl -sf http://169.254.169.254/latest/meta-data/placement/region)\n    /opt/aws/bin/cfn-signal --success true \\\n        --region \"${REGION}\" \\\n        --stack \"${REGION}\" \\\n        --resource \"Instance\" 2>/dev/null || true\nfi\n\nlog \"OpenDeclawed instance provisioning complete\"\n"
+        }
+      },
+      "Type": "AWS::EC2::Instance"
+    },
+    "InstanceInstanceProfileAB5AEF02": {
+      "Properties": {
+        "Roles": [
+          {
+            "Fn::ImportValue": "TestSecurity:ExportsOutputRefInstanceRole3CCE2F1DEB5BE4A3"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::InstanceProfile"
+    },
+    "InstanceLaunchTemplateFB1C3D8B": {
+      "Properties": {
+        "LaunchTemplateData": {
+          "MetadataOptions": {
+            "HttpTokens": "required"
+          }
+        },
+        "LaunchTemplateName": "InstanceLaunchTemplate"
+      },
+      "Type": "AWS::EC2::LaunchTemplate"
+    },
+    "StatusCheckFailedAlarm0198C7CB": {
+      "Properties": {
+        "AlarmActions": [
+          {
+            "Fn::ImportValue": "TestSecurity:ExportsOutputRefSecurityAlertsTopic1CE4D100F21D31A1"
+          }
+        ],
+        "AlarmDescription": "EC2 instance failed system or instance status check",
+        "AlarmName": "TestCompute-StatusCheckFailed",
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "Dimensions": [
+          {
+            "Name": "InstanceId",
+            "Value": {
+              "Ref": "InstanceC1063A87"
+            }
+          }
+        ],
+        "EvaluationPeriods": 2,
+        "MetricName": "StatusCheckFailed",
+        "Namespace": "AWS/EC2",
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Compute"
+          }
+        ],
+        "Threshold": 1,
+        "TreatMissingData": "breaching"
+      },
+      "Type": "AWS::CloudWatch::Alarm"
+    },
+    "TargetGroup3D7CD9B8": {
+      "Properties": {
+        "HealthCheckIntervalSeconds": 30,
+        "HealthCheckPath": "/health",
+        "HealthCheckProtocol": "HTTP",
+        "HealthCheckTimeoutSeconds": 5,
+        "HealthyThresholdCount": 2,
+        "Port": 18789,
+        "Protocol": "HTTP",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Compute"
+          }
+        ],
+        "TargetGroupAttributes": [
+          {
+            "Key": "stickiness.enabled",
+            "Value": "false"
+          }
+        ],
+        "TargetType": "instance",
+        "Targets": [
+          {
+            "Id": {
+              "Ref": "InstanceC1063A87"
+            },
+            "Port": 18789
+          }
+        ],
+        "UnhealthyThresholdCount": 3,
+        "VpcId": {
+          "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpc8378EB38272D6E3A"
+        }
+      },
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup"
+    }
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5"
+                  ],
+                  {
+                    "Ref": "BootstrapVersion"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+        }
+      ]
+    }
+  }
+}

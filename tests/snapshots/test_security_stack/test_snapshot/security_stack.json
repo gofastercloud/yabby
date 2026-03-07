@@ -1,0 +1,680 @@
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>"
+    },
+    "SsmParameterValueopenclawownermobileC96584B6F00A464EAD1953AFF4B05118Parameter": {
+      "Default": "/openclaw/owner/mobile",
+      "Type": "AWS::SSM::Parameter::Value<String>"
+    }
+  },
+  "Resources": {
+    "AlbChangeRuleCD844634": {
+      "Properties": {
+        "Description": "Alert on ALB listener and auth config changes",
+        "EventPattern": {
+          "detail": {
+            "eventName": [
+              "CreateListener",
+              "ModifyListener",
+              "DeleteListener",
+              "ModifyTargetGroupAttributes",
+              "CreateRule",
+              "ModifyRule",
+              "DeleteRule"
+            ]
+          },
+          "detail-type": [
+            "AWS API Call via CloudTrail"
+          ],
+          "source": [
+            "aws.elasticloadbalancing"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "AlbSg1155C1BE": {
+      "Properties": {
+        "GroupDescription": "ALB security group -- allows inbound HTTPS from the internet",
+        "SecurityGroupIngress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTPS from anywhere",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "VpcId": {
+          "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpc8378EB38272D6E3A"
+        }
+      },
+      "Type": "AWS::EC2::SecurityGroup"
+    },
+    "AlbSgtoTestSecurityEc2Sg17A1177218789FE44B63E": {
+      "Properties": {
+        "Description": "Outbound to EC2 on port 18789",
+        "DestinationSecurityGroupId": {
+          "Fn::GetAtt": [
+            "Ec2SgF43886FE",
+            "GroupId"
+          ]
+        },
+        "FromPort": 18789,
+        "GroupId": {
+          "Fn::GetAtt": [
+            "AlbSg1155C1BE",
+            "GroupId"
+          ]
+        },
+        "IpProtocol": "tcp",
+        "ToPort": 18789
+      },
+      "Type": "AWS::EC2::SecurityGroupEgress"
+    },
+    "Detector": {
+      "Properties": {
+        "Enable": true,
+        "FindingPublishingFrequency": "FIFTEEN_MINUTES",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ]
+      },
+      "Type": "AWS::GuardDuty::Detector"
+    },
+    "Ec2SgF43886FE": {
+      "Properties": {
+        "GroupDescription": "EC2 security group -- accepts traffic from ALB on openclaw port",
+        "SecurityGroupEgress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTPS outbound via NAT for AWS services",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "VpcId": {
+          "Fn::ImportValue": "TestFoundation:ExportsOutputRefVpc8378EB38272D6E3A"
+        }
+      },
+      "Type": "AWS::EC2::SecurityGroup"
+    },
+    "Ec2SgfromTestSecurityAlbSg193EE03918789E35596CD": {
+      "Properties": {
+        "Description": "Inbound from ALB on port 18789",
+        "FromPort": 18789,
+        "GroupId": {
+          "Fn::GetAtt": [
+            "Ec2SgF43886FE",
+            "GroupId"
+          ]
+        },
+        "IpProtocol": "tcp",
+        "SourceSecurityGroupId": {
+          "Fn::GetAtt": [
+            "AlbSg1155C1BE",
+            "GroupId"
+          ]
+        },
+        "ToPort": 18789
+      },
+      "Type": "AWS::EC2::SecurityGroupIngress"
+    },
+    "GuardDutyFindingsRule0D6621F2": {
+      "Properties": {
+        "Description": "Route GuardDuty findings to the OpenDeclawed SNS security alerts topic",
+        "EventPattern": {
+          "detail-type": [
+            "GuardDuty Finding"
+          ],
+          "source": [
+            "aws.guardduty"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "IamChangeRuleB6AC47D4": {
+      "Properties": {
+        "Description": "Alert on IAM role/policy changes",
+        "EventPattern": {
+          "detail": {
+            "eventName": [
+              "CreateRole",
+              "DeleteRole",
+              "AttachRolePolicy",
+              "DetachRolePolicy",
+              "PutRolePolicy",
+              "DeleteRolePolicy",
+              "UpdateAssumeRolePolicy",
+              "CreateUser",
+              "CreateAccessKey",
+              "AddUserToGroup"
+            ]
+          },
+          "detail-type": [
+            "AWS API Call via CloudTrail"
+          ],
+          "source": [
+            "aws.iam"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "InstanceProfile9F2F41CB": {
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "InstanceRole3CCE2F1D"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::InstanceProfile"
+    },
+    "InstanceProfileChangeRule614D5E3E": {
+      "Properties": {
+        "Description": "Alert on instance profile changes",
+        "EventPattern": {
+          "detail": {
+            "eventName": [
+              "AddRoleToInstanceProfile",
+              "RemoveRoleFromInstanceProfile",
+              "CreateInstanceProfile",
+              "DeleteInstanceProfile"
+            ]
+          },
+          "detail-type": [
+            "AWS API Call via CloudTrail"
+          ],
+          "source": [
+            "aws.iam"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "InstanceRole3CCE2F1D": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "Description": "EC2 instance role for OpenDeclawed -- SSM, CloudWatch Logs, Bedrock",
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition"
+                },
+                ":iam::aws:policy/AmazonSSMManagedInstanceCore"
+              ]
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Role"
+    },
+    "InstanceRoleDefaultPolicy1531605C": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:logs:ap-southeast-2:123456789012:log-group:/openclaw/*",
+              "Sid": "CloudWatchLogs"
+            },
+            {
+              "Action": [
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:bedrock:ap-southeast-2::foundation-model/anthropic.claude-sonnet-4-6",
+              "Sid": "BedrockInvoke"
+            },
+            {
+              "Action": "kms:Decrypt",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "SecretsKey317DCF94",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Action": [
+                "s3:DeleteObject*",
+                "s3:PutObject",
+                "s3:PutObjectLegalHold",
+                "s3:PutObjectRetention",
+                "s3:PutObjectTagging",
+                "s3:PutObjectVersionTagging",
+                "s3:Abort*"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::ImportValue": "TestFoundation:ExportsOutputFnGetAttLogBucketCC3B17E8ArnDA9C6709"
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::ImportValue": "TestFoundation:ExportsOutputFnGetAttLogBucketCC3B17E8ArnDA9C6709"
+                      },
+                      "/ssm-sessions/*"
+                    ]
+                  ]
+                }
+              ]
+            },
+            {
+              "Action": [
+                "s3:GetObject*",
+                "s3:GetBucket*",
+                "s3:List*"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::ImportValue": "TestFoundation:ExportsOutputFnGetAttLogBucketCC3B17E8ArnDA9C6709"
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::ImportValue": "TestFoundation:ExportsOutputFnGetAttLogBucketCC3B17E8ArnDA9C6709"
+                      },
+                      "/ssm-sessions/*"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "PolicyName": "InstanceRoleDefaultPolicy1531605C",
+        "Roles": [
+          {
+            "Ref": "InstanceRole3CCE2F1D"
+          }
+        ]
+      },
+      "Type": "AWS::IAM::Policy"
+    },
+    "SecretsKey317DCF94": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "Description": "Customer-managed key for OpenClaw application secrets",
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Statement": [
+            {
+              "Action": "kms:*",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:",
+                      {
+                        "Ref": "AWS::Partition"
+                      },
+                      ":iam::123456789012:root"
+                    ]
+                  ]
+                }
+              },
+              "Resource": "*"
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ]
+      },
+      "Type": "AWS::KMS::Key",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SecretsKeyAliasF590BEF1": {
+      "Properties": {
+        "AliasName": "alias/openclaw-secrets",
+        "TargetKeyId": {
+          "Fn::GetAtt": [
+            "SecretsKey317DCF94",
+            "Arn"
+          ]
+        }
+      },
+      "Type": "AWS::KMS::Alias"
+    },
+    "SecurityAlertsTopic1CE4D100": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "DisplayName": "OpenDeclawed Security Alerts",
+        "KmsMasterKeyId": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition"
+              },
+              ":kms:ap-southeast-2:123456789012:alias/aws/sns"
+            ]
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "TopicName": "openclaw-security-alerts"
+      },
+      "Type": "AWS::SNS::Topic",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SecurityAlertsTopicPolicy1E6023E3": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sns:Publish",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "events.amazonaws.com"
+              },
+              "Resource": {
+                "Ref": "SecurityAlertsTopic1CE4D100"
+              },
+              "Sid": "0"
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "Topics": [
+          {
+            "Ref": "SecurityAlertsTopic1CE4D100"
+          }
+        ]
+      },
+      "Type": "AWS::SNS::TopicPolicy"
+    },
+    "SecurityAlertsTopicTokenSubscription1AF3517F8": {
+      "Properties": {
+        "Endpoint": {
+          "Ref": "SsmParameterValueopenclawownermobileC96584B6F00A464EAD1953AFF4B05118Parameter"
+        },
+        "Protocol": "sms",
+        "TopicArn": {
+          "Ref": "SecurityAlertsTopic1CE4D100"
+        }
+      },
+      "Type": "AWS::SNS::Subscription"
+    },
+    "SessionManagerPreferences": {
+      "Properties": {
+        "Content": {
+          "description": "OpenDeclawed Session Manager logging config",
+          "inputs": {
+            "cloudWatchEncryptionEnabled": true,
+            "cloudWatchLogGroupName": {
+              "Ref": "SsmSessionLogGroupEE4D63A3"
+            },
+            "cloudWatchStreamingEnabled": true,
+            "idleSessionTimeout": "20",
+            "maxSessionDuration": "60",
+            "s3BucketName": {
+              "Fn::ImportValue": "TestFoundation:ExportsOutputRefLogBucketCC3B17E818DCEC53"
+            },
+            "s3EncryptionEnabled": true,
+            "s3KeyPrefix": "ssm-sessions",
+            "shellProfile": {
+              "linux": "exec /bin/bash"
+            }
+          },
+          "schemaVersion": "1.0",
+          "sessionType": "Standard_Stream"
+        },
+        "DocumentType": "Session",
+        "Name": "SSM-SessionManagerRunShell",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ]
+      },
+      "Type": "AWS::SSM::Document"
+    },
+    "SgChangeRuleA1DD4FFF": {
+      "Properties": {
+        "Description": "Alert on security group modifications",
+        "EventPattern": {
+          "detail": {
+            "eventName": [
+              "AuthorizeSecurityGroupIngress",
+              "AuthorizeSecurityGroupEgress",
+              "RevokeSecurityGroupIngress",
+              "RevokeSecurityGroupEgress",
+              "CreateSecurityGroup",
+              "DeleteSecurityGroup"
+            ]
+          },
+          "detail-type": [
+            "AWS API Call via CloudTrail"
+          ],
+          "source": [
+            "aws.ec2"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    },
+    "SsmSessionLogGroupEE4D63A3": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "LogGroupName": "/openclaw/ssm-sessions",
+        "RetentionInDays": 90,
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ]
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SsmSessionRule53BFA30A": {
+      "Properties": {
+        "Description": "Alert on SSM session start/stop on OpenDeclawed instance",
+        "EventPattern": {
+          "detail": {
+            "eventName": [
+              "StartSession",
+              "TerminateSession",
+              "ResumeSession"
+            ]
+          },
+          "detail-type": [
+            "AWS API Call via CloudTrail"
+          ],
+          "source": [
+            "aws.ssm"
+          ]
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "Stack",
+            "Value": "Security"
+          }
+        ],
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "SecurityAlertsTopic1CE4D100"
+            },
+            "Id": "Target0"
+          }
+        ]
+      },
+      "Type": "AWS::Events::Rule"
+    }
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5"
+                  ],
+                  {
+                    "Ref": "BootstrapVersion"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+        }
+      ]
+    }
+  }
+}

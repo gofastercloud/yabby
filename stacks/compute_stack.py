@@ -4,6 +4,8 @@ Exports:
     self.instance -- ec2.Instance used by downstream stacks (e.g. BackupStack)
 """
 
+from pathlib import Path
+
 import aws_cdk as cdk
 from aws_cdk import (
     Stack,
@@ -44,9 +46,8 @@ class ComputeStack(Stack):
         # UserData -- loaded from scripts/userdata.sh
         # -----------------------------------------------------------------
         user_data = ec2.UserData.for_linux()
-        user_data.add_commands(
-            open("scripts/userdata.sh", "r").read()
-        )
+        userdata_path = Path(__file__).resolve().parent.parent / "scripts" / "userdata.sh"
+        user_data.add_commands(userdata_path.read_text())
 
         # -----------------------------------------------------------------
         # EC2 Instance
@@ -136,5 +137,4 @@ class ComputeStack(Stack):
         # -----------------------------------------------------------------
         # Tags
         # -----------------------------------------------------------------
-        cdk.Tags.of(self).add("Project", "OpenDeclawed")
         cdk.Tags.of(self).add("Stack", "Compute")
