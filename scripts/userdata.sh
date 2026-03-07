@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # OpenDeclawed EC2 UserData -- Amazon Linux 2023 (Graviton / ARM64)
+# Provisioning version: 2026-03-08
 #
 # Idempotent: safe to re-run on an already-provisioned instance.
 # ---------------------------------------------------------------------------

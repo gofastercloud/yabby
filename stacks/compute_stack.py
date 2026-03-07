@@ -45,9 +45,12 @@ class ComputeStack(Stack):
         # -----------------------------------------------------------------
         # UserData -- loaded from scripts/userdata.sh
         # -----------------------------------------------------------------
+        import hashlib
         user_data = ec2.UserData.for_linux()
         userdata_path = Path(__file__).resolve().parent.parent / "scripts" / "userdata.sh"
-        user_data.add_commands(userdata_path.read_text())
+        userdata_content = userdata_path.read_text()
+        userdata_hash = hashlib.sha256(userdata_content.encode()).hexdigest()[:12]
+        user_data.add_commands(userdata_content)
 
         # -----------------------------------------------------------------
         # EC2 Instance
@@ -79,6 +82,8 @@ class ComputeStack(Stack):
                 ),
             ],
         )
+        # Tag with userdata hash to force instance replacement on userdata changes
+        cdk.Tags.of(self.instance).add("UserdataHash", userdata_hash)
 
         # -----------------------------------------------------------------
         # Target Group (owned here to avoid cross-stack circular refs)
