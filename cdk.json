@@ -1,0 +1,21 @@
+{
+  "app": "python3 app.py",
+  "context": {
+    "account_id": "784318225428",
+    "region": "ap-southeast-2",
+    "domain_fqdn": "openclaw.gofaster.cloud",
+    "hosted_zone_name": "openclaw.gofaster.cloud",
+    "bedrock_model_id": "anthropic.claude-sonnet-4-6",
+    "instance_type": "t3.small",
+    "vpc_cidr": "10.0.0.0/16",
+    "openclaw_port": 18789,
+    "cognito_domain_prefix": "openclaw",
+    "cloudwatch_retention_days": 90,
+    "s3_transition_ia_days": 90,
+    "s3_expiry_days": 365,
+    "backup_daily_retention_days": 7,
+    "backup_weekly_retention_weeks": 4,
+    "secret_rotation_days": 90,
+    "health_digest_cron": "cron(0 21 * * ? *)"
+  }
+}

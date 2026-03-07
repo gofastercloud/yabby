@@ -1,0 +1,103 @@
+# OpenDeclawed Configuration
+# Non-secret infrastructure and application settings.
+# Secrets are stored separately in secrets.yaml (gitignored).
+# Values marked [FIXED] are pre-determined defaults.
+
+# --- AWS ---
+aws:
+  region: ap-southeast-2                                          # [FIXED]
+  account_id: "784318225428"
+
+# --- Domain ---
+domain:
+  fqdn: openclaw.gofaster.cloud
+  hosted_zone: openclaw.gofaster.cloud                            # Route53 (delegated zone)
+
+# --- Bedrock ---
+bedrock:
+  model_id: anthropic.claude-sonnet-4-6
+  inference_profile: global.anthropic.claude-sonnet-4-6
+  litellm_model: bedrock/global.anthropic.claude-sonnet-4-6
+
+# --- Compute ---
+compute:
+  instance_type: t3.small                                         # [FIXED]
+  ami: al2023                                                     # [FIXED] Amazon Linux 2023
+
+# --- Networking ---
+networking:
+  vpc_cidr: 10.0.0.0/16                                          # [FIXED]
+  public_subnets: 2                                               # [FIXED] ALB requires 2 AZs
+  private_subnets: 2                                              # [FIXED]
+
+# --- Auth / Cognito ---
+cognito:
+  domain_prefix: openclaw
+  token_validity:
+    access_token_minutes: 60                                      # [FIXED] 1 hour
+    refresh_token_minutes: 1440                                   # [FIXED] 24 hours
+
+# --- Channels (non-secret settings) ---
+channels:
+  slack:
+    workspace: gofastercloud.slack.com
+    channel: "#openclaw-ai"
+  caldav:
+    server: https://caldav.icloud.com                             # [FIXED]
+
+# --- Secrets Manager Mapping ---
+# setup.py creates these from secrets.yaml values. Not edited directly.
+secrets_manager:
+  - path: /openclaw/owner/email
+    source: owner.email
+  - path: /openclaw/owner/mobile
+    source: owner.mobile
+  - path: /openclaw/cognito/google-client-secret
+    source: cognito.google.client_secret
+  - path: /openclaw/slack/bot-token
+    source: channels.slack.bot_token
+  - path: /openclaw/gmail/imap-password
+    source: channels.gmail.imap_password
+  - path: /openclaw/caldav/credentials
+    source: channels.caldav
+  - path: /openclaw/gdrive/oauth-token
+    source: channels.gdrive.oauth_token
+  - path: /openclaw/telegram/bot-token
+    source: channels.telegram.bot_token
+
+# --- Features ---
+secret_rotation:
+  enabled: true
+  schedule_days: 90                                               # [FIXED]
+  targets:
+    - /openclaw/gmail/imap-password
+    - /openclaw/caldav/credentials
+
+health_digest:
+  enabled: true
+  schedule_cron: "cron(0 21 * * ? *)"                             # [FIXED] 8am AEST
+  slack_channel: ""
+
+backup:
+  enabled: true
+  daily_retention_days: 7                                         # [FIXED]
+  weekly_retention_weeks: 4                                       # [FIXED]
+
+compliance:
+  security_hub: true                                              # [FIXED]
+  aws_config: true                                                # [FIXED]
+  severity_threshold: HIGH                                        # [FIXED]
+
+# --- Logging ---
+logging:
+  bucket_prefix: openclaw-logs
+  cloudwatch_retention_days: 90                                   # [FIXED]
+  s3_lifecycle:
+    transition_to_ia_days: 90                                     # [FIXED]
+    expiry_days: 365                                              # [FIXED]
+
+# --- OpenClaw Application ---
+openclaw:
+  image: openclaw:local
+  gateway_port: 18789                                             # [FIXED]
+  dm_pairing: true                                                # [FIXED]

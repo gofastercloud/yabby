@@ -1,0 +1,13 @@
+*.pyc
+__pycache__/
+.venv/
+*.egg-info/
+dist/
+build/
+cdk.out/
+.env
+*.local.md
+node_modules/
+.DS_Store
+config.local.yaml
+secrets.yaml
