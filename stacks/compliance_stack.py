@@ -106,7 +106,10 @@ class ComplianceStack(Stack):
                 delivery_frequency="TwentyFour_Hours",
             ),
         )
-        delivery_channel.add_dependency(recorder)
+        # No explicit dependency between recorder and delivery channel.
+        # CFN creates both in parallel: the recorder waits for the
+        # delivery channel to appear, and the delivery channel needs
+        # the recorder to exist. Parallel creation resolves the deadlock.
 
         # -----------------------------------------------------------------
         # AWS Config -- Managed rules
@@ -125,6 +128,7 @@ class ComplianceStack(Stack):
                 identifier=rule_identifier,
             )
             rule.node.add_dependency(recorder)
+            rule.node.add_dependency(delivery_channel)
 
         # -----------------------------------------------------------------
         # Security Hub

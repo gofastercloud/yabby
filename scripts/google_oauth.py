@@ -17,7 +17,10 @@ SCOPES = " ".join([
     "https://www.googleapis.com/auth/drive.readonly",
 ])
 
+HEADLESS = "--headless" in sys.argv
+
 auth_code = None
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -33,6 +36,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # suppress logs
 
+
 # Build auth URL
 auth_url = (
     "https://accounts.google.com/o/oauth2/v2/auth?"
@@ -46,12 +50,22 @@ auth_url = (
     })
 )
 
-print(f"\nOpening browser for Google OAuth...\n")
-webbrowser.open(auth_url)
-
-server = http.server.HTTPServer(("localhost", 8085), Handler)
-print("Waiting for authorization callback on http://localhost:8085 ...")
-server.handle_request()
+if HEADLESS:
+    print("\n--- Headless OAuth Flow ---")
+    print("Open this URL in any browser:\n")
+    print(auth_url)
+    print("\nAfter you authorize, the browser will redirect to a localhost URL that won't load.")
+    print("Copy the FULL URL from the browser address bar and paste it here.\n")
+    redirect_url = input("Paste redirect URL: ").strip()
+    qs = urllib.parse.urlparse(redirect_url).query
+    params = urllib.parse.parse_qs(qs)
+    auth_code = params.get("code", [None])[0]
+else:
+    print(f"\nOpening browser for Google OAuth...\n")
+    webbrowser.open(auth_url)
+    server = http.server.HTTPServer(("localhost", 8085), Handler)
+    print("Waiting for authorization callback on http://localhost:8085 ...")
+    server.handle_request()
 
 if not auth_code:
     print("ERROR: No authorization code received.")

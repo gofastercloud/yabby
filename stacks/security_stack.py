@@ -1,4 +1,5 @@
-"""SecurityStack -- Security groups, IAM instance role, GuardDuty, and SNS alerts.
+"""SecurityStack -- Security groups, IAM instance role, GuardDuty, SSM session
+logging, detection rules, and SNS alerts.
 
 Constructor takes:
     vpc        -- ec2.Vpc from FoundationStack
@@ -20,6 +21,8 @@ from aws_cdk import (
     aws_events_targets as targets,
     aws_guardduty as guardduty,
     aws_iam as iam,
+    aws_kms as kms,
+    aws_logs as logs,
     aws_s3 as s3,
     aws_sns as sns,
     aws_sns_subscriptions as subscriptions,
@@ -82,11 +85,11 @@ class SecurityStack(Stack):
             description=f"Inbound from ALB on port {openclaw_port}",
         )
 
-        # EC2 -> VPC endpoints (HTTPS within VPC CIDR)
+        # EC2 -> outbound HTTPS (SSM, Secrets Manager, CloudWatch, Bedrock via NAT)
         self.ec2_sg.add_egress_rule(
-            peer=ec2.Peer.ipv4(vpc_cidr),
+            peer=ec2.Peer.any_ipv4(),
             connection=ec2.Port.tcp(443),
-            description="HTTPS to VPC endpoints",
+            description="HTTPS outbound via NAT for AWS services",
         )
 
         # ALB -> EC2 outbound rule
@@ -156,6 +159,19 @@ class SecurityStack(Stack):
         )
 
         # ---------------------------------------------------------------------
+        # Customer-managed KMS key for application secrets
+        # ---------------------------------------------------------------------
+        secrets_key = kms.Key(
+            self,
+            "SecretsKey",
+            alias="alias/openclaw-secrets",
+            description="Customer-managed key for OpenClaw application secrets",
+            enable_key_rotation=True,
+            removal_policy=cdk.RemovalPolicy.RETAIN,
+        )
+        secrets_key.grant_decrypt(self.instance_role)
+
+        # ---------------------------------------------------------------------
         # SNS Topic -- security alerts
         # ---------------------------------------------------------------------
         self.sns_topic = sns.Topic(
@@ -195,6 +211,158 @@ class SecurityStack(Stack):
             ),
         )
         guardduty_rule.add_target(targets.SnsTopic(self.sns_topic))
+
+        # ---------------------------------------------------------------------
+        # SSM Session Manager Logging
+        # ---------------------------------------------------------------------
+        ssm_session_log_group = logs.LogGroup(
+            self,
+            "SsmSessionLogGroup",
+            log_group_name="/openclaw/ssm-sessions",
+            retention=logs.RetentionDays.THREE_MONTHS,
+            removal_policy=cdk.RemovalPolicy.RETAIN,
+        )
+
+        # Grant instance role permission to write session logs to S3
+        log_bucket.grant_write(self.instance_role, "ssm-sessions/*")
+        log_bucket.grant_read(
+            self.instance_role, objects_key_pattern="ssm-sessions/*"
+        )
+
+        # SSM Document -- configures Session Manager to log to CW + S3
+        ssm.CfnDocument(
+            self,
+            "SessionManagerPreferences",
+            document_type="Session",
+            name="SSM-SessionManagerRunShell",
+            content={
+                "schemaVersion": "1.0",
+                "description": "OpenDeclawed Session Manager logging config",
+                "sessionType": "Standard_Stream",
+                "inputs": {
+                    "s3BucketName": log_bucket.bucket_name,
+                    "s3KeyPrefix": "ssm-sessions",
+                    "s3EncryptionEnabled": True,
+                    "cloudWatchLogGroupName": ssm_session_log_group.log_group_name,
+                    "cloudWatchEncryptionEnabled": False,
+                    "cloudWatchStreamingEnabled": True,
+                    "idleSessionTimeout": "20",
+                    "maxSessionDuration": "60",
+                    "shellProfile": {
+                        "linux": "exec /bin/bash",
+                    },
+                },
+            },
+        )
+
+        # ---------------------------------------------------------------------
+        # EventBridge Detection Rules
+        # ---------------------------------------------------------------------
+
+        # SSM session start/stop
+        events.Rule(
+            self,
+            "SsmSessionRule",
+            description="Alert on SSM session start/stop on OpenDeclawed instance",
+            event_pattern=events.EventPattern(
+                source=["aws.ssm"],
+                detail_type=["AWS API Call via CloudTrail"],
+                detail={
+                    "eventName": [
+                        "StartSession",
+                        "TerminateSession",
+                        "ResumeSession",
+                    ],
+                },
+            ),
+        ).add_target(targets.SnsTopic(self.sns_topic))
+
+        # Security group changes
+        events.Rule(
+            self,
+            "SgChangeRule",
+            description="Alert on security group modifications",
+            event_pattern=events.EventPattern(
+                source=["aws.ec2"],
+                detail_type=["AWS API Call via CloudTrail"],
+                detail={
+                    "eventName": [
+                        "AuthorizeSecurityGroupIngress",
+                        "AuthorizeSecurityGroupEgress",
+                        "RevokeSecurityGroupIngress",
+                        "RevokeSecurityGroupEgress",
+                        "CreateSecurityGroup",
+                        "DeleteSecurityGroup",
+                    ],
+                },
+            ),
+        ).add_target(targets.SnsTopic(self.sns_topic))
+
+        # IAM role and policy changes
+        events.Rule(
+            self,
+            "IamChangeRule",
+            description="Alert on IAM role/policy changes",
+            event_pattern=events.EventPattern(
+                source=["aws.iam"],
+                detail_type=["AWS API Call via CloudTrail"],
+                detail={
+                    "eventName": [
+                        "CreateRole",
+                        "DeleteRole",
+                        "AttachRolePolicy",
+                        "DetachRolePolicy",
+                        "PutRolePolicy",
+                        "DeleteRolePolicy",
+                        "UpdateAssumeRolePolicy",
+                        "CreateUser",
+                        "CreateAccessKey",
+                        "AddUserToGroup",
+                    ],
+                },
+            ),
+        ).add_target(targets.SnsTopic(self.sns_topic))
+
+        # ALB listener and target group changes
+        events.Rule(
+            self,
+            "AlbChangeRule",
+            description="Alert on ALB listener and auth config changes",
+            event_pattern=events.EventPattern(
+                source=["aws.elasticloadbalancing"],
+                detail_type=["AWS API Call via CloudTrail"],
+                detail={
+                    "eventName": [
+                        "CreateListener",
+                        "ModifyListener",
+                        "DeleteListener",
+                        "ModifyTargetGroupAttributes",
+                        "CreateRule",
+                        "ModifyRule",
+                        "DeleteRule",
+                    ],
+                },
+            ),
+        ).add_target(targets.SnsTopic(self.sns_topic))
+
+        # Instance profile changes
+        events.Rule(
+            self,
+            "InstanceProfileChangeRule",
+            description="Alert on instance profile changes",
+            event_pattern=events.EventPattern(
+                source=["aws.iam"],
+                detail_type=["AWS API Call via CloudTrail"],
+                detail={
+                    "eventName": [
+                        "AddRoleToInstanceProfile",
+                        "RemoveRoleFromInstanceProfile",
+                        "CreateInstanceProfile",
+                        "DeleteInstanceProfile",
+                    ],
+                },
+            ),
+        ).add_target(targets.SnsTopic(self.sns_topic))
 
         # ---------------------------------------------------------------------
         # Tags

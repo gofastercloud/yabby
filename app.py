@@ -24,21 +24,21 @@ security = SecurityStack(
     env=env,
 )
 
-auth = AuthStack(
-    app, "OpenDeclawed-Auth",
-    vpc=foundation.vpc,
-    alb_sg=security.alb_sg,
-    hosted_zone=foundation.hosted_zone,
-    env=env,
-)
-
 compute = ComputeStack(
     app, "OpenDeclawed-Compute",
     vpc=foundation.vpc,
     ec2_sg=security.ec2_sg,
     instance_role=security.instance_role,
-    alb=auth.alb,
-    target_group=auth.target_group,
+    sns_topic=security.sns_topic,
+    env=env,
+)
+
+auth = AuthStack(
+    app, "OpenDeclawed-Auth",
+    vpc=foundation.vpc,
+    alb_sg=security.alb_sg,
+    hosted_zone=foundation.hosted_zone,
+    target_group=compute.target_group,
     env=env,
 )
 
@@ -63,8 +63,8 @@ backup = BackupStack(
 
 # Explicit dependencies
 security.add_dependency(foundation)
-auth.add_dependency(security)
-compute.add_dependency(auth)
+compute.add_dependency(security)
+auth.add_dependency(compute)
 secrets.add_dependency(compute)
 compliance.add_dependency(security)
 backup.add_dependency(compute)

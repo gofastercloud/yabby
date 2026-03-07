@@ -29,8 +29,7 @@ class ComputeStack(Stack):
         vpc: ec2.IVpc,
         ec2_sg: ec2.ISecurityGroup,
         instance_role: iam.IRole,
-        alb: elbv2.IApplicationLoadBalancer,
-        target_group: elbv2.IApplicationTargetGroup,
+        sns_topic: sns.ITopic,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -56,7 +55,9 @@ class ComputeStack(Stack):
             self,
             "Instance",
             instance_type=ec2.InstanceType(instance_type_name),
-            machine_image=ec2.MachineImage.latest_amazon_linux2023(),
+            machine_image=ec2.MachineImage.latest_amazon_linux2023(
+                cpu_type=ec2.AmazonLinuxCpuType.ARM_64,
+            ),
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(
                 subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS,
@@ -65,6 +66,7 @@ class ComputeStack(Stack):
             role=instance_role,
             user_data=user_data,
             require_imdsv2=True,
+            instance_name="openclaw-instance",
             block_devices=[
                 ec2.BlockDevice(
                     device_name="/dev/xvda",
@@ -78,21 +80,32 @@ class ComputeStack(Stack):
         )
 
         # -----------------------------------------------------------------
-        # Register instance with ALB target group
+        # Target Group (owned here to avoid cross-stack circular refs)
         # -----------------------------------------------------------------
-        target_group.add_target(
+        self.target_group = elbv2.ApplicationTargetGroup(
+            self,
+            "TargetGroup",
+            vpc=vpc,
+            port=openclaw_port,
+            protocol=elbv2.ApplicationProtocol.HTTP,
+            target_type=elbv2.TargetType.INSTANCE,
+            health_check=elbv2.HealthCheck(
+                path="/health",
+                protocol=elbv2.Protocol.HTTP,
+                healthy_threshold_count=2,
+                unhealthy_threshold_count=3,
+                interval=cdk.Duration.seconds(30),
+                timeout=cdk.Duration.seconds(5),
+            ),
+        )
+        self.target_group.add_target(
             targets.InstanceTarget(self.instance, port=openclaw_port)
         )
 
         # -----------------------------------------------------------------
         # EC2 Health Alarm -- StatusCheckFailed
         # -----------------------------------------------------------------
-        # Look up the shared SNS topic for security/ops alerts
-        alert_topic = sns.Topic.from_topic_name(
-            self,
-            "AlertTopic",
-            "openclaw-security-alerts",
-        )
+        alert_topic = sns_topic
 
         status_check_alarm = cloudwatch.Alarm(
             self,

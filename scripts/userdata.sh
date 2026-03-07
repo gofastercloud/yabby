@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# OpenDeclawed EC2 UserData -- Amazon Linux 2023
+# OpenDeclawed EC2 UserData -- Amazon Linux 2023 (Graviton / ARM64)
 #
 # Idempotent: safe to re-run on an already-provisioned instance.
 # ---------------------------------------------------------------------------
@@ -10,6 +10,16 @@ LOG_TAG="[openclaw-userdata]"
 log() { echo "${LOG_TAG} $(date '+%Y-%m-%dT%H:%M:%S%z') $*"; }
 
 log "Starting OpenDeclawed instance provisioning"
+
+# ---------------------------------------------------------------------------
+# Detect architecture for correct binary downloads
+# ---------------------------------------------------------------------------
+ARCH=$(uname -m)
+case "${ARCH}" in
+    aarch64) COMPOSE_ARCH="linux-aarch64" ;;
+    x86_64)  COMPOSE_ARCH="linux-x86_64" ;;
+    *)       log "ERROR: Unsupported architecture ${ARCH}"; exit 1 ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 1. Security updates
@@ -34,7 +44,7 @@ if [ ! -x "${COMPOSE_PLUGIN}" ]; then
     log "Installing Docker Compose v2 plugin"
     mkdir -p /usr/local/lib/docker/cli-plugins
     curl -SL \
-        "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64" \
+        "https://github.com/docker/compose/releases/latest/download/docker-compose-${COMPOSE_ARCH}" \
         -o "${COMPOSE_PLUGIN}"
     chmod +x "${COMPOSE_PLUGIN}"
 fi
@@ -135,7 +145,155 @@ chown openclaw:openclaw /etc/openclaw
 chmod 0750 /etc/openclaw
 
 # ---------------------------------------------------------------------------
-# 7. dnf-automatic -- security updates only, auto-apply
+# 7. Docker daemon hardening
+# ---------------------------------------------------------------------------
+log "Hardening Docker daemon configuration"
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json << 'DOCKEREOF'
+{
+  "icc": false,
+  "no-new-privileges": true,
+  "userland-proxy": false,
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+DOCKEREOF
+
+systemctl restart docker
+
+# ---------------------------------------------------------------------------
+# 8. OpenClaw Docker Compose -- security-hardened
+# ---------------------------------------------------------------------------
+log "Writing OpenClaw security configuration"
+mkdir -p /etc/openclaw/config
+GATEWAY_TOKEN=$(openssl rand -hex 32)
+cat > /etc/openclaw/config/openclaw.json << OCEOF
+{
+  "gateway": {
+    "auth": {
+      "mode": "trusted-proxy",
+      "token": "${GATEWAY_TOKEN}"
+    },
+    "bind": "lan",
+    "port": 18789,
+    "trustedProxies": ["10.0.0.0/16"],
+    "controlUi": {
+      "allowedOrigins": ["https://claw.threatkrew.io"],
+      "allowInsecureAuth": false,
+      "dangerouslyDisableDeviceAuth": false,
+      "dangerouslyAllowHostHeaderOriginFallback": false
+    },
+    "http": {
+      "securityHeaders": {
+        "strictTransportSecurity": true
+      }
+    }
+  },
+  "channels": {
+    "telegram": {
+      "dmPolicy": "allowlist"
+    },
+    "slack": {
+      "dmPolicy": "allowlist"
+    }
+  },
+  "tools": {
+    "profile": "messaging",
+    "deny": ["gateway", "cron", "sessions_spawn", "sessions_send"],
+    "exec": {
+      "security": "deny",
+      "host": "sandbox"
+    },
+    "fs": {
+      "workspaceOnly": true
+    },
+    "elevated": {
+      "enabled": false
+    }
+  },
+  "agents": {
+    "defaults": {
+      "sandbox": {
+        "mode": "all",
+        "scope": "session",
+        "workspaceAccess": "ro",
+        "docker": {
+          "network": "none",
+          "dangerouslyAllowReservedContainerTargets": false,
+          "dangerouslyAllowExternalBindSources": false,
+          "dangerouslyAllowContainerNamespaceJoin": false
+        }
+      }
+    }
+  },
+  "browser": {
+    "ssrfPolicy": {
+      "dangerouslyAllowPrivateNetwork": false
+    }
+  },
+  "discovery": {
+    "mdns": {
+      "mode": "off"
+    }
+  },
+  "logging": {
+    "redactSensitive": "all",
+    "file": "/var/log/openclaw/openclaw.log"
+  },
+  "session": {
+    "dmScope": "per-channel-peer"
+  }
+}
+OCEOF
+chmod 600 /etc/openclaw/config/openclaw.json
+chown openclaw:openclaw /etc/openclaw/config/openclaw.json
+
+log "Writing OpenClaw Docker Compose configuration"
+cat > /etc/openclaw/docker-compose.yml << 'COMPOSEEOF'
+services:
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:latest
+    container_name: openclaw
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=256m
+      - /run:size=64m
+    ports:
+      - "18789:18789"
+    environment:
+      - OPENCLAW_HOST=0.0.0.0
+      - OPENCLAW_PORT=18789
+    volumes:
+      - openclaw-data:/data
+      - /var/log/openclaw:/var/log/openclaw
+      - /etc/openclaw/config/openclaw.json:/home/openclaw/.openclaw/openclaw.json:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+          cpus: "1.5"
+
+volumes:
+  openclaw-data:
+COMPOSEEOF
+
+chown -R openclaw:openclaw /etc/openclaw
+
+# ---------------------------------------------------------------------------
+# 9. dnf-automatic -- security updates only, auto-apply
 # ---------------------------------------------------------------------------
 log "Configuring dnf-automatic for security updates"
 dnf install -y dnf-automatic
@@ -156,7 +314,7 @@ DNFEOF
 systemctl enable --now dnf-automatic-install.timer
 
 # ---------------------------------------------------------------------------
-# 8. Sysctl hardening
+# 10. Sysctl hardening
 # ---------------------------------------------------------------------------
 log "Applying sysctl hardening"
 cat > /etc/sysctl.d/99-openclaw-hardening.conf << 'SYSEOF'
@@ -172,6 +330,10 @@ net.ipv4.conf.default.accept_redirects = 0
 net.ipv6.conf.all.accept_redirects = 0
 net.ipv6.conf.default.accept_redirects = 0
 
+# Don't send ICMP redirects
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+
 # Enable reverse path filtering (anti-spoofing)
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.conf.default.rp_filter = 1
@@ -181,12 +343,21 @@ net.ipv4.icmp_echo_ignore_broadcasts = 1
 
 # Log martian packets
 net.ipv4.conf.all.log_martians = 1
+
+# Disable source routing
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+
+# TCP timestamps (mitigate TIME-WAIT assassination)
+net.ipv4.tcp_timestamps = 1
 SYSEOF
 
 sysctl --system
 
 # ---------------------------------------------------------------------------
-# 9. Disable unnecessary services
+# 11. Disable unnecessary services
 # ---------------------------------------------------------------------------
 log "Disabling unnecessary services"
 for svc in bluetooth avahi-daemon cups; do
@@ -196,28 +367,7 @@ for svc in bluetooth avahi-daemon cups; do
 done
 
 # ---------------------------------------------------------------------------
-# 10. Install and configure fail2ban
-# ---------------------------------------------------------------------------
-log "Installing fail2ban"
-dnf install -y fail2ban
-
-cat > /etc/fail2ban/jail.local << 'F2BEOF'
-[DEFAULT]
-bantime  = 3600
-findtime = 600
-maxretry = 5
-
-[sshd]
-enabled = true
-port    = ssh
-logpath = /var/log/secure
-backend = systemd
-F2BEOF
-
-systemctl enable --now fail2ban
-
-# ---------------------------------------------------------------------------
-# 11. Install and configure auditd
+# 12. Install and configure auditd
 # ---------------------------------------------------------------------------
 log "Configuring auditd"
 dnf install -y audit
@@ -241,6 +391,9 @@ cat > /etc/audit/rules.d/openclaw.rules << 'AUDITEOF'
 # Docker daemon config
 -w /etc/docker -p wa -k docker-config
 -w /var/run/docker.sock -p r -k docker-socket
+
+# Docker Compose config
+-w /etc/openclaw/docker-compose.yml -p wa -k openclaw-compose
 AUDITEOF
 
 systemctl enable --now auditd
@@ -248,7 +401,7 @@ systemctl enable --now auditd
 augenrules --load 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-# 12. CIS file permissions
+# 13. CIS file permissions
 # ---------------------------------------------------------------------------
 log "Enforcing CIS file permissions"
 chmod 0644 /etc/passwd
@@ -257,11 +410,8 @@ chmod 0600 /etc/shadow
 chmod 0600 /etc/gshadow
 
 # ---------------------------------------------------------------------------
-# 13. Signal completion
+# 14. Signal completion
 # ---------------------------------------------------------------------------
-# Attempt cfn-signal if the helper is available (installed by cfn-bootstrap).
-# Otherwise log success -- CloudFormation CreationPolicy can rely on the
-# status check alarm for health verification.
 if command -v /opt/aws/bin/cfn-signal &>/dev/null; then
     INSTANCE_ID=$(ec2-metadata -i | cut -d' ' -f2 2>/dev/null || \
                   curl -sf http://169.254.169.254/latest/meta-data/instance-id)

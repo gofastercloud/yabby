@@ -73,6 +73,19 @@ class BackupStack(Stack):
         )
 
         # -----------------------------------------------------------------
+        # Vault Lock -- governance mode (changeable for 365 days)
+        # -----------------------------------------------------------------
+        cfn_vault = vault.node.default_child
+        cfn_vault.add_property_override(
+            "LockConfiguration",
+            {
+                "MinRetentionDays": daily_retention_days,
+                "MaxRetentionDays": weekly_retention_weeks * 7 + 1,
+                "ChangeableForDays": 365,
+            },
+        )
+
+        # -----------------------------------------------------------------
         # Backup Plan
         # -----------------------------------------------------------------
         plan = backup.BackupPlan(
@@ -114,7 +127,7 @@ class BackupStack(Stack):
         plan.add_selection(
             "BackupSelection",
             resources=[
-                backup.BackupResource.from_arn(instance.instance_arn),
+                backup.BackupResource.from_ec2_instance(instance),
             ],
         )
 

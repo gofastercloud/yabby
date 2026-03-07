@@ -1,9 +1,9 @@
-"""FoundationStack -- VPC, VPC endpoints, flow logs, S3 log bucket, and Route53 hosted zone.
+"""FoundationStack -- VPC, flow logs, S3 log bucket, and Route53 hosted zone.
 
 Exports:
     self.vpc         -- ec2.Vpc used by all downstream stacks
     self.log_bucket  -- s3.Bucket for ALB access logs and general logging
-    self.hosted_zone -- route53.HostedZone for DNS records and ACM validation
+    self.hosted_zone -- route53.IHostedZone for DNS records and ACM validation
 """
 
 import aws_cdk as cdk
@@ -46,13 +46,26 @@ class FoundationStack(Stack):
         retention_enum = self._resolve_retention(cloudwatch_retention_days)
 
         # ---------------------------------------------------------------------
-        # VPC
+        # VPC -- fck-nat instance instead of managed NAT Gateway
         # ---------------------------------------------------------------------
+        fck_nat_image = ec2.MachineImage.lookup(
+            name="fck-nat-al2023-hvm-*-arm64-ebs",
+            owners=["568608671756"],
+        )
+
+        nat_provider = ec2.NatProvider.instance_v2(
+            instance_type=ec2.InstanceType("t4g.nano"),
+            machine_image=fck_nat_image,
+            default_allowed_traffic=ec2.NatTrafficDirection.OUTBOUND_ONLY,
+        )
+
         self.vpc = ec2.Vpc(
             self,
             "Vpc",
             ip_addresses=ec2.IpAddresses.cidr(vpc_cidr),
             max_azs=2,
+            nat_gateway_provider=nat_provider,
+            nat_gateways=1,
             enable_dns_support=True,
             enable_dns_hostnames=True,
             subnet_configuration=[
@@ -60,7 +73,7 @@ class FoundationStack(Stack):
                     name="Public",
                     subnet_type=ec2.SubnetType.PUBLIC,
                     cidr_mask=24,
-                    map_public_ip_on_launch=False,
+                    map_public_ip_on_launch=True,
                 ),
                 ec2.SubnetConfiguration(
                     name="Private",
@@ -71,65 +84,23 @@ class FoundationStack(Stack):
         )
 
         # ---------------------------------------------------------------------
-        # VPC Endpoints -- security group
+        # NAT instance -- allow inbound from private subnets
         # ---------------------------------------------------------------------
-        endpoint_sg = ec2.SecurityGroup(
-            self,
-            "VpcEndpointSg",
-            vpc=self.vpc,
-            description="Allow HTTPS from VPC CIDR to VPC interface endpoints",
-            allow_all_outbound=False,
-        )
-        endpoint_sg.add_ingress_rule(
-            peer=ec2.Peer.ipv4(vpc_cidr),
-            connection=ec2.Port.tcp(443),
-            description="HTTPS from VPC CIDR",
-        )
-
-        # Private subnets selection for interface endpoints
-        private_subnets = ec2.SubnetSelection(
-            subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS
+        nat_provider.connections.allow_from(
+            ec2.Peer.ipv4(vpc_cidr),
+            ec2.Port.all_traffic(),
+            "Allow traffic from VPC private subnets for NAT",
         )
 
         # ---------------------------------------------------------------------
-        # VPC Endpoints -- Gateway (S3)
+        # VPC Endpoints -- Gateway only (free)
         # ---------------------------------------------------------------------
         self.vpc.add_gateway_endpoint(
             "S3Endpoint",
             service=ec2.GatewayVpcEndpointAwsService.S3,
-            subnets=[private_subnets],
-        )
-
-        # ---------------------------------------------------------------------
-        # VPC Endpoints -- Interface
-        # ---------------------------------------------------------------------
-        interface_endpoints = {
-            "SsmEndpoint": ec2.InterfaceVpcEndpointAwsService.SSM,
-            "SsmMessagesEndpoint": ec2.InterfaceVpcEndpointAwsService.SSM_MESSAGES,
-            "Ec2MessagesEndpoint": ec2.InterfaceVpcEndpointAwsService.EC2_MESSAGES,
-            "SecretsManagerEndpoint": ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
-            "CloudWatchLogsEndpoint": ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS,
-        }
-
-        for logical_id, service in interface_endpoints.items():
-            self.vpc.add_interface_endpoint(
-                logical_id,
-                service=service,
-                subnets=private_subnets,
-                security_groups=[endpoint_sg],
-                private_dns_enabled=True,
-            )
-
-        # Bedrock Runtime -- custom endpoint (region-specific)
-        self.vpc.add_interface_endpoint(
-            "BedrockRuntimeEndpoint",
-            service=ec2.InterfaceVpcEndpointService(
-                f"com.amazonaws.{self.region}.bedrock-runtime",
-                443,
-            ),
-            subnets=private_subnets,
-            security_groups=[endpoint_sg],
-            private_dns_enabled=True,
+            subnets=[ec2.SubnetSelection(
+                subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS
+            )],
         )
 
         # ---------------------------------------------------------------------

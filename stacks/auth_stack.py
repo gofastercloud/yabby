@@ -2,7 +2,7 @@
 
 Exports:
     self.alb          -- elbv2.ApplicationLoadBalancer (internet-facing)
-    self.target_group -- elbv2.ApplicationTargetGroup  (HTTP, port from context)
+    target_group -- elbv2.ApplicationTargetGroup  (HTTP, port from context)
     self.user_pool    -- cognito.UserPool               (MFA required, TOTP)
 """
 
@@ -35,6 +35,7 @@ class AuthStack(Stack):
         vpc: ec2.IVpc,
         alb_sg: ec2.ISecurityGroup,
         hosted_zone: route53.IHostedZone,
+        target_group: elbv2.IApplicationTargetGroup,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -69,9 +70,6 @@ class AuthStack(Stack):
         # -----------------------------------------------------------------
         # Secrets Manager references (pre-existing secrets)
         # -----------------------------------------------------------------
-        google_client_secret = secretsmanager.Secret.from_secret_name_v2(
-            self, "GoogleClientSecret", "/openclaw/cognito/google-client-secret"
-        )
         owner_email_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "OwnerEmailSecret", "/openclaw/owner/email"
         )
@@ -116,7 +114,9 @@ class AuthStack(Stack):
             "GoogleProvider",
             user_pool=self.user_pool,
             client_id=google_client_id,
-            client_secret_value=google_client_secret.secret_value,
+            client_secret_value=cdk.SecretValue.secrets_manager(
+                "/openclaw/cognito/google-client-secret"
+            ),
             attribute_mapping=cognito.AttributeMapping(
                 email=cognito.ProviderAttribute.GOOGLE_EMAIL,
                 fullname=cognito.ProviderAttribute.GOOGLE_NAME,
@@ -192,26 +192,6 @@ class AuthStack(Stack):
         )
 
         # -----------------------------------------------------------------
-        # Target Group
-        # -----------------------------------------------------------------
-        self.target_group = elbv2.ApplicationTargetGroup(
-            self,
-            "TargetGroup",
-            vpc=vpc,
-            port=openclaw_port,
-            protocol=elbv2.ApplicationProtocol.HTTP,
-            target_type=elbv2.TargetType.INSTANCE,
-            health_check=elbv2.HealthCheck(
-                path="/health",
-                protocol=elbv2.Protocol.HTTP,
-                healthy_threshold_count=2,
-                unhealthy_threshold_count=3,
-                interval=Duration.seconds(30),
-                timeout=Duration.seconds(5),
-            ),
-        )
-
-        # -----------------------------------------------------------------
         # Listeners
         # -----------------------------------------------------------------
         # HTTP -> HTTPS redirect
@@ -231,7 +211,7 @@ class AuthStack(Stack):
             port=443,
             certificates=[certificate],
             default_action=elbv2_actions.AuthenticateCognitoAction(
-                next=elbv2.ListenerAction.forward([self.target_group]),
+                next=elbv2.ListenerAction.forward([target_group]),
                 user_pool=self.user_pool,
                 user_pool_client=user_pool_client,
                 user_pool_domain=self.user_pool.node.find_child("CognitoDomain"),
