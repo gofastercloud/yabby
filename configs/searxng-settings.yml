@@ -1,0 +1,69 @@
+# SearXNG agent-optimized configuration for OpenDeclawed sidecar stack.
+# Provides JSON search API for AI agent web search.
+
+use_default_settings: true
+
+general:
+  instance_name: "OpenDeclawed Search"
+  debug: false
+  donation_url: false
+  contact_url: false
+  enable_metrics: false
+
+search:
+  formats:
+    - html
+    - json
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "en"
+
+server:
+  bind_address: "0.0.0.0"
+  port: 8080
+  secret_key: "GENERATED_AT_BOOT"
+  public_instance: false
+  limiter: true
+  image_proxy: false
+
+ui:
+  static_use_hash: true
+  default_theme: simple
+  results_on_new_tab: false
+
+engines:
+  - name: google
+    engine: google
+    disabled: false
+
+  - name: bing
+    engine: bing
+    disabled: false
+
+  - name: duckduckgo
+    engine: duckduckgo
+    disabled: false
+
+  - name: wikipedia
+    engine: wikipedia
+    disabled: false
+
+  - name: brave
+    engine: brave
+    disabled: false
+
+  - name: google images
+    engine: google_images
+    disabled: true
+
+  - name: bing images
+    engine: bing_images
+    disabled: true
+
+  - name: google videos
+    engine: google_videos
+    disabled: true
+
+  - name: bing videos
+    engine: bing_videos
+    disabled: true

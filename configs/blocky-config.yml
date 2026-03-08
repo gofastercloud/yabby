@@ -1,0 +1,79 @@
+# Blocky DNS firewall configuration for OpenDeclawed sidecar stack.
+# Provides DNS-level threat filtering, cryptomining blocking, and
+# DoH-bypass prevention for the OpenClaw container.
+
+upstreams:
+  groups:
+    default:
+      - https://cloudflare-dns.com/dns-query
+      - https://dns.quad9.net/dns-query
+
+ports:
+  dns: 53
+
+blocking:
+  denylists:
+    threats:
+      - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+      - https://urlhaus.abuse.ch/downloads/hostfile/
+      - https://phishing.army/download/phishing_army_blocklist.txt
+      - https://raw.githubusercontent.com/notracking/hosts-blocklists/master/hostnames.txt
+      - https://raw.githubusercontent.com/RPiList/specials/master/Blocklisten/malware
+      - https://raw.githubusercontent.com/RPiList/specials/master/Blocklisten/Phishing-Angriffe
+    cryptomining:
+      - https://raw.githubusercontent.com/nicehash/NoCoin/master/hosts.txt
+      - https://zerodot1.gitlab.io/CoinBlockerLists/hosts
+    doh-bypass:
+      - |
+        cloudflare-dns.com
+        dns.google
+        dns.quad9.net
+        doh.opendns.com
+        dns.adguard.com
+        doh.cleanbrowsing.org
+        dns.nextdns.io
+        doh.mullvad.net
+
+  allowlists:
+    safe:
+      - |
+        api.slack.com
+        wss-primary.slack.com
+        wss-backup.slack.com
+        api.telegram.org
+        imap.gmail.com
+        smtp.gmail.com
+        www.googleapis.com
+        oauth2.googleapis.com
+        accounts.google.com
+        caldav.icloud.com
+        bedrock-runtime.ap-southeast-2.amazonaws.com
+        sts.ap-southeast-2.amazonaws.com
+        www.google.com
+        www.bing.com
+        duckduckgo.com
+        html.duckduckgo.com
+        search.brave.com
+        en.wikipedia.org
+        clawsec.prompt.security
+
+  clientGroupsBlock:
+    default:
+      - threats
+      - cryptomining
+    172.28.0.10/32:
+      - threats
+      - cryptomining
+      - doh-bypass
+
+  blockType: zeroIp
+  loading:
+    refreshPeriod: 4h
+
+queryLog:
+  type: console
+
+caching:
+  minTime: 5m
+  maxTime: 30m
+  prefetching: true

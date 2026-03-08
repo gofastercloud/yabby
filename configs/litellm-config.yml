@@ -1,0 +1,23 @@
+# LiteLLM proxy configuration for OpenDeclawed sidecar stack.
+# Routes model requests to AWS Bedrock (ap-southeast-2).
+
+model_list:
+  - model_name: claude-sonnet
+    litellm_params:
+      model: bedrock/anthropic.claude-sonnet-4-6-20250514
+      aws_region_name: ap-southeast-2
+
+  - model_name: claude-haiku
+    litellm_params:
+      model: bedrock/anthropic.claude-haiku-4-5-20251001
+      aws_region_name: ap-southeast-2
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  num_retries: 2
+  request_timeout: 120
+  telemetry: false
+
+general_settings:
+  master_key: sk-openclaw-litellm-local
