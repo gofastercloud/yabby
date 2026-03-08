@@ -82,6 +82,14 @@ class ComputeStack(Stack):
                 ),
             ],
         )
+
+        # Set IMDS hop limit to 1 -- prevents Docker containers from reaching
+        # the metadata service (IMDSv2 PUT response is dropped at the bridge hop).
+        # This is defense-in-depth alongside iptables DOCKER-USER chain rules.
+        cfn_instance = self.instance.instance
+        cfn_instance.add_property_override(
+            "MetadataOptions.HttpPutResponseHopLimit", 1
+        )
         # Tag with userdata hash to force instance replacement on userdata changes
         cdk.Tags.of(self.instance).add("UserdataHash", userdata_hash)
 

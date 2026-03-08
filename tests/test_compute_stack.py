@@ -38,6 +38,18 @@ class TestComputeAssertions:
             },
         )
 
+    def test_imds_hop_limit_blocks_containers(self, compute_stack):
+        """IMDS hop limit must be 1 to prevent Docker containers from reaching metadata."""
+        template = assertions.Template.from_stack(compute_stack)
+        template.has_resource_properties(
+            "AWS::EC2::Instance",
+            assertions.Match.object_like({
+                "MetadataOptions": assertions.Match.object_like({
+                    "HttpPutResponseHopLimit": 1,
+                }),
+            }),
+        )
+
     def test_ebs_encryption_enabled(self, compute_stack):
         """EBS volume must be encrypted."""
         template = assertions.Template.from_stack(compute_stack)

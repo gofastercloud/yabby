@@ -125,12 +125,13 @@
       "Properties": {
         "RecordingGroup": {
           "AllSupported": false,
-          "IncludeGlobalResourceTypes": true,
+          "IncludeGlobalResourceTypes": false,
           "ResourceTypes": [
             "AWS::EC2::Instance",
             "AWS::EC2::SecurityGroup",
             "AWS::IAM::Role",
             "AWS::IAM::Policy",
+            "AWS::IAM::User",
             "AWS::S3::Bucket",
             "AWS::Lambda::Function",
             "AWS::ElasticLoadBalancingV2::LoadBalancer",

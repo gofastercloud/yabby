@@ -124,6 +124,12 @@ cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json << 'CWEO
             "log_group_name": "/openclaw/application",
             "log_stream_name": "{instance_id}/{file_name}",
             "retention_in_days": 90
+          },
+          {
+            "file_path": "/var/log/openclaw/security-alerts.log",
+            "log_group_name": "/openclaw/security-alerts",
+            "log_stream_name": "{instance_id}",
+            "retention_in_days": 365
           }
         ]
       }
@@ -182,11 +188,58 @@ DOCKEREOF
 systemctl restart docker
 
 # ---------------------------------------------------------------------------
-# 8. OpenClaw Docker Compose -- security-hardened
+# 8. Block IMDS access from Docker containers
+# ---------------------------------------------------------------------------
+log "Configuring container egress firewall (DOCKER-USER chain)"
+# The DOCKER-USER chain is the correct place for custom rules -- Docker
+# preserves it across daemon restarts. Rules are evaluated in order.
+#
+# Strategy: flush and rebuild to guarantee correct ordering on every boot.
+# The chain always ends with RETURN (Docker's default) so host traffic
+# and non-Docker traffic is unaffected.
+
+iptables -F DOCKER-USER
+
+# 1. Allow established/related connections (responses to inbound ALB requests)
+iptables -A DOCKER-USER -i docker+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# 2. Block link-local range (IMDS at 169.254.169.254, DHCP tricks)
+iptables -A DOCKER-USER -i docker+ -d 169.254.0.0/16 -j DROP
+
+# 3. Block RFC1918 private ranges (prevent lateral movement to VPC resources)
+iptables -A DOCKER-USER -i docker+ -d 10.0.0.0/8 -j DROP
+iptables -A DOCKER-USER -i docker+ -d 172.16.0.0/12 -j DROP
+iptables -A DOCKER-USER -i docker+ -d 192.168.0.0/16 -j DROP
+
+# 4. Drop all other outbound from Docker containers (no internet access)
+iptables -A DOCKER-USER -i docker+ -j DROP
+
+# 5. Default RETURN for non-Docker traffic
+iptables -A DOCKER-USER -j RETURN
+
+# Persist iptables rules across reboots
+if command -v iptables-save &>/dev/null; then
+    mkdir -p /etc/sysconfig
+    iptables-save > /etc/sysconfig/iptables
+fi
+
+log "Container egress firewall configured -- all outbound blocked"
+
+# ---------------------------------------------------------------------------
+# 9. OpenClaw Docker Compose -- security-hardened
 # ---------------------------------------------------------------------------
 log "Writing OpenClaw security configuration"
 mkdir -p /etc/openclaw/config
-GATEWAY_TOKEN=$(openssl rand -hex 32)
+
+# Generate gateway token and persist to a file for rotation
+GATEWAY_TOKEN_FILE="/etc/openclaw/config/.gateway-token"
+if [ ! -f "${GATEWAY_TOKEN_FILE}" ]; then
+    openssl rand -hex 32 > "${GATEWAY_TOKEN_FILE}"
+fi
+chmod 600 "${GATEWAY_TOKEN_FILE}"
+chown openclaw:openclaw "${GATEWAY_TOKEN_FILE}"
+GATEWAY_TOKEN=$(cat "${GATEWAY_TOKEN_FILE}")
+
 cat > /etc/openclaw/config/openclaw.json << OCEOF
 {
   "gateway": {
@@ -218,8 +271,29 @@ cat > /etc/openclaw/config/openclaw.json << OCEOF
     }
   },
   "tools": {
-    "profile": "messaging",
-    "deny": ["gateway", "cron", "sessions_spawn", "sessions_send"],
+    "allow": [
+      "messages_send",
+      "messages_read",
+      "contacts_list",
+      "contacts_read",
+      "calendar_read",
+      "notes_read",
+      "notes_write",
+      "web_search",
+      "web_browse"
+    ],
+    "deny": [
+      "gateway",
+      "cron",
+      "sessions_spawn",
+      "sessions_send",
+      "exec",
+      "shell",
+      "terminal",
+      "code_exec",
+      "skills_install",
+      "skills_remove"
+    ],
     "exec": {
       "security": "deny",
       "host": "sandbox"
@@ -246,6 +320,11 @@ cat > /etc/openclaw/config/openclaw.json << OCEOF
       }
     }
   },
+  "models": {
+    "bedrockDiscovery": {
+      "enabled": false
+    }
+  },
   "browser": {
     "ssrfPolicy": {
       "dangerouslyAllowPrivateNetwork": false
@@ -262,11 +341,33 @@ cat > /etc/openclaw/config/openclaw.json << OCEOF
   },
   "session": {
     "dmScope": "per-channel-peer"
+  },
+  "skills": {
+    "clawHub": {
+      "enabled": false
+    },
+    "allowlist": {
+      "enabled": true,
+      "path": "/home/openclaw/.openclaw/skills.allowlist.json"
+    }
   }
 }
 OCEOF
 chmod 600 /etc/openclaw/config/openclaw.json
 chown openclaw:openclaw /etc/openclaw/config/openclaw.json
+
+# Create empty skills allowlist (no skills permitted by default)
+if [ ! -f /etc/openclaw/config/skills.allowlist.json ]; then
+    cat > /etc/openclaw/config/skills.allowlist.json << 'ALLOWEOF'
+{
+  "version": 1,
+  "description": "OpenDeclawed approved skills allowlist. Add skills only after vetting.",
+  "skills": []
+}
+ALLOWEOF
+    chmod 600 /etc/openclaw/config/skills.allowlist.json
+    chown openclaw:openclaw /etc/openclaw/config/skills.allowlist.json
+fi
 
 log "Writing OpenClaw Docker Compose configuration"
 cat > /etc/openclaw/docker-compose.yml << 'COMPOSEEOF'
@@ -274,6 +375,7 @@ services:
   openclaw:
     # TODO: Replace with a sha256 digest once a known-good build is verified:
     #   image: ghcr.io/openclaw/openclaw@sha256:<digest>
+    #   To get the digest: docker manifest inspect ghcr.io/openclaw/openclaw:v0.25-stable | jq -r '.digest'
     image: ghcr.io/openclaw/openclaw:v0.25-stable
     container_name: openclaw
     restart: unless-stopped
@@ -283,17 +385,26 @@ services:
     cap_drop:
       - ALL
     tmpfs:
-      - /tmp:size=256m
-      - /run:size=64m
+      - /tmp:size=256m,noexec,nosuid,nodev
+      - /run:size=64m,noexec,nosuid,nodev
     ports:
       - "127.0.0.1:18789:18789"
     environment:
       - OPENCLAW_HOST=127.0.0.1
       - OPENCLAW_PORT=18789
+      # Prevent AWS SDK credential discovery via IMDS
+      - AWS_EC2_METADATA_DISABLED=true
+      - AWS_EC2_METADATA_V1_DISABLED=true
+      # Prevent any AWS SDK usage -- no credentials provided
+      - AWS_DEFAULT_REGION=
+      - AWS_ACCESS_KEY_ID=
+      - AWS_SECRET_ACCESS_KEY=
+      - AWS_SESSION_TOKEN=
     volumes:
       - openclaw-data:/data
       - /var/log/openclaw:/var/log/openclaw
       - /etc/openclaw/config/openclaw.json:/home/openclaw/.openclaw/openclaw.json:ro
+      - /etc/openclaw/config/skills.allowlist.json:/home/openclaw/.openclaw/skills.allowlist.json:ro
     logging:
       driver: json-file
       options:
@@ -318,7 +429,90 @@ COMPOSEEOF
 chown -R openclaw:openclaw /etc/openclaw
 
 # ---------------------------------------------------------------------------
-# 9. dnf-automatic -- security updates only, auto-apply
+# 10. Gateway token rotation (weekly cron)
+# ---------------------------------------------------------------------------
+log "Configuring gateway token rotation"
+cat > /etc/cron.weekly/openclaw-rotate-token << 'ROTATEEOF'
+#!/usr/bin/env bash
+# Rotate OpenClaw gateway token weekly
+set -euo pipefail
+TOKEN_FILE="/etc/openclaw/config/.gateway-token"
+CONFIG_FILE="/etc/openclaw/config/openclaw.json"
+
+OLD_TOKEN=$(cat "${TOKEN_FILE}")
+NEW_TOKEN=$(openssl rand -hex 32)
+
+# Atomic replacement of token in config
+sed -i "s/${OLD_TOKEN}/${NEW_TOKEN}/" "${CONFIG_FILE}"
+printf '%s' "${NEW_TOKEN}" > "${TOKEN_FILE}"
+
+# Restart OpenClaw to pick up new token
+cd /etc/openclaw && docker compose restart openclaw
+
+logger -t openclaw-rotate-token "Gateway token rotated successfully"
+ROTATEEOF
+chmod 0700 /etc/cron.weekly/openclaw-rotate-token
+
+# ---------------------------------------------------------------------------
+# 11. ClawSec security monitoring
+# ---------------------------------------------------------------------------
+log "Installing ClawSec security monitoring"
+
+# Install Node.js (required for ClawSec)
+if ! command -v node &>/dev/null; then
+    dnf install -y nodejs
+fi
+
+# Install ClawSec suite for drift detection, integrity verification, and CVE monitoring
+# Run as openclaw user to install into the correct home directory
+su - openclaw -c 'npx clawhub@latest install clawsec-suite 2>/dev/null' || {
+    log "WARN: ClawSec installation failed -- will retry on next boot"
+}
+
+# Create integrity baseline for critical config files
+log "Creating integrity baseline for OpenClaw configuration"
+BASELINE_DIR="/etc/openclaw/config/.integrity"
+mkdir -p "${BASELINE_DIR}"
+for f in /etc/openclaw/config/openclaw.json /etc/openclaw/docker-compose.yml; do
+    if [ -f "$f" ]; then
+        sha256sum "$f" > "${BASELINE_DIR}/$(basename "$f").sha256"
+    fi
+done
+chmod 0700 "${BASELINE_DIR}"
+chown -R openclaw:openclaw "${BASELINE_DIR}"
+
+# Integrity check cron (runs every 15 minutes)
+cat > /etc/cron.d/openclaw-integrity << 'INTEGRITYEOF'
+*/15 * * * * root /usr/local/bin/openclaw-integrity-check
+INTEGRITYEOF
+
+cat > /usr/local/bin/openclaw-integrity-check << 'ICHECKEOF'
+#!/usr/bin/env bash
+# Verify OpenClaw config file integrity against baseline
+set -euo pipefail
+BASELINE_DIR="/etc/openclaw/config/.integrity"
+ALERT=0
+
+for baseline in "${BASELINE_DIR}"/*.sha256; do
+    [ -f "${baseline}" ] || continue
+    if ! sha256sum --quiet -c "${baseline}" 2>/dev/null; then
+        FILENAME=$(basename "${baseline}" .sha256)
+        logger -t openclaw-integrity -p auth.crit \
+            "INTEGRITY VIOLATION: ${FILENAME} has been modified outside of provisioning"
+        ALERT=1
+    fi
+done
+
+if [ "${ALERT}" -eq 1 ]; then
+    # Log to CloudWatch via application log
+    echo "[$(date -Iseconds)] SECURITY ALERT: Configuration integrity check FAILED" \
+        >> /var/log/openclaw/security-alerts.log
+fi
+ICHECKEOF
+chmod 0700 /usr/local/bin/openclaw-integrity-check
+
+# ---------------------------------------------------------------------------
+# 12. dnf-automatic -- security updates only, auto-apply
 # ---------------------------------------------------------------------------
 log "Configuring dnf-automatic for security updates"
 dnf install -y dnf-automatic
@@ -339,12 +533,13 @@ DNFEOF
 systemctl enable --now dnf-automatic-install.timer
 
 # ---------------------------------------------------------------------------
-# 10. Sysctl hardening
+# 13. Sysctl hardening
 # ---------------------------------------------------------------------------
 log "Applying sysctl hardening"
 cat > /etc/sysctl.d/99-openclaw-hardening.conf << 'SYSEOF'
-# Disable IP forwarding -- not a router
-net.ipv4.ip_forward = 0
+# Docker requires ip_forward=1 for container networking.
+# Do NOT set ip_forward=0 -- it breaks Docker bridge routing.
+# net.ipv4.ip_forward = 1  (managed by Docker daemon)
 
 # Enable SYN cookies to mitigate SYN flood attacks
 net.ipv4.tcp_syncookies = 1
@@ -382,7 +577,7 @@ SYSEOF
 sysctl --system
 
 # ---------------------------------------------------------------------------
-# 11. Disable unnecessary services
+# 14. Disable unnecessary services
 # ---------------------------------------------------------------------------
 log "Disabling unnecessary services"
 for svc in bluetooth avahi-daemon cups; do
@@ -392,7 +587,7 @@ for svc in bluetooth avahi-daemon cups; do
 done
 
 # ---------------------------------------------------------------------------
-# 12. Install and configure auditd
+# 15. Install and configure auditd
 # ---------------------------------------------------------------------------
 log "Configuring auditd"
 dnf install -y audit
@@ -426,7 +621,7 @@ systemctl enable --now auditd
 augenrules --load 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-# 13. CIS file permissions
+# 16. CIS file permissions
 # ---------------------------------------------------------------------------
 log "Enforcing CIS file permissions"
 chmod 0644 /etc/passwd
@@ -435,7 +630,7 @@ chmod 0600 /etc/shadow
 chmod 0600 /etc/gshadow
 
 # ---------------------------------------------------------------------------
-# 14. Signal completion
+# 17. Signal completion
 # ---------------------------------------------------------------------------
 if command -v /opt/aws/bin/cfn-signal &>/dev/null; then
     INSTANCE_ID=$(ec2-metadata -i | cut -d' ' -f2 2>/dev/null || \
