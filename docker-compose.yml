@@ -21,6 +21,8 @@ services:
       SEARXNG_BASE_URL: http://searxng:8080
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "searxng:172.27.0.30"
+      - "life-firewall:172.27.0.40"
     volumes:
       - ${OPENCLAW_CONFIG_DIR:-~/.openclaw}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR:-~/.openclaw/workspace}:/home/node/.openclaw/workspace

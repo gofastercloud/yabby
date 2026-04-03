@@ -64,9 +64,10 @@ iptables -A "$CHAIN" -s 172.28.0.53 -p tcp --dport 443 -j ACCEPT
 # 8. Allow SearXNG outbound HTTPS (search queries)
 iptables -A "$CHAIN" -s 172.28.0.30 -p tcp --dport 443 -j ACCEPT
 
-# 9. Allow OpenClaw outbound HTTPS (443) and IMAPS (993)
+# 9. Allow OpenClaw outbound HTTPS (443), IMAPS (993), Ollama (11434)
 iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 443 -j ACCEPT
 iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 993 -j ACCEPT
+iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 11434 -j ACCEPT
 
 # 10. Drop everything else from egress network
 iptables -A "$CHAIN" -s 172.28.0.0/24 -j DROP
