@@ -4,7 +4,7 @@
 
 services:
   openclaw-gateway:
-    image: ghcr.io/openclaw/openclaw:latest
+    image: ghcr.io/openclaw/openclaw@sha256:0b2170d5ec3a487a6313ed0556d377c5c5c80a0f806043daa2e685a4bedd45e3
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -60,7 +60,7 @@ services:
         condition: service_healthy
 
   blocky:
-    image: spx01/blocky:v0.24
+    image: spx01/blocky@sha256:9a82e0235c52ef3048586f8006add06e52132adaae70d02f980569dae16421a2
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -90,7 +90,7 @@ services:
           cpus: "0.25"
 
   searxng:
-    image: searxng/searxng:2026.3.29-7ac4ff39f
+    image: searxng/searxng@sha256:4d7ed8b7035ecf827bd901ba6d32f5c32d8119bc09bb3cdafeb0ce58f1b951c1
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -125,7 +125,7 @@ services:
         condition: service_healthy
 
   egress-firewall:
-    image: alpine:3.21
+    image: alpine@sha256:c3f8e73fdb79deaebaa2037150150191b9dcbfba68b4a46d70103204c53f4709
     read_only: true
     cap_drop:
       - ALL
@@ -145,7 +145,7 @@ services:
           cpus: "0.1"
 
   dozzle:
-    image: amir20/dozzle:v8.12.8
+    image: amir20/dozzle@sha256:8ff3115c9c9dd7576839df6f2575de345ca7cafa398cf2496f1f19c31d862ac1
     read_only: true
     security_opt:
       - no-new-privileges:true

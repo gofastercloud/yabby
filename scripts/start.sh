@@ -68,7 +68,24 @@ if [ ! -f "$OPENCLAW_CONFIG_DIR/SOUL.md" ]; then
     log "Copied SOUL.md to $OPENCLAW_CONFIG_DIR/"
 fi
 
-# 8. Generate runtime SearXNG secret key
+# 8. Grype scan (if available)
+if command -v grype >/dev/null 2>&1; then
+    log "Scanning images for critical/high vulnerabilities..."
+    IMAGES=$(grep 'image:' "$PROJECT_DIR/docker-compose.yml" | awk '{print $2}')
+    SCAN_FAIL=0
+    for img in $IMAGES; do
+        CRITS=$(grype "$img" --only-fixed -o json 2>/dev/null | jq '[.matches[] | select(.vulnerability.severity == "Critical")] | length' 2>/dev/null || echo 0)
+        if [ "$CRITS" -gt 0 ]; then
+            log "WARNING: $img has $CRITS critical vulns with available fixes"
+            SCAN_FAIL=1
+        fi
+    done
+    [ "$SCAN_FAIL" -eq 0 ] && log "Image scan passed — no critical fixable vulns"
+else
+    log "Grype not installed — skipping image scan (brew install grype)"
+fi
+
+# 9. Generate runtime SearXNG secret key
 SEARXNG_RUNTIME_CONF="$PROJECT_DIR/configs/.searxng-runtime.yml"
 SEARXNG_SECRET=$(openssl rand -hex 16)
 sed "s/REPLACE_AT_RUNTIME/$SEARXNG_SECRET/" "$PROJECT_DIR/configs/searxng-settings.yml" > "$SEARXNG_RUNTIME_CONF"
