@@ -113,9 +113,7 @@ def test_dozzle_loopback_only(compose):
         assert port.startswith("127.0.0.1:"), f"Dozzle port {port} not bound to loopback"
 
 
-def test_no_latest_tag_except_openclaw(compose):
+def test_all_images_digest_pinned(compose):
     for name, svc in compose["services"].items():
         image = svc.get("image", "")
-        if name == "openclaw-gateway":
-            continue
-        assert ":latest" not in image, f"{name} uses :latest tag"
+        assert "@sha256:" in image, f"{name} not pinned to digest: {image}"
