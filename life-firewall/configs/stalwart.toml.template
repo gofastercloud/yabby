@@ -1,24 +1,19 @@
 # Stalwart configuration for life-firewall.
 # Local-only mail + calendar server. Not internet-facing.
 # Generated from template by entrypoint.sh — do not edit directly.
+# Note: uses high ports (>1024) to run as non-root.
 
 [server]
 hostname = "life-firewall.local"
 max-connections = 32
 
 [server.listener.imap]
-bind = ["0.0.0.0:993"]
-protocol = "imap"
-tls.implicit = false
-
-[server.listener.imaps]
-bind = ["0.0.0.0:143"]
+bind = ["0.0.0.0:1143"]
 protocol = "imap"
 
 [server.listener.smtp-submission]
-bind = ["0.0.0.0:465"]
+bind = ["0.0.0.0:1465"]
 protocol = "smtp"
-tls.implicit = false
 
 [server.listener.http]
 bind = ["0.0.0.0:8080"]
