@@ -1,6 +1,5 @@
-# Blocky DNS firewall configuration for OpenDeclawed sidecar stack.
-# Provides DNS-level threat filtering, cryptomining blocking, and
-# DoH-bypass prevention for the OpenClaw container.
+# Blocky DNS firewall for OpenDeclawed local deployment.
+# Threat filtering, cryptomining blocking, DoH-bypass prevention.
 
 upstreams:
   groups:
@@ -47,8 +46,6 @@ blocking:
         oauth2.googleapis.com
         accounts.google.com
         caldav.icloud.com
-        bedrock-runtime.ap-southeast-2.amazonaws.com
-        sts.ap-southeast-2.amazonaws.com
         www.google.com
         www.bing.com
         duckduckgo.com

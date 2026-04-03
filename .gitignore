@@ -4,12 +4,9 @@ __pycache__/
 *.egg-info/
 dist/
 build/
-cdk.out/
-cdk.context.json
 .env
 *.local.md
-node_modules/
 .DS_Store
-config.yaml
-config.local.yaml
-secrets.yaml
+*.pid
+configs/.searxng-runtime.yml
+scripts/health-check-cron.sh

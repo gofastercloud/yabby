@@ -1,5 +1,5 @@
-# SearXNG agent-optimized configuration for OpenDeclawed sidecar stack.
-# Provides JSON search API for AI agent web search.
+# SearXNG configuration for OpenDeclawed local deployment.
+# Provides JSON search API for the OpenClaw agent's web_search tool.
 
 use_default_settings: true
 
@@ -21,7 +21,7 @@ search:
 server:
   bind_address: "0.0.0.0"
   port: 8080
-  secret_key: "GENERATED_AT_BOOT"
+  secret_key: "REPLACE_AT_RUNTIME"
   public_instance: false
   limiter: true
   image_proxy: false
