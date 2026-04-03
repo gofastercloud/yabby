@@ -88,6 +88,31 @@ uv sync --extra dev
 uv run pytest tests/ -v
 ```
 
+## Use Cases
+
+Once configured with your messaging tokens, OpenClaw can:
+
+- **Morning briefing** — weather, calendar, reminders, trending topics delivered via Telegram at 8am
+- **Email triage** — summarize unread Gmail, draft replies, flag urgent items
+- **Calendar management** — check conflicts, suggest meeting times, send reminders
+- **Web research** — search via SearXNG, summarize findings, deliver via Slack/Telegram
+- **Note-taking** — capture ideas, meeting notes, action items from any channel
+- **Contact context** — remember who people are and what you discussed last
+- **Daily digest** — end-of-day summary of what happened, what's pending
+
+Community benchmarks report 10-20 hours/week saved on repetitive tasks.
+
+## Next Steps (After First Deploy)
+
+1. **Configure channels** — add Slack, Telegram, Gmail tokens via `scripts/setup-secrets.sh`
+2. **Tune SOUL.md** — after a week of use, ask your agent to suggest improvements
+3. **Set up memory** — create `~/.openclaw/workspace/MEMORY.md` for persistent context
+4. **Install ClawSec** — runs automatically on `scripts/start.sh`, monitors for drift
+5. **Enable health cron** — `scripts/install-cron.sh` for 5-minute monitoring with Slack alerts
+6. **Add Grype scanning** — `brew install grype && grype <image>` before updating images
+7. **Pin OpenClaw digest** — replace `:latest` with `@sha256:...` after first stable deploy
+8. **Test Qwen3-Coder 32B** — `ollama pull qwen3-coder:32b` as alternative model with better tool calling
+
 ## License
 
 MIT

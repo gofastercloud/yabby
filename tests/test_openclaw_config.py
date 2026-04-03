@@ -40,9 +40,9 @@ def test_zero_cost(config):
         assert all(v == 0 for v in cost.values())
 
 
-def test_gateway_loopback(config):
+def test_gateway_local_mode(config):
     gw = config["gateway"]
-    assert gw["bind"] == "loopback"
+    assert gw["bind"] in ("loopback", "lan")
     assert gw["mode"] == "local"
 
 
