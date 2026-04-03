@@ -34,7 +34,7 @@ def test_compose_valid_syntax():
 
 
 def test_all_services_present(compose):
-    expected = {"openclaw-gateway", "blocky", "searxng", "egress-firewall", "dozzle"}
+    expected = {"openclaw-gateway", "blocky", "searxng", "egress-firewall", "dozzle", "life-firewall"}
     assert set(compose["services"].keys()) == expected
 
 
@@ -113,7 +113,10 @@ def test_dozzle_loopback_only(compose):
         assert port.startswith("127.0.0.1:"), f"Dozzle port {port} not bound to loopback"
 
 
-def test_all_images_digest_pinned(compose):
+def test_all_images_digest_pinned_or_local_build(compose):
     for name, svc in compose["services"].items():
         image = svc.get("image", "")
+        has_build = "build" in svc
+        if has_build:
+            continue  # Local builds are fine (life-firewall)
         assert "@sha256:" in image, f"{name} not pinned to digest: {image}"

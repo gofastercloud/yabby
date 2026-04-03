@@ -45,6 +45,8 @@ blocking:
         oauth2.googleapis.com
         accounts.google.com
         caldav.icloud.com
+        imap.mail.me.com
+        apidata.googleusercontent.com
         www.google.com
         www.bing.com
         duckduckgo.com

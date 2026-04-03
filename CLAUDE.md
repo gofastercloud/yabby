@@ -48,6 +48,7 @@ Host (macOS)
 ```
 
 OpenClaw connects to Ollama via `host.docker.internal:11434/v1` (OpenAI-compatible API).
+OpenClaw reads email/calendar via `life-firewall:993` (IMAP) and `life-firewall:8080` (CalDAV) — personal credentials never leave life-firewall.
 
 ## Key Files
 
@@ -59,6 +60,7 @@ OpenClaw connects to Ollama via `host.docker.internal:11434/v1` (OpenAI-compatib
 | `configs/blocky-config.yml` | DNS firewall rules and allowlist |
 | `configs/searxng-settings.yml` | Search engine configuration |
 | `configs/egress-firewall.sh` | iptables DOCKER-USER chain rules |
+| `life-firewall/` | Air-gapped email/calendar bridge (Stalwart + fetchmail + vdirsyncer) |
 | `scripts/start.sh` | Launch Ollama + Docker stack |
 | `scripts/stop.sh` | Graceful shutdown |
 | `scripts/setup-secrets.sh` | Interactive secret collection |
