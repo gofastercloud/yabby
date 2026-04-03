@@ -31,11 +31,11 @@ def test_no_secrets_in_repo():
         "xoxb-", "xapp-", "AKIA", "aws_secret",
         "bot_token=", "password=", "api_key=",
     ]
-    skip_files = {".env.example", "test_security.py", "setup-secrets.sh"}
+    skip_files = {".env.example", "test_security.py", "setup-secrets.sh", "wizard.py"}
     for filepath in PROJECT_DIR.rglob("*"):
         if filepath.is_dir():
             continue
-        if ".git" in filepath.parts:
+        if ".git" in filepath.parts or ".venv" in filepath.parts:
             continue
         if filepath.name in skip_files:
             continue

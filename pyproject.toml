@@ -4,6 +4,7 @@ version = "0.2.0"
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0.2,<7",
+    "rich>=14.3.3",
 ]
 
 [project.optional-dependencies]
