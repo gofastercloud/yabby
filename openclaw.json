@@ -10,12 +10,11 @@
           {
             "id": "opendeclawed",
             "name": "Gemma 4 26B MoE (Ollama, q4_0 KV, temp 0.1)",
-            "reasoning": false,
+            "reasoning": true,
             "input": ["text"],
             "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
             "contextWindow": 40000,
-            "maxTokens": 8192,
-            "stream": false
+            "maxTokens": 8192
           }
         ]
       }
