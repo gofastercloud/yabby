@@ -1,0 +1,52 @@
+# Stalwart configuration for life-firewall.
+# Local-only mail + calendar server. Not internet-facing.
+# Generated from template by entrypoint.sh — do not edit directly.
+
+[server]
+hostname = "life-firewall.local"
+max-connections = 32
+
+[server.listener.imap]
+bind = ["0.0.0.0:993"]
+protocol = "imap"
+tls.implicit = false
+
+[server.listener.imaps]
+bind = ["0.0.0.0:143"]
+protocol = "imap"
+
+[server.listener.smtp-submission]
+bind = ["0.0.0.0:465"]
+protocol = "smtp"
+tls.implicit = false
+
+[server.listener.http]
+bind = ["0.0.0.0:8080"]
+protocol = "http"
+
+[storage]
+data = "rocksdb"
+blob = "rocksdb"
+fts = "rocksdb"
+lookup = "rocksdb"
+directory = "internal"
+
+[store.rocksdb]
+type = "rocksdb"
+path = "/opt/stalwart/data/db"
+
+[directory.internal]
+type = "internal"
+store = "rocksdb"
+
+[tracer.stdout]
+type = "stdout"
+level = "info"
+enable = true
+
+[session.smtp.relay]
+host = "${LF_SMTP_RELAY_HOST}"
+port = ${LF_SMTP_RELAY_PORT:-465}
+tls.implicit = true
+auth.username = "${LF_SMTP_RELAY_USER}"
+auth.secret = "${LF_SMTP_RELAY_PASSWORD}"

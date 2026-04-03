@@ -43,7 +43,17 @@ for src in 172.28.0.30 172.28.0.53; do
     iptables -A "$CHAIN" -s "$src" -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP
 done
 
-# 7. Allow Blocky outbound HTTPS (DoH upstream)
+# 7. Life-firewall (172.28.0.40): DNS rebinding defense + allow IMAPS/SMTPS/HTTPS
+iptables -A "$CHAIN" -s 172.28.0.40 -d 10.0.0.0/8 -m conntrack --ctstate NEW -j DROP
+iptables -A "$CHAIN" -s 172.28.0.40 -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP
+iptables -A "$CHAIN" -s 172.28.0.40 -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP
+iptables -A "$CHAIN" -s 172.28.0.40 -d 100.64.0.0/10 -m conntrack --ctstate NEW -j DROP
+iptables -A "$CHAIN" -s 172.28.0.40 -d 169.254.0.0/16 -m conntrack --ctstate NEW -j DROP
+iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 993 -j ACCEPT
+iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 465 -j ACCEPT
+iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 443 -j ACCEPT
+
+# 8. Allow Blocky outbound HTTPS (DoH upstream)
 iptables -A "$CHAIN" -s 172.28.0.53 -p tcp --dport 443 -j ACCEPT
 
 # 8. Allow SearXNG outbound HTTPS (search queries)

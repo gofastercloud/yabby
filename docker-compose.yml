@@ -172,6 +172,53 @@ services:
           memory: 64m
           cpus: "0.25"
 
+  life-firewall:
+    build:
+      context: ./life-firewall
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    restart: unless-stopped
+    env_file:
+      - ${LIFE_FIREWALL_ENV:-~/.openclaw/life-firewall.env}
+    environment:
+      TZ: ${TZ:-Australia/Sydney}
+    volumes:
+      - life-firewall-data:/opt/stalwart
+      - ./life-firewall/configs/:/etc/life-firewall/:ro
+    tmpfs:
+      - /tmp:size=128m
+      - /run:size=16m
+      - /home/lifefw:size=64m
+      - /var/log/supervisor:size=16m
+    networks:
+      openclaw-internal:
+        ipv4_address: 172.27.0.40
+      openclaw-egress:
+        ipv4_address: 172.28.0.40
+    dns:
+      - 172.27.0.53
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/healthz/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+          cpus: "0.5"
+    depends_on:
+      blocky:
+        condition: service_healthy
+
+volumes:
+  life-firewall-data:
+
 networks:
   openclaw-internal:
     driver: bridge
