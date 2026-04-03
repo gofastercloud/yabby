@@ -19,9 +19,8 @@ services:
       TERM: xterm-256color
       TZ: ${TZ:-Australia/Sydney}
     volumes:
-      - ${OPENCLAW_CONFIG_DIR:-~/.openclaw}:/home/node/.openclaw:ro
+      - ${OPENCLAW_CONFIG_DIR:-~/.openclaw}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR:-~/.openclaw/workspace}:/home/node/.openclaw/workspace
-      - openclaw-state:/home/node/.openclaw/agents
     tmpfs:
       - /tmp:size=256m
       - /home/node/.cache:size=128m
@@ -78,11 +77,11 @@ services:
       openclaw-egress:
         ipv4_address: 172.28.0.53
     healthcheck:
-      test: ["CMD", "blocky", "healthcheck"]
-      interval: 30s
+      test: ["CMD", "/app/blocky", "healthcheck"]
+      interval: 10s
       timeout: 3s
-      retries: 3
-      start_period: 10s
+      retries: 5
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -90,7 +89,7 @@ services:
           cpus: "0.25"
 
   searxng:
-    image: searxng/searxng:2025.3.31
+    image: searxng/searxng:2026.3.29-7ac4ff39f
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -144,47 +143,6 @@ services:
           memory: 32m
           cpus: "0.1"
 
-  docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3.0
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    init: true
-    restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      CONTAINERS: 1
-      IMAGES: 0
-      NETWORKS: 0
-      VOLUMES: 0
-      SERVICES: 0
-      TASKS: 0
-      BUILD: 0
-      COMMIT: 0
-      CONFIGS: 0
-      DISTRIBUTION: 0
-      EXEC: 0
-      GRPC: 0
-      NODES: 0
-      PLUGINS: 0
-      SECRETS: 0
-      SESSION: 0
-      SWARM: 0
-      SYSTEM: 0
-      POST: 0
-      LOG_LEVEL: warning
-    networks:
-      openclaw-internal:
-        ipv4_address: 172.27.0.99
-    deploy:
-      resources:
-        limits:
-          memory: 32m
-          cpus: "0.1"
-
   dozzle:
     image: amir20/dozzle:v8.12.8
     read_only: true
@@ -194,16 +152,14 @@ services:
       - ALL
     init: true
     restart: unless-stopped
+    volumes:
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
     environment:
-      DOCKER_HOST: tcp://docker-socket-proxy:2375
       DOZZLE_NO_ANALYTICS: "true"
     ports:
       - "127.0.0.1:9999:8080"
-    networks:
-      openclaw-internal:
-        ipv4_address: 172.27.0.98
     healthcheck:
-      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8080/"]
+      test: ["CMD", "/dozzle", "healthcheck"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -213,11 +169,6 @@ services:
         limits:
           memory: 64m
           cpus: "0.25"
-    depends_on:
-      - docker-socket-proxy
-
-volumes:
-  openclaw-state:
 
 networks:
   openclaw-internal:

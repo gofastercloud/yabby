@@ -34,7 +34,7 @@ def test_compose_valid_syntax():
 
 
 def test_all_services_present(compose):
-    expected = {"openclaw-gateway", "blocky", "searxng", "egress-firewall", "docker-socket-proxy", "dozzle"}
+    expected = {"openclaw-gateway", "blocky", "searxng", "egress-firewall", "dozzle"}
     assert set(compose["services"].keys()) == expected
 
 
@@ -94,29 +94,17 @@ def test_all_services_have_healthcheck_or_entrypoint(compose):
         assert has_health or has_entry, f"{name} missing healthcheck or entrypoint"
 
 
-def test_config_dir_mounted_readonly(compose):
+def test_config_dir_mounted(compose):
     volumes = compose["services"]["openclaw-gateway"]["volumes"]
-    config_mount = [v for v in volumes if ".openclaw" in str(v) and "workspace" not in str(v) and "agents" not in str(v)]
+    config_mount = [v for v in volumes if ".openclaw" in str(v) and "workspace" not in str(v)]
     assert len(config_mount) == 1
-    assert ":ro" in config_mount[0]
 
 
-def test_docker_socket_only_on_proxy(compose):
-    for name, svc in compose["services"].items():
-        volumes = svc.get("volumes", [])
-        sock_mounts = [v for v in volumes if "docker.sock" in str(v)]
-        if name == "docker-socket-proxy":
-            assert len(sock_mounts) == 1
-            assert ":ro" in sock_mounts[0]
-        else:
-            assert len(sock_mounts) == 0, f"{name} has direct Docker socket access"
-
-
-def test_socket_proxy_blocks_writes(compose):
-    env = compose["services"]["docker-socket-proxy"]["environment"]
-    assert env.get("POST") == 0
-    assert env.get("EXEC") == 0
-    assert env.get("BUILD") == 0
+def test_dozzle_docker_socket_readonly(compose):
+    volumes = compose["services"]["dozzle"]["volumes"]
+    sock_mount = [v for v in volumes if "docker.sock" in str(v)]
+    assert len(sock_mount) == 1
+    assert ":ro" in sock_mount[0]
 
 
 def test_dozzle_loopback_only(compose):
