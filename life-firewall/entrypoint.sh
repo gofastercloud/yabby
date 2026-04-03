@@ -32,6 +32,11 @@ fi
 
 # --- 3. Generate Stalwart config (Finding 1: validate after envsubst) ---
 log "Generating Stalwart configuration..."
+# Set defaults for optional env vars before envsubst
+export LF_SMTP_RELAY_HOST="${LF_SMTP_RELAY_HOST:-smtp.gmail.com}"
+export LF_SMTP_RELAY_PORT="${LF_SMTP_RELAY_PORT:-465}"
+export LF_SMTP_RELAY_USER="${LF_SMTP_RELAY_USER:-unset}"
+export LF_SMTP_RELAY_PASSWORD="${LF_SMTP_RELAY_PASSWORD:-unset}"
 envsubst < "$TEMPLATES/stalwart.toml.template" > "$STALWART_DIR/etc/config.toml"
 # Validate: stalwart will fail to start on invalid TOML, which we catch below.
 

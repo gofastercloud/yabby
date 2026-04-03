@@ -41,7 +41,7 @@ enable = true
 
 [session.smtp.relay]
 host = "${LF_SMTP_RELAY_HOST}"
-port = ${LF_SMTP_RELAY_PORT:-465}
+port = ${LF_SMTP_RELAY_PORT}
 tls.implicit = true
 auth.username = "${LF_SMTP_RELAY_USER}"
 auth.secret = "${LF_SMTP_RELAY_PASSWORD}"
