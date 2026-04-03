@@ -128,7 +128,6 @@ services:
 
   egress-firewall:
     image: alpine@sha256:c3f8e73fdb79deaebaa2037150150191b9dcbfba68b4a46d70103204c53f4709
-    read_only: true
     cap_drop:
       - ALL
     cap_add:
@@ -139,7 +138,7 @@ services:
     network_mode: host
     volumes:
       - ./configs/egress-firewall.sh:/firewall.sh:ro
-    entrypoint: ["/bin/sh", "-c", "while true; do sh /firewall.sh; sleep 60; done"]
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache iptables >/dev/null 2>&1 && while true; do sh /firewall.sh; sleep 60; done"]
     deploy:
       resources:
         limits:
