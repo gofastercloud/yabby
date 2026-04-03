@@ -13,7 +13,8 @@ prompt_secret() {
     local name="$1" desc="$2" pattern="${3:-}" value=""
     while true; do
         printf "%s (%s): " "$name" "$desc" >&2
-        read -r value
+        read -rs value
+        echo >&2
         if [ -z "$value" ]; then
             log "  Skipped (empty)"
             echo ""

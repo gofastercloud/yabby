@@ -5,7 +5,7 @@ set -eu
 log() { echo "[life-firewall] $(date '+%H:%M:%S') $*"; }
 
 LOCAL_USER="${LF_LOCAL_USER:-odc}"
-LOCAL_PASS="${LF_LOCAL_PASSWORD:-changeme}"
+LOCAL_PASS="${LF_LOCAL_PASSWORD:?ERROR: LF_LOCAL_PASSWORD must be set in life-firewall.env}"
 STALWART_DIR="/opt/stalwart"
 TEMPLATES="/etc/life-firewall"
 
@@ -64,17 +64,25 @@ AUTH="Authorization: Bearer $ADMIN_TOKEN"
 
 create_account() {
     local user="$1" pass="$2" name="$3"
-    if curl -sf -H "$AUTH" "$API/account/$user" >/dev/null 2>&1; then
+    # Use header file to avoid leaking admin token in /proc/cmdline
+    AUTH_FILE=$(mktemp)
+    printf 'Authorization: Bearer %s' "$ADMIN_TOKEN" > "$AUTH_FILE"
+    chmod 600 "$AUTH_FILE"
+
+    if curl -sf -H "@$AUTH_FILE" "$API/account/$user" >/dev/null 2>&1; then
         log "Account '$user' already exists"
+        rm -f "$AUTH_FILE"
         return 0
     fi
+    # Pipe JSON body via stdin to avoid password in /proc/cmdline
     PAYLOAD=$(printf '{"name":"%s","type":"individual","secrets":["%s"],"description":"%s"}' \
         "$(printf '%s' "$user" | sed 's/["\]/\\&/g')" \
         "$(printf '%s' "$pass" | sed 's/["\]/\\&/g')" \
         "$(printf '%s' "$name" | sed 's/["\]/\\&/g')")
-    curl -sf -X POST -H "$AUTH" -H "Content-Type: application/json" \
-        "$API/account" -d "$PAYLOAD" \
+    printf '%s' "$PAYLOAD" | curl -sf -X POST -H "@$AUTH_FILE" -H "Content-Type: application/json" \
+        "$API/account" -d @- \
         >/dev/null 2>&1 && log "Created account '$user'" || log "WARNING: Failed to create account '$user'"
+    rm -f "$AUTH_FILE"
 }
 
 create_account "owner" "$OWNER_PASS" "Owner (sync target)"
@@ -162,6 +170,10 @@ fi
 
 chown -R lifefw:lifefw /home/lifefw/.vdirsyncer
 
-# --- 8. Start supervisor ---
+# --- 8. Clear sensitive env vars before handing off to supervisor ---
+unset LF_GMAIL_APP_PASSWORD LF_ICLOUD_APP_PASSWORD LF_GOOGLE_CLIENT_SECRET
+unset LF_SMTP_RELAY_PASSWORD LF_LOCAL_PASSWORD ADMIN_TOKEN OWNER_PASS
+
+# --- 9. Start supervisor ---
 log "Starting fetchmail + vdirsyncer via supervisor..."
 exec /usr/bin/supervisord -c /etc/supervisord.conf
