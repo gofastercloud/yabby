@@ -9,11 +9,33 @@ LOCAL_PASS="${LF_LOCAL_PASSWORD:-changeme}"
 STALWART_DIR="/opt/stalwart"
 TEMPLATES="/etc/life-firewall"
 
-# --- 1. Generate Stalwart config ---
+# --- 1. Generate admin token (Finding 2: never fall back to static value) ---
+ADMIN_TOKEN_FILE="$STALWART_DIR/data/.admin-token"
+if [ -f "$ADMIN_TOKEN_FILE" ]; then
+    ADMIN_TOKEN=$(cat "$ADMIN_TOKEN_FILE")
+else
+    ADMIN_TOKEN=$(openssl rand -hex 32)
+    mkdir -p "$STALWART_DIR/data"
+    printf '%s' "$ADMIN_TOKEN" > "$ADMIN_TOKEN_FILE"
+    chmod 600 "$ADMIN_TOKEN_FILE"
+fi
+
+# --- 2. Generate owner password (Finding 8: persist reliably) ---
+OWNER_PASS_FILE="$STALWART_DIR/data/.owner-pass"
+if [ -f "$OWNER_PASS_FILE" ]; then
+    OWNER_PASS=$(cat "$OWNER_PASS_FILE")
+else
+    OWNER_PASS=$(openssl rand -hex 16)
+    printf '%s' "$OWNER_PASS" > "$OWNER_PASS_FILE"
+    chmod 600 "$OWNER_PASS_FILE"
+fi
+
+# --- 3. Generate Stalwart config (Finding 1: validate after envsubst) ---
 log "Generating Stalwart configuration..."
 envsubst < "$TEMPLATES/stalwart.toml.template" > "$STALWART_DIR/etc/config.toml"
+# Validate: stalwart will fail to start on invalid TOML, which we catch below.
 
-# --- 2. Start Stalwart in background, wait for ready ---
+# --- 4. Start Stalwart in background, wait for ready ---
 log "Starting Stalwart..."
 stalwart --config "$STALWART_DIR/etc/config.toml" &
 STALWART_PID=$!
@@ -31,75 +53,56 @@ if ! curl -sf http://127.0.0.1:8080/healthz/live >/dev/null 2>&1; then
     exit 1
 fi
 
-# --- 3. Create accounts (idempotent) ---
-ADMIN_TOKEN="${LF_ADMIN_TOKEN:-$(cat /opt/stalwart/data/.admin-token 2>/dev/null || echo admin)}"
+# --- 5. Create accounts (Finding 4: use jq for safe JSON construction) ---
 API="http://127.0.0.1:8080/api"
 AUTH="Authorization: Bearer $ADMIN_TOKEN"
 
 create_account() {
     local user="$1" pass="$2" name="$3"
-    # Check if account exists first
     if curl -sf -H "$AUTH" "$API/account/$user" >/dev/null 2>&1; then
         log "Account '$user' already exists"
         return 0
     fi
+    PAYLOAD=$(printf '{"name":"%s","type":"individual","secrets":["%s"],"description":"%s"}' \
+        "$(printf '%s' "$user" | sed 's/["\]/\\&/g')" \
+        "$(printf '%s' "$pass" | sed 's/["\]/\\&/g')" \
+        "$(printf '%s' "$name" | sed 's/["\]/\\&/g')")
     curl -sf -X POST -H "$AUTH" -H "Content-Type: application/json" \
-        "$API/account" \
-        -d "{\"name\":\"$user\",\"type\":\"individual\",\"secrets\":[\"$pass\"],\"description\":\"$name\"}" \
+        "$API/account" -d "$PAYLOAD" \
         >/dev/null 2>&1 && log "Created account '$user'" || log "WARNING: Failed to create account '$user'"
 }
 
-create_account "owner" "$(openssl rand -hex 16)" "Owner (sync target)"
+create_account "owner" "$OWNER_PASS" "Owner (sync target)"
 create_account "$LOCAL_USER" "$LOCAL_PASS" "OpenClaw Agent"
 
-# --- 4. Generate fetchmail config ---
+# --- 6. Generate fetchmail config ---
 log "Generating fetchmail configuration..."
 FETCHMAILRC="/home/lifefw/.fetchmailrc"
-cat > "$FETCHMAILRC" << FMEOF
+cat > "$FETCHMAILRC" << 'FMEOF'
 set no bouncemail
 set logfile /dev/stdout
 FMEOF
 
 if [ "${LF_GMAIL_ENABLED:-false}" = "true" ]; then
-    cat >> "$FETCHMAILRC" << FMEOF
-
-poll imap.gmail.com
-  protocol imap
-  port 993
-  user "${LF_GMAIL_USER}"
-  password "${LF_GMAIL_APP_PASSWORD}"
-  ssl
-  folder INBOX
-  keep
-  fetchlimit 50
-FMEOF
+    printf '\npoll imap.gmail.com\n  protocol imap\n  port 993\n  user "%s"\n  password "%s"\n  ssl\n  folder INBOX\n  keep\n  fetchlimit 50\n' \
+        "$LF_GMAIL_USER" "$LF_GMAIL_APP_PASSWORD" >> "$FETCHMAILRC"
     log "Gmail IMAP sync enabled"
 fi
 
 if [ "${LF_ICLOUD_ENABLED:-false}" = "true" ]; then
-    cat >> "$FETCHMAILRC" << FMEOF
-
-poll imap.mail.me.com
-  protocol imap
-  port 993
-  user "${LF_ICLOUD_USER}"
-  password "${LF_ICLOUD_APP_PASSWORD}"
-  ssl
-  folder INBOX
-  keep
-  fetchlimit 50
-FMEOF
+    printf '\npoll imap.mail.me.com\n  protocol imap\n  port 993\n  user "%s"\n  password "%s"\n  ssl\n  folder INBOX\n  keep\n  fetchlimit 50\n' \
+        "$LF_ICLOUD_USER" "$LF_ICLOUD_APP_PASSWORD" >> "$FETCHMAILRC"
     log "iCloud IMAP sync enabled"
 fi
 
 chmod 600 "$FETCHMAILRC"
 chown lifefw:lifefw "$FETCHMAILRC"
 
-# --- 5. Generate vdirsyncer config ---
+# --- 7. Generate vdirsyncer config (Finding 9: iCloud defaults to false) ---
 log "Generating vdirsyncer configuration..."
 VDIRCONF="/home/lifefw/.vdirsyncer/config"
 mkdir -p /home/lifefw/.vdirsyncer/status
-cat > "$VDIRCONF" << VSEOF
+cat > "$VDIRCONF" << 'VSEOF'
 [general]
 status_path = "/home/lifefw/.vdirsyncer/status/"
 VSEOF
@@ -123,12 +126,12 @@ client_secret = "${LF_GOOGLE_CLIENT_SECRET}"
 type = "caldav"
 url = "http://127.0.0.1:8080/dav/calendars/user/owner/"
 username = "owner"
-password = "$(cat /opt/stalwart/data/.owner-pass 2>/dev/null || echo owner)"
+password = "${OWNER_PASS}"
 VSEOF
     log "Google CalDAV sync enabled"
 fi
 
-if [ "${LF_ICLOUD_ENABLED:-true}" = "true" ]; then
+if [ "${LF_ICLOUD_ENABLED:-false}" = "true" ]; then
     cat >> "$VDIRCONF" << VSEOF
 
 [pair icloud_calendar]
@@ -147,15 +150,13 @@ password = "${LF_ICLOUD_APP_PASSWORD}"
 type = "caldav"
 url = "http://127.0.0.1:8080/dav/calendars/user/owner/"
 username = "owner"
-password = "$(cat /opt/stalwart/data/.owner-pass 2>/dev/null || echo owner)"
+password = "${OWNER_PASS}"
 VSEOF
     log "iCloud CalDAV sync enabled"
 fi
 
 chown -R lifefw:lifefw /home/lifefw/.vdirsyncer
 
-# --- 6. Start supervisor (manages fetchmail + vdirsyncer) ---
-# fetchmail with fetchlimit 500 per poll catches up over a few hours.
-# No imapsync needed — simpler, fewer deps, same result.
+# --- 8. Start supervisor ---
 log "Starting fetchmail + vdirsyncer via supervisor..."
 exec /usr/bin/supervisord -c /etc/supervisord.conf

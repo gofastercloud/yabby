@@ -3,9 +3,9 @@
 # and vdirsyncer (calendar sync). Personal account credentials stay
 # isolated in this container — never exposed to the OpenClaw agent.
 
-FROM stalwartlabs/stalwart:latest AS stalwart-bin
+FROM stalwartlabs/stalwart@sha256:dcf575db2d53d9ef86d6ced8abe4ba491984659a0f8862cc6079ee7b41c3c568 AS stalwart-bin
 
-FROM python:3.12-slim-bookworm
+FROM python@sha256:31c0807da611e2e377a2e9b566ad4eb038ac5a5838cbbbe6f2262259b5dc77a0
 
 # Copy Stalwart binaries
 COPY --from=stalwart-bin /usr/local/bin/stalwart /usr/local/bin/stalwart
@@ -31,7 +31,9 @@ COPY supervisord.conf /etc/supervisord.conf
 COPY configs/ /etc/life-firewall/
 RUN chmod +x /entrypoint.sh
 
-EXPOSE 993 465 8080
+USER lifefw
+
+EXPOSE 1143 1465 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s \
     CMD curl -sf http://127.0.0.1:8080/healthz/live || exit 1

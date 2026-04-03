@@ -213,10 +213,11 @@ def step_secrets():
     val = Prompt.ask("  Slack webhook URL", default="")
     secrets["SLACK_WEBHOOK_URL"] = val
 
-    # Write .env
+    # Write .env (escape $ for Docker Compose env_file format)
     with open(ODC_ENV, "w") as f:
         for k, v in secrets.items():
-            f.write(f"{k}={v}\n")
+            escaped = v.replace("\\", "\\\\").replace("$", "$$")
+            f.write(f"{k}={escaped}\n")
     os.chmod(ODC_ENV, 0o600)
     console.print()
     console.print(f"[green]Secrets written to {ODC_ENV}[/]")
@@ -298,10 +299,11 @@ def step_life_firewall():
         secrets["LF_SMTP_RELAY_USER"] = Prompt.ask("  SMTP relay user")
         secrets["LF_SMTP_RELAY_PASSWORD"] = Prompt.ask("  SMTP relay password")
 
-    # Write life-firewall.env
+    # Write life-firewall.env (escape $ for Docker Compose env_file format)
     with open(LF_ENV, "w") as f:
         for k, v in secrets.items():
-            f.write(f"{k}={v}\n")
+            escaped = v.replace("\\", "\\\\").replace("$", "$$")
+            f.write(f"{k}={escaped}\n")
     os.chmod(LF_ENV, 0o600)
     console.print()
     console.print(f"[green]Life-firewall secrets written to {LF_ENV}[/]")

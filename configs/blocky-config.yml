@@ -63,6 +63,10 @@ blocking:
       - threats
       - cryptomining
       - doh-bypass
+    172.28.0.40/32:
+      - threats
+      - cryptomining
+      - doh-bypass
 
   blockType: zeroIp
   loading:
