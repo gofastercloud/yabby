@@ -145,6 +145,16 @@ All agent tool execution runs in isolated Docker containers:
 | OpenClaw image uses `:latest` tag | Pin to SHA256 digest on first deploy | Test flags this; remove exemption after pinning |
 | Config dir `:ro` may break OpenClaw state writes | Security requires read-only to protect SOUL.md and secrets | Agent state uses separate Docker volume; workspace has its own rw mount |
 
+## Real-World Incidents (Why This Hardening Matters)
+
+- **CVE-2026-25253 (CVSS 8.8):** Control UI gatewayUrl parameter accepted attacker-controlled WebSocket URLs, leaking auth tokens. Researcher gained access to API keys, Telegram tokens, Slack accounts, full chat histories, and could execute commands with admin privileges. Patched in v2026.1.29.
+- **ClawJacked:** Malicious websites could hijack local OpenClaw agents via WebSocket, sending commands as the authenticated user.
+- **Link preview exfiltration:** Prompt injection via Telegram/Discord link previews caused agents to generate attacker-controlled URLs that auto-transmitted secrets via preview metadata.
+- **ClawHub supply chain:** 800+ malicious skills (~20% of registry) discovered, primarily delivering macOS credential stealers (AMOS).
+- **30,000+ exposed instances** found on the public internet with default configurations.
+
+**Our mitigations:** Gateway bound to loopback/LAN only (not internet), Control UI locked to explicit origins, skills_install denied, read_only containers, DNS allowlist restricts reachable domains, SOUL.md anti-exfiltration directives, ClawSec integrity monitoring.
+
 ## Reporting Vulnerabilities
 
 If you discover a security vulnerability in OpenDeclawed, open a GitHub issue with the `security` label or contact the maintainer directly. Do not include exploit details in public issues.
