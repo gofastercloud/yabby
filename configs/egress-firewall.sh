@@ -5,6 +5,22 @@
 # Only containers on the openclaw-egress network have a route to the internet;
 # this script enforces per-container allowlists in that network.
 #
+# TRAFFIC SEPARATION — EXIT NODE CLIENTS ARE NATURALLY EXCLUDED
+# -------------------------------------------------------------
+# The DOCKER-USER chain only fires for traffic that traverses the Docker bridge
+# (i.e. traffic originating from or destined to a Docker container). Tailscale
+# exit node traffic is native macOS networking — it flows through the primary
+# network interface (en0) and never enters OrbStack's Linux VM or crosses the
+# Docker bridge. It is therefore completely unaffected by these rules.
+#
+# DNS separation works the same way: containers use Blocky via the explicit
+# "dns: 172.27.0.53" directive in docker-compose.yml. Exit node clients use
+# their own DNS. The block_rfc1918 rules below also drop any container attempt
+# to reach 100.64.0.0/10 (Tailscale CGNAT range), providing defence-in-depth
+# against a container trying to reach a tailnet nameserver.
+#
+# Result: OpenClaw → Blocky + egress firewall. Your devices → clean routing.
+#
 # SUBNET CONFIGURATION
 # --------------------
 # Default subnets match docker-compose.yml. Override by setting these variables

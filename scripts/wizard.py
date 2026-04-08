@@ -1194,12 +1194,31 @@ def step_tailscale(state: dict) -> None:
             return
     console.print("[green]Tailscale connected.[/green]")
 
-    exit_node = confirm("Set this Mac as a Tailscale exit node?", default=False)
+    console.print(Panel(
+        "[bold]Traffic separation — how this works:[/bold]\n\n"
+        "Exit node clients (MacBook, iPhone, iPad) route their internet traffic\n"
+        "through this Mac, but [bold]bypass Blocky and the egress firewall[/bold]:\n\n"
+        "  • Egress firewall operates on the [dim]DOCKER-USER[/dim] iptables chain inside\n"
+        "    OrbStack's Linux VM — it only fires for Docker container traffic.\n"
+        "    Tailscale exit node traffic is native macOS networking and never\n"
+        "    touches it.\n\n"
+        "  • Blocky DNS is used by containers via explicit [dim]dns: 172.27.0.53[/dim]\n"
+        "    in docker-compose.yml. Exit node clients use their own DNS unless\n"
+        "    the tailnet is configured to override it — [bold]do not do that[/bold].\n\n"
+        "[bold yellow]Important:[/bold yellow] in the Tailscale admin console → DNS, do [bold]NOT[/bold]\n"
+        "add this machine's Tailscale IP as a nameserver. That would route\n"
+        "all exit node clients' DNS through Blocky, which is not the intent.\n"
+        "OpenClaw containers get Blocky; your devices get clean routing.",
+        title="Exit Node — Traffic Separation",
+        border_style="dim",
+    ))
+
+    exit_node = confirm("Set this Mac as a Tailscale exit node?", default=True)
     state["data"]["tailscale_exit_node"] = exit_node
 
     if exit_node:
         subprocess.run(
-            ["tailscale", "up", "--advertise-exit-node", "--accept-routes"],
+            ["tailscale", "set", "--advertise-exit-node"],
             check=False,
         )
         write_config("TAILSCALE_EXIT_NODE", "true")
@@ -1211,19 +1230,23 @@ def step_tailscale(state: dict) -> None:
                     "2. Click the three-dot menu → [bold]Edit route settings[/bold]",
                     "3. Enable [bold]Use as exit node[/bold]",
                     "",
-                    "[bold]Client setup:[/bold]",
-                    "  macOS: Tailscale menu bar → Use exit node → this machine",
-                    "  iOS/iPadOS: Settings → Use exit node → this machine",
+                    "[bold]DNS — leave this alone:[/bold]",
+                    "  admin console → DNS → do NOT add this machine as a nameserver",
+                    "  Exit node clients should use their own DNS, not Blocky",
                     "",
-                    f"[bold]If behind Eero:[/bold] Port forward UDP 41641 → {local_ip() or 'your local IP'}",
+                    "[bold]Client setup (after approval):[/bold]",
+                    "  macOS:     Tailscale menu bar → Exit node → this machine",
+                    "  iOS/iPadOS: Settings → Exit node → this machine",
+                    "",
+                    f"[bold]If behind Eero:[/bold] port forward UDP 41641 → {local_ip() or 'this machine'}",
                 ]),
                 title="Approve Exit Node",
                 border_style="yellow",
             )
         )
-        wait_for_enter("Press Enter once you've approved the exit node")
+        wait_for_enter("Press Enter once you've approved the exit node in the admin console")
     else:
-        subprocess.run(["tailscale", "up", "--accept-routes"], check=False)
+        subprocess.run(["tailscale", "set", "--advertise-exit-node=false"], check=False)
         write_config("TAILSCALE_EXIT_NODE", "false")
 
     # Tailscale serve for Dozzle
