@@ -1540,53 +1540,92 @@ def step_harden_ssh(state: dict) -> None:
         mark_complete(state, 17)
         return
 
+    lan_ip = local_ip() or "<mac-mini-lan-ip>"
+
+    # ── Step A: create a dedicated SSH key on the MacBook ────────────────────
     console.print(Panel(
-        "bootstrap.sh enabled SSH with temporary password auth so you could\n"
-        "install remotely. Now that setup is complete, we should disable\n"
-        "password auth and require SSH key authentication only.\n\n"
-        "[bold]Before proceeding, ensure your SSH public key is authorised.[/bold]\n\n"
-        "From your MacBook:\n"
-        f"  [cyan]ssh-copy-id -i ~/.ssh/id_ed25519.pub {current_user}@$(hostname)[/cyan]\n\n"
-        "Or manually append your public key to:\n"
-        f"  [cyan]~/.ssh/authorized_keys[/cyan]",
-        title="SSH Hardening",
+        "[bold]Open a new terminal on your MacBook[/bold] and run:\n\n"
+        "[cyan]ssh-keygen -t ed25519 -a 100 \\\n"
+        f'    -C "opendeclawed@$(hostname)" \\\n'
+        "    -f ~/.ssh/opendeclawed[/cyan]\n\n"
+        "When prompted for a passphrase, [bold]choose a strong one[/bold] — this key\n"
+        "will be the only way in once password auth is disabled.\n\n"
+        "Key details:\n"
+        "  [dim]-t ed25519[/dim]   Ed25519 — compact, fast, PQC-hybrid compatible\n"
+        "  [dim]-a 100[/dim]       100 KDF rounds (vs default 16) — hardens passphrase against brute-force\n"
+        "  [dim]-f ~/.ssh/opendeclawed[/dim]   Dedicated key, not mixed with id_ed25519\n\n"
+        "The SSH session will negotiate [bold]ML-KEM-768 + X25519[/bold] (NIST PQC hybrid)\n"
+        "for key exchange — quantum-resistant even if the classical part is broken.",
+        title="1 of 3 — Create SSH Key (MacBook)",
+        border_style="yellow",
+    ))
+    input("Press Enter once the key is created (you should see ~/.ssh/opendeclawed.pub): ")
+
+    # ── Step B: copy the public key to the Mini ───────────────────────────────
+    console.print(Panel(
+        "[bold]Still in the MacBook terminal:[/bold]\n\n"
+        "[cyan]ssh-copy-id -i ~/.ssh/opendeclawed.pub "
+        f"{current_user}@{lan_ip}[/cyan]\n\n"
+        "Enter your Mac Mini password when prompted.\n"
+        "This appends your public key to ~/.ssh/authorized_keys on this machine.",
+        title="2 of 3 — Authorise Key (MacBook → Mini)",
         border_style="yellow",
     ))
 
-    # Check if any authorised keys exist
     auth_keys = Path.home() / ".ssh" / "authorized_keys"
-    has_keys = auth_keys.exists() and auth_keys.stat().st_size > 0
-
-    if not has_keys:
-        console.print("[yellow]No authorized_keys found yet.[/yellow]")
-        console.print(
-            "Add your public key now (run ssh-copy-id from your MacBook), then press Enter."
-        )
-        input("Press Enter when your key is in ~/.ssh/authorized_keys: ")
-        if not (auth_keys.exists() and auth_keys.stat().st_size > 0):
-            console.print("[yellow]Still no keys found. Skipping SSH hardening.[/yellow]")
-            console.print("Run this manually later:")
-            console.print(
-                "  sudo tee /etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf <<'EOF'\n"
-                f"  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n"
-                f"  PermitRootLogin no\n  AllowUsers {current_user}\n  EOF"
-            )
+    input("Press Enter once ssh-copy-id has run: ")
+    if not (auth_keys.exists() and auth_keys.stat().st_size > 0):
+        console.print("[yellow]No authorized_keys found yet — check that ssh-copy-id succeeded.[/yellow]")
+        console.print(f"Expected: {auth_keys}")
+        ans2 = Prompt.ask("Continue anyway?", choices=["y", "n"], default="n")
+        if ans2.lower() != "y":
+            console.print("[yellow]SSH hardening skipped. Re-run the wizard to retry.[/yellow]")
+            _print_ssh_client_config(current_user)
             mark_complete(state, 17)
             return
 
-    console.print("[green]authorized_keys found.[/green]")
-    ans = Prompt.ask("Disable password SSH auth and require keys only?", choices=["y", "n"], default="y")
+    console.print("[green]authorized_keys present.[/green]")
+
+    # ── Step C: harden sshd ───────────────────────────────────────────────────
+    console.print(Panel(
+        "Disabling password auth and applying crypto hardening to sshd.\n\n"
+        "KEX preference:\n"
+        "  [dim]mlkem768x25519-sha256[/dim]            NIST ML-KEM-768 hybrid (preferred)\n"
+        "  [dim]sntrup761x25519-sha512@openssh.com[/dim]  NTRU Prime hybrid (fallback)\n"
+        "  [dim]curve25519-sha256[/dim]                 X25519 classical (last resort)\n\n"
+        "Authentication: ed25519 only. ECDSA, RSA, and DSA host key types disabled.",
+        title="3 of 3 — Harden sshd (this machine)",
+        border_style="yellow",
+    ))
+
+    ans = Prompt.ask("Apply hardened sshd config?", choices=["y", "n"], default="y")
     if ans.lower() != "y":
         console.print("[yellow]Skipped. Remember to harden SSH manually before exposing to the internet.[/yellow]")
+        _print_ssh_client_config(current_user)
         mark_complete(state, 17)
         return
 
     hardened_content = (
-        "# OpenDeclawed — hardened SSH config (replaces bootstrap temporary config)\n"
+        "# OpenDeclawed — hardened sshd config\n"
+        "# Replaces 100-opendeclawed-bootstrap.conf (temporary password auth)\n"
+        "#\n"
+        "# Auth\n"
         "PasswordAuthentication no\n"
         "KbdInteractiveAuthentication no\n"
         "PermitRootLogin no\n"
         f"AllowUsers {current_user}\n"
+        "PubkeyAuthentication yes\n"
+        "PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com\n"
+        "#\n"
+        "# Key exchange — prefer NIST ML-KEM-768 hybrid, fall back to NTRU Prime hybrid\n"
+        "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org\n"
+        "#\n"
+        "# Ciphers and MACs — AEAD only, ETM MACs only\n"
+        "Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com\n"
+        "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com\n"
+        "#\n"
+        "# Host key types advertised — ed25519 only\n"
+        "HostKeyAlgorithms ssh-ed25519\n"
     )
 
     with console.status("Writing hardened sshd config..."):
@@ -1623,19 +1662,27 @@ def step_harden_ssh(state: dict) -> None:
 
 def _print_ssh_client_config(current_user: str) -> None:
     """Print SSH client config snippet for the MacBook."""
-    lan_ip  = local_ip()  or "<mac-mini-lan-ip>"
-    ts_ip   = tailscale_ip() or "<mac-mini-tailscale-ip>"
+    lan_ip  = local_ip()      or "<mac-mini-lan-ip>"
+    ts_ip   = tailscale_ip()  or "<mac-mini-tailscale-ip>"
+
+    # Hybrid PQC KEX preference:
+    #   mlkem768x25519-sha256              — NIST ML-KEM-768 + X25519 (OpenSSH 9.8+)
+    #   sntrup761x25519-sha512@openssh.com — NTRU Prime + X25519 (OpenSSH 9.0+)
+    #   curve25519-sha256                  — X25519 classical fallback
+    kex = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org"
 
     config_block = (
         f"Host claw\n"
         f"    HostName {lan_ip}\n"
         f"    User {current_user}\n"
-        f"    IdentityFile ~/.ssh/id_ed25519\n"
-        f"    # Multiplexing: re-use existing connection for 5 min after last session\n"
+        f"    IdentityFile ~/.ssh/opendeclawed\n"
+        f"    # PQC-hybrid key exchange (degrades gracefully on older OpenSSH)\n"
+        f"    KexAlgorithms {kex}\n"
+        f"    # Multiplexing: reuse connection for 5 min after last session\n"
         f"    ControlMaster auto\n"
         f"    ControlPath ~/.ssh/cm-%r@%h:%p\n"
         f"    ControlPersist 5m\n"
-        f"    # Keep-alives: send every 60s, drop after 3 missed (3 min)\n"
+        f"    # Keep-alives: ping every 60s, drop after 3 missed (3 min)\n"
         f"    ServerAliveInterval 60\n"
         f"    ServerAliveCountMax 3\n"
         f"    Compression yes\n"
@@ -1645,7 +1692,8 @@ def _print_ssh_client_config(current_user: str) -> None:
         f"Host claw-ts\n"
         f"    HostName {ts_ip}\n"
         f"    User {current_user}\n"
-        f"    IdentityFile ~/.ssh/id_ed25519\n"
+        f"    IdentityFile ~/.ssh/opendeclawed\n"
+        f"    KexAlgorithms {kex}\n"
         f"    ControlMaster auto\n"
         f"    ControlPath ~/.ssh/cm-%r@%h:%p\n"
         f"    ControlPersist 5m\n"
@@ -1659,7 +1707,7 @@ def _print_ssh_client_config(current_user: str) -> None:
     console.print(Panel(
         "[bold]On your MacBook,[/bold] add this to [cyan]~/.ssh/config[/cyan]:\n\n"
         f"[dim]{config_block}[/dim]\n"
-        "One-liner to append it:\n\n"
+        "One-liner to append it (run on MacBook):\n\n"
         "[cyan]cat >> ~/.ssh/config << 'SSHEOF'\n"
         f"{config_block}"
         "SSHEOF[/cyan]\n\n"
