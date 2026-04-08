@@ -195,6 +195,7 @@ else
   tailscale up \
     --auth-key="$TS_AUTH_KEY" \
     --hostname="$NEW_HOST" \
+    --advertise-exit-node \
     --accept-dns=true \
     --accept-routes=false
   unset TS_AUTH_KEY
