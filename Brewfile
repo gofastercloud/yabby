@@ -8,7 +8,7 @@ cask "orbstack"                     # Docker runtime for macOS
 brew "ollama"                       # Local LLM serving (MLX on Apple Silicon)
 
 # ── Network & remote access ──────────────────────────────────
-cask "tailscale"                    # Mesh VPN + exit node
+brew "tailscale"                    # Mesh VPN + exit node (formula = CLI daemon, headless-friendly)
 brew "mtr"                          # Network diagnostics
 brew "wget"                         # File retrieval
 brew "httpie"                       # HTTP client
