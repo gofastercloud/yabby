@@ -51,25 +51,62 @@ for tool in ssh ssh-keygen ssh-copy-id curl; do
 done
 ok "SSH tools available"
 
-# Tailscale — must be running on MacBook
-TAILSCALE_CMD=""
-for candidate in tailscale \
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale" \
-    "/opt/homebrew/bin/tailscale" \
-    "/usr/local/bin/tailscale"; do
-  if command -v "$candidate" &>/dev/null 2>&1 || [[ -x "$candidate" ]]; then
-    TAILSCALE_CMD="$candidate"
-    break
+# Homebrew — needed to install Tailscale if missing
+if ! command -v brew &>/dev/null; then
+  info "Installing Homebrew..."
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [[ -x /usr/local/bin/brew ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
   fi
-done
-[[ -n "$TAILSCALE_CMD" ]] \
-  || die "Tailscale not found. Install from https://tailscale.com/download and connect before running this."
+fi
 
+# Tailscale — install the GUI cask if missing (standard for a MacBook)
+_find_tailscale() {
+  for candidate in tailscale \
+      "/Applications/Tailscale.app/Contents/MacOS/Tailscale" \
+      "/opt/homebrew/bin/tailscale" \
+      "/usr/local/bin/tailscale"; do
+    if command -v "$candidate" &>/dev/null 2>&1 || [[ -x "$candidate" ]]; then
+      echo "$candidate"; return 0
+    fi
+  done
+  return 1
+}
+
+if ! TAILSCALE_CMD=$(_find_tailscale); then
+  info "Installing Tailscale..."
+  brew install --cask tailscale
+  open -a Tailscale
+  printf "\n${YELLOW}${BOLD}Action required:${RESET} Tailscale opened.\n"
+  printf "Sign in with your Tailscale account in the menu bar popup, then\n"
+  printf "allow the VPN configuration when macOS prompts.\n\n"
+  printf "Press Enter once Tailscale is connected: "; read -r _
+  TAILSCALE_CMD=$(_find_tailscale) \
+    || die "Tailscale CLI not found after install — open a new shell and re-run."
+fi
+ok "Tailscale: $TAILSCALE_CMD"
+
+# Connect if not already on the tailnet
 TS_MACBOOK_STATE=$("$TAILSCALE_CMD" status --json 2>/dev/null \
   | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState',''))" 2>/dev/null \
   || echo "")
-[[ "$TS_MACBOOK_STATE" == "Running" ]] \
-  || die "Tailscale is not connected on this MacBook. Run: tailscale up"
+
+if [[ "$TS_MACBOOK_STATE" != "Running" ]]; then
+  info "Tailscale installed but not connected — running tailscale up..."
+  "$TAILSCALE_CMD" up
+  # Wait up to 30s for connection
+  for i in $(seq 1 15); do
+    TS_MACBOOK_STATE=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+      | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState',''))" 2>/dev/null \
+      || echo "")
+    [[ "$TS_MACBOOK_STATE" == "Running" ]] && break
+    sleep 2
+  done
+  [[ "$TS_MACBOOK_STATE" == "Running" ]] \
+    || die "Tailscale did not connect. Check the menu bar icon and try again."
+fi
 ok "Tailscale: connected"
 
 # Derive tailnet MagicDNS suffix from the MacBook's own Tailscale status
