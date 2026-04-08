@@ -1530,11 +1530,13 @@ def step_harden_ssh(state: dict) -> None:
         console.print(
             "[dim]Bootstrap SSH config not found — skipping (SSH was not set up via bootstrap.sh).[/dim]"
         )
+        _print_ssh_client_config(current_user)
         mark_complete(state, 17)
         return
 
     if HARDENED_CONF.exists():
         console.print("[dim]SSH already hardened — skipping.[/dim]")
+        _print_ssh_client_config(current_user)
         mark_complete(state, 17)
         return
 
@@ -1614,7 +1616,59 @@ def step_harden_ssh(state: dict) -> None:
 
     console.print("[green]SSH hardened — password auth disabled, key-only required.[/green]")
     console.print("[dim]Verify your key works before closing this session.[/dim]")
+
+    _print_ssh_client_config(current_user)
     mark_complete(state, 17)
+
+
+def _print_ssh_client_config(current_user: str) -> None:
+    """Print SSH client config snippet for the MacBook."""
+    lan_ip  = local_ip()  or "<mac-mini-lan-ip>"
+    ts_ip   = tailscale_ip() or "<mac-mini-tailscale-ip>"
+
+    config_block = (
+        f"Host claw\n"
+        f"    HostName {lan_ip}\n"
+        f"    User {current_user}\n"
+        f"    IdentityFile ~/.ssh/id_ed25519\n"
+        f"    # Multiplexing: re-use existing connection for 5 min after last session\n"
+        f"    ControlMaster auto\n"
+        f"    ControlPath ~/.ssh/cm-%r@%h:%p\n"
+        f"    ControlPersist 5m\n"
+        f"    # Keep-alives: send every 60s, drop after 3 missed (3 min)\n"
+        f"    ServerAliveInterval 60\n"
+        f"    ServerAliveCountMax 3\n"
+        f"    Compression yes\n"
+        f"    ForwardAgent no\n"
+        f"    StrictHostKeyChecking accept-new\n"
+        f"\n"
+        f"Host claw-ts\n"
+        f"    HostName {ts_ip}\n"
+        f"    User {current_user}\n"
+        f"    IdentityFile ~/.ssh/id_ed25519\n"
+        f"    ControlMaster auto\n"
+        f"    ControlPath ~/.ssh/cm-%r@%h:%p\n"
+        f"    ControlPersist 5m\n"
+        f"    ServerAliveInterval 60\n"
+        f"    ServerAliveCountMax 3\n"
+        f"    # No Compression — WireGuard/Tailscale already handles this\n"
+        f"    ForwardAgent no\n"
+        f"    StrictHostKeyChecking accept-new\n"
+    )
+
+    console.print(Panel(
+        "[bold]On your MacBook,[/bold] add this to [cyan]~/.ssh/config[/cyan]:\n\n"
+        f"[dim]{config_block}[/dim]\n"
+        "One-liner to append it:\n\n"
+        "[cyan]cat >> ~/.ssh/config << 'SSHEOF'\n"
+        f"{config_block}"
+        "SSHEOF[/cyan]\n\n"
+        "Then connect with:\n"
+        "  [cyan]ssh claw[/cyan]      ← LAN (fast, home only)\n"
+        "  [cyan]ssh claw-ts[/cyan]   ← Tailscale (works anywhere)",
+        title="MacBook SSH Client Config",
+        border_style="cyan",
+    ))
 
 
 def step_done(state: dict) -> None:
