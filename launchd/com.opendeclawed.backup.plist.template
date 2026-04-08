@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.opendeclawed.backup.plist.template
+  Template only — DO NOT install this file directly.
+  Run scripts/install-launchd.sh to generate and install a version with correct
+  absolute paths for your installation.
+
+  Purpose: Run backup.sh every hour at :00 (restic to external NVMe or BACKUP_DEST).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.backup</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>OPENDECLAWED_DIR/scripts/backup.sh</string>
+    </array>
+
+    <!-- Every hour on the hour -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>BREW_PREFIX/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HOME</key>
+        <string>USER_HOME</string>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>OPENDECLAWED_DIR</string>
+
+    <key>StandardOutPath</key>
+    <string>USER_HOME/Library/Logs/opendeclawed/backup.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>USER_HOME/Library/Logs/opendeclawed/backup.log</string>
+</dict>
+</plist>

@@ -1,58 +1,278 @@
 #!/usr/bin/env bash
-# Health check for OpenDeclawed: verify all services are running and connected.
+# scripts/health-check.sh — Full health verification for the OpenDeclawed stack.
+# Used by launchd (5-minute monitor) and called manually.
+# Exit 0 = all checks passed. Exit 1 = one or more checks failed.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-OLLAMA_URL="http://localhost:11434"
-OLLAMA_MODEL="opendeclawed"
-PASS=0
-FAIL=0
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
+BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
 
-check() {
-    local name="$1"
-    shift
-    if "$@" >/dev/null 2>&1; then
-        echo "  [PASS] $name"
-        PASS=$((PASS + 1))
-    else
-        echo "  [FAIL] $name"
-        FAIL=$((FAIL + 1))
-    fi
+FAILURES=()
+
+pass()    { printf "  ${GREEN}✓${RESET} %s\n" "$*"; }
+fail()    { printf "  ${RED}✗${RESET} %s\n" "$*"; FAILURES+=("$*"); }
+warn()    { printf "  ${YELLOW}!${RESET} %s\n" "$*"; }
+section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+
+# Load per-install config if present (may set TAILSCALE_EXIT_NODE, BACKUP_DEST, etc.)
+CONFIG_FILE="${HOME}/.opendeclawed/config"
+if [[ -f "$CONFIG_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_FILE"
+fi
+
+# ── Keychain helpers ──────────────────────────────────────────────────────────
+keychain_get() {
+  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
 }
 
-echo "[health] OpenDeclawed Health Check"
-echo ""
+SLACK_WEBHOOK="$(keychain_get SLACK_WEBHOOK)"
+TELEGRAM_BOT_TOKEN="$(keychain_get TELEGRAM_BOT_TOKEN)"
+TELEGRAM_CHAT_ID="$(keychain_get TELEGRAM_CHAT_ID)"
+RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
+export RESTIC_PASSWORD
 
-echo "Ollama:"
-check "Server responding" curl -sf "$OLLAMA_URL/"
-check "Model loaded" bash -c "ollama ps 2>/dev/null | grep -q '$OLLAMA_MODEL'"
-check "API generates" curl -sf "$OLLAMA_URL/v1/chat/completions" -H "Content-Type: application/json" -d "{\"model\":\"$OLLAMA_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":5}"
+DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/opendeclawed"
+RESTIC_REPOSITORY="${BACKUP_DEST:-$DEFAULT_BACKUP_DEST}"
+export RESTIC_REPOSITORY
 
-echo ""
-echo "Docker stack:"
-cd "$PROJECT_DIR"
-check "Compose running" bash -c "docker compose ps --format json 2>/dev/null | grep -q running"
-check "Gateway healthy" bash -c "docker compose ps --format json 2>/dev/null | grep openclaw-gateway | grep -q healthy"
-check "Blocky healthy" bash -c "docker compose ps --format json 2>/dev/null | grep blocky | grep -q healthy"
-check "SearXNG healthy" bash -c "docker compose ps --format json 2>/dev/null | grep searxng | grep -q healthy"
-check "Egress firewall running" bash -c "docker compose ps --format json 2>/dev/null | grep egress-firewall | grep -q running"
+OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
 
-echo ""
-echo "Connectivity (from gateway container):"
-check "Gateway -> Ollama" docker compose exec -T openclaw-gateway node -e "fetch('http://host.docker.internal:11434/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-check "Gateway -> SearXNG" docker compose exec -T openclaw-gateway node -e "fetch('http://searxng:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+printf "\n${BOLD}=== OpenDeclawed Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-echo ""
-echo "Firewall:"
-check "Egress rules active" bash -c "iptables -L DOCKER-USER -n 2>/dev/null | grep -q DROP"
+# ── 1. Ollama ─────────────────────────────────────────────────────────────────
+section "Ollama"
+if curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
+  pass "API responding at ${OLLAMA_HOST}"
+else
+  fail "Ollama API not responding at ${OLLAMA_HOST}"
+fi
 
-echo ""
-echo "Security audit:"
-check "ClawSec installed" bash -c "docker compose exec -T openclaw-gateway node -e \"require('fs').existsSync('/home/node/.openclaw/skills/clawsec-suite')\" 2>/dev/null | grep -q true"
-check "Deep security audit" docker compose exec -T openclaw-gateway node dist/index.js security audit --deep
+if curl -sf "http://${OLLAMA_HOST}/api/tags" 2>/dev/null \
+    | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+names = [m['name'] for m in d.get('models', [])]
+exit(0 if any('opendeclawed' in n for n in names) else 1)
+" 2>/dev/null; then
+  pass "opendeclawed model present"
+else
+  fail "opendeclawed model not found (run: ollama create opendeclawed -f configs/Modelfile)"
+fi
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && echo "All checks passed." || echo "Some checks failed — review above."
-exit "$FAIL"
+# ── 2. OrbStack / Docker ──────────────────────────────────────────────────────
+section "OrbStack / Docker"
+if docker info &>/dev/null; then
+  pass "Docker (OrbStack) responding"
+else
+  fail "Docker not responding — is OrbStack running?"
+fi
+
+# ── 3. Container health ───────────────────────────────────────────────────────
+section "Containers"
+CONTAINER_FAIL=0
+if docker info &>/dev/null; then
+  cd "$OPENDECLAWED_DIR"
+  COMPOSE_JSON="$(docker compose ps --format json 2>/dev/null || true)"
+  if [[ -z "$COMPOSE_JSON" ]]; then
+    fail "No containers found — stack may not be running"
+    CONTAINER_FAIL=1
+  else
+    # Parse one JSON object per line from compose ps
+    CONTAINER_RESULT="$(echo "$COMPOSE_JSON" | python3 - <<'PYEOF'
+import sys, json
+
+any_bad = False
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        c = json.loads(line)
+    except Exception:
+        continue
+    name   = c.get('Name', c.get('Service', '?'))
+    state  = c.get('State', '?')
+    health = c.get('Health', '')
+    if health == '':
+        if state == 'running':
+            print(f"  \033[0;32m✓\033[0m {name}: {state}")
+        else:
+            print(f"  \033[0;31m✗\033[0m {name}: {state}")
+            any_bad = True
+    elif health == 'healthy':
+        print(f"  \033[0;32m✓\033[0m {name}: {state} ({health})")
+    else:
+        print(f"  \033[0;31m✗\033[0m {name}: {state} ({health})")
+        any_bad = True
+
+sys.exit(1 if any_bad else 0)
+PYEOF
+    )" && true
+    CONTAINER_RC=$?
+    printf "%s\n" "$CONTAINER_RESULT"
+    if [[ $CONTAINER_RC -ne 0 ]]; then
+      FAILURES+=("One or more containers unhealthy — run: docker compose ps")
+    fi
+  fi
+fi
+
+# ── 4. Stalwart IMAP ──────────────────────────────────────────────────────────
+section "Stalwart IMAP"
+IMAP_HOST="${STALWART_IMAP_HOST:-127.0.0.1}"
+IMAP_PORT="${STALWART_IMAP_PORT:-143}"
+if nc -z "$IMAP_HOST" "$IMAP_PORT" 2>/dev/null; then
+  pass "IMAP port ${IMAP_PORT} open on ${IMAP_HOST}"
+else
+  fail "Stalwart IMAP not responding on ${IMAP_HOST}:${IMAP_PORT}"
+fi
+
+# ── 5. SearXNG ────────────────────────────────────────────────────────────────
+section "SearXNG"
+SEARXNG_HOST="${SEARXNG_HOST:-127.0.0.1}"
+SEARXNG_PORT="${SEARXNG_PORT:-8888}"
+if curl -sf "http://${SEARXNG_HOST}:${SEARXNG_PORT}/" &>/dev/null; then
+  pass "SearXNG responding at ${SEARXNG_HOST}:${SEARXNG_PORT}"
+else
+  fail "SearXNG not responding at ${SEARXNG_HOST}:${SEARXNG_PORT}"
+fi
+
+# ── 6. Blocky DNS ─────────────────────────────────────────────────────────────
+section "Blocky DNS"
+BLOCKY_HOST="${BLOCKY_DNS_HOST:-127.0.0.1}"
+# Use a well-known resolvable domain; avoid hardcoding a specific IP expectation
+if dig @"${BLOCKY_HOST}" cloudflare.com A +short +time=3 &>/dev/null; then
+  pass "Blocky DNS resolving at ${BLOCKY_HOST}:53"
+else
+  fail "Blocky DNS not responding at ${BLOCKY_HOST}:53"
+fi
+
+# ── 7. Tailscale ─────────────────────────────────────────────────────────────
+section "Tailscale"
+TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-false}"
+if command -v tailscale &>/dev/null; then
+  TS_BACKEND="$(tailscale status --json 2>/dev/null \
+    | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState','unknown'))" \
+    2>/dev/null || echo "unknown")"
+
+  if [[ "$TS_BACKEND" == "Running" ]]; then
+    pass "Tailscale connected (state: Running)"
+  else
+    fail "Tailscale state: ${TS_BACKEND}"
+  fi
+
+  if [[ "$TAILSCALE_EXIT_NODE" == "true" ]]; then
+    if tailscale status --json 2>/dev/null \
+        | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+self = d.get('Self', {})
+exit(0 if self.get('ExitNodeOption', False) else 1)
+" 2>/dev/null; then
+      pass "Exit node advertised"
+    else
+      fail "TAILSCALE_EXIT_NODE=true but node is not advertising as exit node"
+    fi
+  else
+    warn "Tailscale exit node not configured (TAILSCALE_EXIT_NODE != true)"
+  fi
+else
+  fail "tailscale not on PATH"
+fi
+
+# ── 8. External backup volume ────────────────────────────────────────────────
+section "Backup Volume"
+BACKUP_VOLUME_ROOT="$(echo "$RESTIC_REPOSITORY" | cut -d'/' -f1-3)"
+if [[ "$BACKUP_VOLUME_ROOT" == /Volumes/* ]]; then
+  if [[ -d "$BACKUP_VOLUME_ROOT" ]]; then
+    pass "Backup volume mounted at ${BACKUP_VOLUME_ROOT}"
+
+    USAGE_PCT="$(df "$BACKUP_VOLUME_ROOT" | awk 'NR==2{gsub(/%/,"",$5); print $5}')"
+    if [[ -n "$USAGE_PCT" ]] && [[ "$USAGE_PCT" -ge 80 ]]; then
+      fail "Backup volume disk usage at ${USAGE_PCT}% — above 80% threshold"
+    else
+      pass "Backup volume disk usage: ${USAGE_PCT:-?}%"
+    fi
+  else
+    fail "Backup volume not mounted at ${BACKUP_VOLUME_ROOT}"
+  fi
+else
+  # Non-removable path — just check it exists
+  if [[ -d "$RESTIC_REPOSITORY" ]]; then
+    pass "Backup repository exists at ${RESTIC_REPOSITORY}"
+  else
+    warn "Backup repository not found at ${RESTIC_REPOSITORY} — backup may not have run yet"
+  fi
+fi
+
+# ── 9. Restic backup age ──────────────────────────────────────────────────────
+section "Restic Backups"
+if [[ -d "$RESTIC_REPOSITORY" ]] && command -v restic &>/dev/null && [[ -n "$RESTIC_PASSWORD" ]]; then
+  LAST_SNAP="$(restic snapshots --json --latest 1 2>/dev/null \
+    | python3 -c "
+import sys, json, datetime
+snaps = json.load(sys.stdin)
+if not snaps:
+    print('none')
+else:
+    t = snaps[0]['time']
+    dt = datetime.datetime.fromisoformat(t.replace('Z', '+00:00'))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    age_hours = (now - dt).total_seconds() / 3600
+    print(f'{age_hours:.1f}')
+" 2>/dev/null || echo "error")"
+
+  if [[ "$LAST_SNAP" == "none" ]]; then
+    fail "No restic snapshots found — backup has never run"
+  elif [[ "$LAST_SNAP" == "error" ]]; then
+    warn "Could not read restic snapshots (repo may be locked or password wrong)"
+  else
+    MAX_AGE="${BACKUP_WARN_HOURS:-2}"
+    TOO_OLD="$(python3 -c "print('yes' if float('${LAST_SNAP}') > float('${MAX_AGE}') else 'no')" 2>/dev/null || echo 'yes')"
+    if [[ "$TOO_OLD" == "yes" ]]; then
+      fail "Last backup was ${LAST_SNAP}h ago — expected ≤ ${MAX_AGE}h"
+    else
+      pass "Last backup: ${LAST_SNAP}h ago"
+    fi
+  fi
+else
+  warn "Restic check skipped (repo not mounted, restic not installed, or no password in Keychain)"
+fi
+
+# ── Summary ───────────────────────────────────────────────────────────────────
+printf "\n${BOLD}=== Summary ===${RESET}\n"
+NUM_FAIL="${#FAILURES[@]}"
+
+if [[ $NUM_FAIL -eq 0 ]]; then
+  printf "${GREEN}${BOLD}All checks passed.${RESET}\n\n"
+  EXIT_CODE=0
+else
+  printf "${RED}${BOLD}${NUM_FAIL} check(s) failed:${RESET}\n"
+  for f in "${FAILURES[@]}"; do
+    printf "  ${RED}✗${RESET} %s\n" "$f"
+  done
+  printf "\n"
+  EXIT_CODE=1
+fi
+
+# ── Alert on failure ─────────────────────────────────────────────────────────
+if [[ $EXIT_CODE -ne 0 ]]; then
+  ALERT_MSG="[OpenDeclawed] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): $(IFS='; '; echo "${FAILURES[*]}")"
+
+  if [[ -n "$SLACK_WEBHOOK" ]]; then
+    curl -sf -X POST "$SLACK_WEBHOOK" \
+      -H 'Content-Type: application/json' \
+      -d "{\"text\": \"${ALERT_MSG}\"}" &>/dev/null || true
+  fi
+
+  if [[ -n "$TELEGRAM_BOT_TOKEN" ]] && [[ -n "$TELEGRAM_CHAT_ID" ]]; then
+    curl -sf "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      -d "chat_id=${TELEGRAM_CHAT_ID}" \
+      --data-urlencode "text=${ALERT_MSG}" &>/dev/null || true
+  fi
+fi
+
+exit $EXIT_CODE

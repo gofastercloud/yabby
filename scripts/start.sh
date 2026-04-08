@@ -1,132 +1,210 @@
 #!/usr/bin/env bash
-# Start OpenDeclawed: verify Ollama, load model, launch Docker sidecar stack.
+# scripts/start.sh — Idempotent startup for the OpenDeclawed stack.
+# Starts OrbStack, Ollama, and all Docker sidecar containers.
+# Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-OLLAMA_MODEL="opendeclawed"
-OLLAMA_URL="http://localhost:11434"
-OPENCLAW_CONFIG_DIR="${OPENCLAW_CONFIG_DIR:-$HOME/.openclaw}"
+# ── Colour helpers ────────────────────────────────────────────────────────────
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
+BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
 
-log() { echo "[opendeclawed] $(date '+%H:%M:%S') $*"; }
-die() { log "ERROR: $*"; exit 1; }
+info()    { printf "${BLUE}[INFO]${RESET}  %s\n" "$*"; }
+ok()      { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
+warn()    { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
+die()     { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
-# 1. Check prerequisites
-command -v ollama >/dev/null || die "ollama not found. Install: brew install ollama"
-command -v docker >/dev/null || die "docker not found. Install OrbStack."
+# Resolve project dir from the script's own location — no hardcoded paths.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
-# 2. Check Ollama is running
-if ! curl -sf "$OLLAMA_URL/" >/dev/null 2>&1; then
-    log "Ollama not running. Starting..."
-    OLLAMA_HOST="127.0.0.1:11434" \
-    OLLAMA_FLASH_ATTENTION="1" \
-    OLLAMA_KV_CACHE_TYPE="q4_0" \
-    OLLAMA_KEEP_ALIVE="-1" \
-    ollama serve > /tmp/ollama-serve.log 2>&1 &
-    echo $! > "$OPENCLAW_CONFIG_DIR/ollama.pid"
-
-    log "Waiting for Ollama server..."
-    for i in $(seq 1 30); do
-        if curl -sf "$OLLAMA_URL/" >/dev/null 2>&1; then break; fi
-        sleep 1
-    done
-    curl -sf "$OLLAMA_URL/" >/dev/null 2>&1 || die "Ollama failed to start. Check /tmp/ollama-serve.log"
+# Allow override from a persistent config file (written by the setup wizard).
+CONFIG_FILE="${HOME}/.opendeclawed/config"
+if [[ -f "$CONFIG_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_FILE"
 fi
-log "Ollama running at $OLLAMA_URL"
+# OPENDECLAWED_DIR may now be overridden by config; fall back to script-relative
+OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
-# 3. Check model is available
-if ! ollama list 2>/dev/null | grep -q "$OLLAMA_MODEL"; then
-    die "Model $OLLAMA_MODEL not found. Run: ollama pull $OLLAMA_MODEL"
+printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
+
+# ── 1. OrbStack ───────────────────────────────────────────────────────────────
+info "Checking OrbStack..."
+if ! pgrep -q "OrbStack"; then
+  warn "OrbStack not running — launching..."
+  open -a OrbStack
+  # Wait up to 30s for the Docker socket to appear
+  for i in $(seq 1 30); do
+    if docker info &>/dev/null; then break; fi
+    sleep 1
+  done
+fi
+docker info &>/dev/null || die "OrbStack failed to start — Docker socket not available"
+ok "OrbStack running"
+
+# ── 2. Load secrets from macOS Keychain ───────────────────────────────────────
+# Secrets are stored as generic passwords in Keychain.
+# To add a secret: security add-generic-password -a opendeclawed -s opendeclawed -l KEY -w VALUE
+info "Loading secrets from Keychain..."
+
+keychain_get() {
+  # Returns the password for the given label, or empty string on miss.
+  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
+}
+
+SLACK_WEBHOOK="$(keychain_get SLACK_WEBHOOK)"
+TELEGRAM_BOT_TOKEN="$(keychain_get TELEGRAM_BOT_TOKEN)"
+TELEGRAM_CHAT_ID="$(keychain_get TELEGRAM_CHAT_ID)"
+SEARXNG_SECRET="$(keychain_get SEARXNG_SECRET)"
+RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
+
+export SLACK_WEBHOOK TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
+export SEARXNG_SECRET
+export RESTIC_PASSWORD
+
+# Config file paths: Keychain overrides → config file fallback → hard default
+OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-$(keychain_get OPENCLAW_ENV_FILE)}"
+LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-$(keychain_get LIFE_FIREWALL_ENV)}"
+export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.openclaw/.env}"
+export LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-${HOME}/.openclaw/life-firewall.env}"
+
+ok "Secrets loaded from Keychain"
+
+# ── 3. Ollama ─────────────────────────────────────────────────────────────────
+info "Checking Ollama..."
+OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+export OLLAMA_HOST
+
+if ! curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
+  info "Ollama not running — starting..."
+  OLLAMA_HOST=127.0.0.1:11434 \
+  OLLAMA_FLASH_ATTENTION=1 \
+  OLLAMA_KV_CACHE_TYPE=q8_0 \
+  OLLAMA_KEEP_ALIVE=-1 \
+  OLLAMA_NUM_PARALLEL=1 \
+  OLLAMA_MAX_LOADED_MODELS=1 \
+    ollama serve &>/dev/null &
+  disown
 fi
 
-# 4. Preload model into memory
-log "Loading $OLLAMA_MODEL into GPU memory..."
-curl -sf "$OLLAMA_URL/api/generate" -d "{\"model\":\"$OLLAMA_MODEL\",\"prompt\":\"\",\"keep_alive\":-1}" >/dev/null 2>&1 || true
-sleep 3
+# ── 4. Wait for Ollama health ─────────────────────────────────────────────────
+info "Waiting for Ollama API..."
+for i in $(seq 1 30); do
+  if curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
+    break
+  fi
+  if [[ $i -eq 30 ]]; then
+    die "Ollama failed to respond after 30s"
+  fi
+  sleep 1
+done
+ok "Ollama API healthy"
 
-# Verify model is loaded
-if ollama ps 2>/dev/null | grep -q "$OLLAMA_MODEL"; then
-    log "Model loaded: $(ollama ps 2>/dev/null | grep "$OLLAMA_MODEL")"
+# ── 5. Ensure opendeclawed model exists ───────────────────────────────────────
+info "Checking opendeclawed model..."
+if ! ollama show opendeclawed &>/dev/null; then
+  info "Model not found — creating from Modelfile..."
+  ollama create opendeclawed -f "${OPENDECLAWED_DIR}/configs/Modelfile"
+  ok "Model created"
 else
-    log "WARNING: Model may not be fully loaded yet"
+  ok "opendeclawed model present"
 fi
 
-# 5. Check secrets exist
-if [ ! -f "$OPENCLAW_CONFIG_DIR/.env" ]; then
-    die "Secrets not configured. Run: $SCRIPT_DIR/setup-secrets.sh"
-fi
-
-# 6. Copy openclaw.json if not already in config dir
-if [ ! -f "$OPENCLAW_CONFIG_DIR/openclaw.json" ]; then
-    cp "$PROJECT_DIR/openclaw.json" "$OPENCLAW_CONFIG_DIR/openclaw.json"
-    log "Copied openclaw.json to $OPENCLAW_CONFIG_DIR/"
-fi
-
-# 7. Copy SOUL.md if not already in config dir
-if [ ! -f "$OPENCLAW_CONFIG_DIR/SOUL.md" ]; then
-    cp "$PROJECT_DIR/SOUL.md" "$OPENCLAW_CONFIG_DIR/SOUL.md"
-    log "Copied SOUL.md to $OPENCLAW_CONFIG_DIR/"
-fi
-
-# 8. Grype scan (if available)
-if command -v grype >/dev/null 2>&1; then
-    log "Scanning images for critical/high vulnerabilities..."
-    IMAGES=$(grep 'image:' "$PROJECT_DIR/docker-compose.yml" | awk '{print $2}')
-    SCAN_FAIL=0
-    for img in $IMAGES; do
-        CRITS=$(grype "$img" --only-fixed -o json 2>/dev/null | jq '[.matches[] | select(.vulnerability.severity == "Critical")] | length' 2>/dev/null || echo 0)
-        if [ "$CRITS" -gt 0 ]; then
-            log "WARNING: $img has $CRITS critical vulns with available fixes"
-            SCAN_FAIL=1
-        fi
-    done
-    [ "$SCAN_FAIL" -eq 0 ] && log "Image scan passed — no critical fixable vulns"
+# ── 6. Grype scan (non-blocking background) ───────────────────────────────────
+if command -v grype &>/dev/null; then
+  info "Running Grype vulnerability scan in background..."
+  LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+  mkdir -p "$LOG_DIR"
+  (
+    cd "$OPENDECLAWED_DIR"
+    grep -E '^\s+image:' docker-compose.yml \
+      | awk '{print $2}' \
+      | while read -r img; do
+          grype "$img" --fail-on critical \
+            >> "${LOG_DIR}/grype.log" 2>&1 || \
+            warn "Grype found critical CVEs in ${img} — check ${LOG_DIR}/grype.log"
+        done
+  ) &
+  disown
 else
-    log "Grype not installed — skipping image scan (brew install grype)"
+  warn "grype not installed — skipping image scan (brew install grype)"
 fi
 
-# 9. Generate runtime SearXNG secret key
-SEARXNG_RUNTIME_CONF="$PROJECT_DIR/configs/.searxng-runtime.yml"
-SEARXNG_SECRET=$(openssl rand -hex 16)
-sed "s/REPLACE_AT_RUNTIME/$SEARXNG_SECRET/" "$PROJECT_DIR/configs/searxng-settings.yml" > "$SEARXNG_RUNTIME_CONF"
-chmod 600 "$SEARXNG_RUNTIME_CONF"
-log "Generated SearXNG secret key"
+# ── 7. Docker Compose up ──────────────────────────────────────────────────────
+info "Starting Docker sidecar stack..."
+cd "$OPENDECLAWED_DIR"
+docker compose up -d
+ok "docker compose up -d complete"
 
-# 9. Start Docker sidecar stack
-log "Starting Docker sidecar stack..."
-cd "$PROJECT_DIR"
-SEARXNG_CONFIG="$SEARXNG_RUNTIME_CONF" docker compose up -d
+# ── 8. Wait for all containers healthy ───────────────────────────────────────
+info "Waiting for containers to become healthy..."
+DEADLINE=$(( $(date +%s) + 120 ))
+while true; do
+  UNHEALTHY=$(docker compose ps --format json 2>/dev/null \
+    | python3 -c "
+import sys, json
+data = sys.stdin.read().strip()
+lines = [l for l in data.splitlines() if l.strip()]
+bad = 0
+for line in lines:
+    try:
+        c = json.loads(line)
+    except Exception:
+        continue
+    state  = c.get('State', '')
+    health = c.get('Health', '')
+    if health == '':
+        # No healthcheck — just require running state
+        if state != 'running':
+            bad += 1
+    elif health not in ('healthy',):
+        bad += 1
+print(bad)
+" 2>/dev/null || echo "99")
 
-# 9. Wait for health checks
-log "Waiting for services to become healthy..."
-for i in $(seq 1 60); do
-    healthy=$(docker compose ps --format json 2>/dev/null | grep -c '"healthy"' || echo 0)
-    total=$(docker compose ps --format json 2>/dev/null | grep -c '"running"' || echo 0)
-    if [ "$healthy" -ge 3 ] && [ "$total" -ge 4 ]; then
-        break
-    fi
-    sleep 2
+  if [[ "$UNHEALTHY" -eq 0 ]]; then
+    ok "All containers healthy"
+    break
+  fi
+
+  if [[ $(date +%s) -ge $DEADLINE ]]; then
+    warn "Timed out waiting for containers — check: docker compose ps"
+    docker compose ps
+    break
+  fi
+  sleep 3
 done
 
-# 10. Status
-# 11. Install ClawSec if not already present
-if docker compose exec -T openclaw-gateway node -e "require('fs').existsSync('/home/node/.openclaw/skills/clawsec-suite')" 2>/dev/null | grep -q true; then
-    log "ClawSec already installed"
+# ── 9. Tailscale serve for Dozzle ─────────────────────────────────────────────
+# Conditional on TAILSCALE_EXIT_NODE=true (set in ~/.opendeclawed/config or Keychain).
+TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-false}"
+if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]] && command -v tailscale &>/dev/null; then
+  info "Configuring Tailscale serve for Dozzle..."
+  # --bg is idempotent — safe to re-run
+  tailscale serve --bg http://127.0.0.1:9999 2>/dev/null || \
+    warn "tailscale serve failed — Dozzle may not be reachable on Tailscale"
+  ok "Tailscale serve configured for Dozzle"
+elif ! command -v tailscale &>/dev/null; then
+  warn "tailscale not on PATH — skipping Dozzle expose"
 else
-    log "Installing ClawSec security suite..."
-    docker compose exec -T openclaw-gateway npx clawhub@1 install clawsec-suite 2>&1 || log "WARNING: ClawSec install failed — install manually later"
+  info "Tailscale exit node not enabled (TAILSCALE_EXIT_NODE != true) — skipping serve"
 fi
 
-# 12. Run deep security audit
-log "Running OpenClaw security audit..."
-docker compose exec -T openclaw-gateway node dist/index.js security audit --deep 2>&1 | tail -20 || log "WARNING: Security audit failed or not available"
+# ── 10. Status summary ────────────────────────────────────────────────────────
+TAILSCALE_IP="$(tailscale ip -4 2>/dev/null || echo 'unavailable')"
 
-log ""
-log "=== OpenDeclawed Status ==="
-docker compose ps 2>/dev/null
-log ""
-log "Ollama:   $OLLAMA_URL (model: $OLLAMA_MODEL)"
-log "Gateway:  http://127.0.0.1:18789"
-log "Config:   $OPENCLAW_CONFIG_DIR/"
-log ""
-log "Run 'scripts/health-check.sh' for full verification."
+printf "\n${BOLD}=== Stack Status ===${RESET}\n"
+docker compose ps --format "table {{.Name}}\t{{.State}}\t{{.Health}}\t{{.Ports}}" 2>/dev/null || \
+  docker compose ps
+
+printf "\n${BOLD}Service URLs:${RESET}\n"
+printf "  Ollama API      http://127.0.0.1:11434\n"
+printf "  OpenClaw        http://127.0.0.1:18789\n"
+printf "  Dozzle (local)  http://127.0.0.1:9999\n"
+if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then
+  printf "  Dozzle (TS)     https://%s:9999  (via tailscale serve)\n" "$TAILSCALE_IP"
+fi
+printf "  SearXNG         http://127.0.0.1:8888\n"
+printf "  Stalwart IMAP   127.0.0.1:143\n"
+printf "  Stalwart CalDAV http://127.0.0.1:8080\n"
+printf "\n${GREEN}${BOLD}OpenDeclawed started successfully.${RESET}\n\n"

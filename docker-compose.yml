@@ -1,10 +1,26 @@
-# OpenDeclawed local sidecar stack.
-# Requires Ollama running on host (localhost:11434) with gemma4:26b loaded.
-# All images pinned to SHA256 digests for supply chain safety.
+# OpenDeclawed sidecar stack — 6 containers, 2 networks.
+# Requires Ollama running on the host with the opendeclawed model loaded.
+#
+# IMAGE DIGESTS: placeholders below (sha256:abc123...).
+# Replace with real pinned digests via `scripts/pin-images.sh` before first run.
+#
+# SECRETS: sourced from ${OPENDECLAWED_DIR}/.env (defaults to $HOME/.opendeclawed/.env).
+# Never store secrets in the project directory.
+#
+# NETWORK SUBNETS: defaults are 172.27.0.0/24 (internal) and 172.28.0.0/24 (egress).
+# To change them, update the subnets under `networks:` at the bottom of this file,
+# and update the container ipv4_address fields and configs/egress-firewall.sh
+# accordingly. All four places must agree.
+#
+# Start: scripts/start.sh   Stop: scripts/stop.sh
 
 services:
+
+  # ── openclaw-gateway ──────────────────────────────────────────────────────
+  # AI agent. Reaches Ollama on the host via host.docker.internal, SearXNG for
+  # web search, Stalwart for email/calendar, and Blocky for DNS filtering.
   openclaw-gateway:
-    image: ghcr.io/openclaw/openclaw@sha256:0b2170d5ec3a487a6313ed0556d377c5c5c80a0f806043daa2e685a4bedd45e3
+    image: ghcr.io/openclaw/openclaw@sha256:abc123aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -13,29 +29,35 @@ services:
     init: true
     restart: unless-stopped
     env_file:
-      - ${OPENCLAW_ENV_FILE:-~/.openclaw/.env}
+      # Load from user's config dir — never from the project directory.
+      - ${OPENDECLAWED_ENV_FILE:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/.env}
     environment:
       HOME: /home/node
       TERM: xterm-256color
-      TZ: ${TZ:-Australia/Sydney}
-      SEARXNG_BASE_URL: http://searxng:8080
+      TZ: ${TZ:-UTC}
+      # SearXNG internal address — must match the ipv4_address below.
+      SEARXNG_BASE_URL: http://172.27.0.30:8888
     extra_hosts:
+      # Resolves host.docker.internal to the Docker host bridge IP so the agent
+      # can reach Ollama running natively on the host.
       - "host.docker.internal:host-gateway"
-      - "searxng:172.27.0.30"
-      - "life-firewall:172.27.0.40"
     volumes:
-      - ${OPENCLAW_CONFIG_DIR:-~/.openclaw}:/home/node/.openclaw
-      - ${OPENCLAW_WORKSPACE_DIR:-~/.openclaw/workspace}:/home/node/.openclaw/workspace
+      # Agent config: read-only mount of user's config dir.
+      - ${OPENDECLAWED_CONFIG_DIR:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}}:/home/node/.opendeclawed:ro
+      # Persistent agent state (memory, conversation history) — separate named volume.
+      - openclaw-data:/home/node/.opendeclawed/state
     tmpfs:
-      - /tmp:size=256m
+      - /tmp:size=256m,mode=1777
       - /home/node/.cache:size=128m
     ports:
+      # Gateway API — loopback only. Expose externally via `tailscale serve 18789`.
       - "127.0.0.1:18789:18789"
     networks:
       openclaw-internal:
         ipv4_address: 172.27.0.10
       openclaw-egress:
         ipv4_address: 172.28.0.10
+    # All DNS through Blocky — prevents direct resolution that bypasses threat filtering.
     dns:
       - 172.27.0.53
     command:
@@ -47,7 +69,11 @@ services:
       - "--port"
       - "18789"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        - "CMD"
+        - "node"
+        - "-e"
+        - "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
       interval: 30s
       timeout: 5s
       retries: 5
@@ -55,126 +81,26 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536m
+          memory: 512m
           cpus: "1.5"
     depends_on:
       blocky:
         condition: service_healthy
       searxng:
         condition: service_healthy
-
-  blocky:
-    image: spx01/blocky@sha256:9a82e0235c52ef3048586f8006add06e52132adaae70d02f980569dae16421a2
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - NET_BIND_SERVICE
-    init: true
-    restart: unless-stopped
-    volumes:
-      - ./configs/blocky-config.yml:/app/config.yml:ro
-    networks:
-      openclaw-internal:
-        ipv4_address: 172.27.0.53
-      openclaw-egress:
-        ipv4_address: 172.28.0.53
-    healthcheck:
-      test: ["CMD", "/app/blocky", "healthcheck"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          memory: 64m
-          cpus: "0.25"
-
-  searxng:
-    image: searxng/searxng@sha256:4d7ed8b7035ecf827bd901ba6d32f5c32d8119bc09bb3cdafeb0ce58f1b951c1
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    init: true
-    restart: unless-stopped
-    volumes:
-      - ${SEARXNG_CONFIG:-./configs/searxng-settings.yml}:/etc/searxng/settings.yml:ro
-    tmpfs:
-      - /tmp:size=64m
-    networks:
-      openclaw-internal:
-        ipv4_address: 172.27.0.30
-      openclaw-egress:
-        ipv4_address: 172.28.0.30
-    dns:
-      - 172.27.0.53
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8080/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-          cpus: "0.5"
-    depends_on:
-      blocky:
+      stalwart:
         condition: service_healthy
 
-  egress-firewall:
-    image: alpine@sha256:c3f8e73fdb79deaebaa2037150150191b9dcbfba68b4a46d70103204c53f4709
-    cap_drop:
-      - ALL
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
-    init: true
-    restart: unless-stopped
-    network_mode: host
-    volumes:
-      - ./configs/egress-firewall.sh:/firewall.sh:ro
-    entrypoint: ["/bin/sh", "-c", "apk add --no-cache iptables >/dev/null 2>&1 && while true; do sh /firewall.sh; sleep 60; done"]
-    deploy:
-      resources:
-        limits:
-          memory: 32m
-          cpus: "0.1"
-
-  dozzle:
-    image: amir20/dozzle@sha256:8ff3115c9c9dd7576839df6f2575de345ca7cafa398cf2496f1f19c31d862ac1
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    init: true
-    restart: unless-stopped
-    volumes:
-      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
-    environment:
-      DOZZLE_NO_ANALYTICS: "true"
-    ports:
-      - "127.0.0.1:9999:8080"
-    healthcheck:
-      test: ["CMD", "/dozzle", "healthcheck"]
-      interval: 60s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    deploy:
-      resources:
-        limits:
-          memory: 64m
-          cpus: "0.25"
-
-  life-firewall:
+  # ── stalwart ──────────────────────────────────────────────────────────────
+  # Full MTA: receives inbound mail on port 25 (must be internet-reachable for
+  # your MX record), exposes IMAP (143) and CalDAV (8080) on loopback for local
+  # access. Relays outbound via a smarthost (configurable in life-firewall.env;
+  # defaults to Resend on smtp.resend.com:587, but any SMTP relay works).
+  #
+  # Port 25 binds 0.0.0.0 intentionally — that is the MX record destination.
+  # IMAP/CalDAV/submission bind to 127.0.0.1; the agent reaches them via the
+  # openclaw-internal network address, not through these host-side ports.
+  stalwart:
     build:
       context: ./life-firewall
     read_only: true
@@ -182,23 +108,35 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # NET_BIND_SERVICE: required for ports < 1024 (25, 143, 587) as non-root.
+    cap_add:
+      - NET_BIND_SERVICE
     init: true
     restart: unless-stopped
     env_file:
-      - ${LIFE_FIREWALL_ENV:-~/.openclaw/life-firewall.env}
+      - ${STALWART_ENV_FILE:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/life-firewall.env}
     environment:
-      TZ: ${TZ:-Australia/Sydney}
+      TZ: ${TZ:-UTC}
     volumes:
-      - life-firewall-data:/opt/stalwart
+      - stalwart-data:/opt/stalwart
       - ./life-firewall/configs/:/etc/life-firewall/:ro
     tmpfs:
-      - /tmp:size=128m
+      - /tmp:size=128m,mode=1777
       - /run:size=16m
       - /home/lifefw:size=64m
       - /var/log/supervisor:size=16m
+    ports:
+      # MX receive — intentionally 0.0.0.0. Ensure your firewall/router forwards port 25.
+      - "0.0.0.0:25:25"
+      # Local access only — agent uses the container IP on openclaw-internal.
+      - "127.0.0.1:143:143"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:587:587"
     networks:
+      # Internal: agent reaches IMAP/CalDAV via 172.27.0.40 with no internet hop.
       openclaw-internal:
         ipv4_address: 172.27.0.40
+      # Egress: needed for outbound SMTP relay (e.g. Resend) and DNS via Blocky.
       openclaw-egress:
         ipv4_address: 172.28.0.40
     dns:
@@ -218,18 +156,184 @@ services:
       blocky:
         condition: service_healthy
 
-volumes:
-  life-firewall-data:
+  # ── blocky ────────────────────────────────────────────────────────────────
+  # DNS firewall. All containers use it as their resolver (dns: 172.27.0.53).
+  # Upstream queries go via DoH — the egress firewall blocks direct UDP/53 to
+  # external resolvers so containers cannot bypass Blocky.
+  blocky:
+    image: spx01/blocky@sha256:abc123bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # NET_BIND_SERVICE for port 53 (< 1024) as non-root.
+    cap_add:
+      - NET_BIND_SERVICE
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ./configs/blocky-config.yml:/app/config.yml:ro
+    ports:
+      # Loopback host ports for any host-side tooling that needs DNS (e.g. dig tests).
+      # Containers resolve via the network IP 172.27.0.53, not these ports.
+      - "127.0.0.1:53:53/tcp"
+      - "127.0.0.1:53:53/udp"
+    networks:
+      openclaw-internal:
+        ipv4_address: 172.27.0.53
+      openclaw-egress:
+        ipv4_address: 172.28.0.53
+    healthcheck:
+      test: ["CMD", "/app/blocky", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.25"
 
+  # ── searxng ───────────────────────────────────────────────────────────────
+  # Private metasearch engine. Provides a JSON search API for the agent's
+  # web_search tool. UWSGI_WORKERS=1 conserves RAM; four threads handle
+  # concurrent engine queries within that single worker.
+  searxng:
+    image: searxng/searxng@sha256:abc123cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ${SEARXNG_CONFIG:-./configs/searxng-settings.yml}:/etc/searxng/settings.yml:ro
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      UWSGI_WORKERS: "1"
+      UWSGI_THREADS: "4"
+      # SEARXNG_SECRET must be set in ${OPENDECLAWED_DIR}/.env — random 32+ char string.
+      SEARXNG_SECRET: ${SEARXNG_SECRET}
+    ports:
+      # Loopback only — agent accesses via container IP 172.27.0.30:8888.
+      - "127.0.0.1:8888:8888"
+    networks:
+      openclaw-internal:
+        ipv4_address: 172.27.0.30
+      openclaw-egress:
+        ipv4_address: 172.28.0.30
+    dns:
+      - 172.27.0.53
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8888/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.5"
+    depends_on:
+      blocky:
+        condition: service_healthy
+
+  # ── egress-firewall ───────────────────────────────────────────────────────
+  # iptables DOCKER-USER chain rules, rebuilt every 60s. Runs host-networked
+  # with NET_ADMIN so it can manipulate the host's netfilter tables.
+  # Alpine is used for minimal footprint — only iptables is added at startup.
+  # read_only is intentionally omitted: apk writes to / during the first boot.
+  egress-firewall:
+    image: alpine@sha256:abc123dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    init: true
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./configs/egress-firewall.sh:/firewall.sh:ro
+      # Optional: mount a custom subnet env file at this path to override defaults.
+      # See configs/egress-firewall.sh for the variables it reads.
+      - ${EGRESS_FIREWALL_ENV:-/dev/null}:/etc/egress-firewall.env:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "apk add --no-cache iptables >/dev/null 2>&1 && while true; do sh /firewall.sh; sleep 60; done"
+    deploy:
+      resources:
+        limits:
+          memory: 32m
+          cpus: "0.1"
+
+  # ── dozzle ────────────────────────────────────────────────────────────────
+  # Real-time Docker log viewer. Bound to 127.0.0.1 only.
+  # To access remotely, run: tailscale serve 9999
+  # No reverse proxy required — Tailscale handles TLS and auth.
+  dozzle:
+    image: amir20/dozzle@sha256:abc123eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
+      DOZZLE_ADDR: "127.0.0.1:9999"
+    ports:
+      - "127.0.0.1:9999:9999"
+    networks:
+      openclaw-internal:
+        ipv4_address: 172.27.0.20
+    healthcheck:
+      test: ["CMD", "/dozzle", "healthcheck"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+          cpus: "0.25"
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  # Persistent agent state: memory, conversation history, tool state.
+  openclaw-data:
+  # Stalwart mail store: RocksDB, admin token, owner password.
+  stalwart-data:
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+# Default subnets: 172.27.0.0/24 (internal) and 172.28.0.0/24 (egress).
+# To use different subnets, change the subnet values here AND update:
+#   - Every container's ipv4_address field above
+#   - configs/egress-firewall.sh (INTERNAL_SUBNET / EGRESS_SUBNET variables)
+#   - configs/blocky-config.yml (clientGroupsBlock source IPs)
 networks:
   openclaw-internal:
     driver: bridge
+    # internal: true — no default gateway. Containers on this network only cannot
+    # reach the internet. Dual-homed containers (also on openclaw-egress) can.
     internal: true
     ipam:
       config:
         - subnet: 172.27.0.0/24
+
   openclaw-egress:
     driver: bridge
+    # Internet-accessible, but filtered by egress-firewall per container.
     ipam:
       config:
         - subnet: 172.28.0.0/24

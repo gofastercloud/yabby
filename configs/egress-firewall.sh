@@ -1,78 +1,166 @@
 #!/bin/sh
-# Egress firewall rules for OpenDeclawed local deployment.
-# Runs on the HOST network namespace (network_mode: host) with NET_ADMIN.
-# Rebuilds iptables DOCKER-USER chain every 60s.
-# Uses direct rule replacement instead of iptables-restore for compatibility.
+# Egress firewall for OpenDeclawed — iptables DOCKER-USER chain, rebuilt every 60s.
+#
+# Runs inside the egress-firewall container (network_mode: host, NET_ADMIN + NET_RAW).
+# Only containers on the openclaw-egress network have a route to the internet;
+# this script enforces per-container allowlists in that network.
+#
+# SUBNET CONFIGURATION
+# --------------------
+# Default subnets match docker-compose.yml. Override by setting these variables
+# in a file mounted at /etc/egress-firewall.env (see EGRESS_FIREWALL_ENV in
+# docker-compose.yml), or by exporting them before calling this script.
+#
+# If you change subnets here, you must also update:
+#   - docker-compose.yml (networks.*.ipam.config.subnet and ipv4_address fields)
+#   - configs/blocky-config.yml (clientGroupsBlock source IPs)
 
-set -e
+# Load optional subnet overrides
+if [ -f /etc/egress-firewall.env ]; then
+    # shellcheck disable=SC1091
+    . /etc/egress-firewall.env
+fi
+
+# Internal network (172.27.0.0/24 by default) — internal:true, no internet.
+INTERNAL_SUBNET="${INTERNAL_SUBNET:-172.27.0.0/24}"
+
+# Egress network (172.28.0.0/24 by default) — filtered internet access.
+EGRESS_SUBNET="${EGRESS_SUBNET:-172.28.0.0/24}"
+
+# Per-container IPs on the egress network. Must match docker-compose.yml ipv4_address.
+GW_IP="${GW_IP:-172.28.0.10}"       # openclaw-gateway
+DOZZLE_IP="${DOZZLE_IP:-}"          # dozzle is internal-only, no egress IP
+SEARXNG_IP="${SEARXNG_IP:-172.28.0.30}"   # searxng
+STALWART_IP="${STALWART_IP:-172.28.0.40}" # stalwart
+BLOCKY_IP="${BLOCKY_IP:-172.28.0.53}"     # blocky
+
+# Blocky's internal-network IP — used as the authoritative DNS by all containers.
+BLOCKY_INTERNAL_IP="${BLOCKY_INTERNAL_IP:-172.27.0.53}"
+
+# Outbound SMTP relay port (587 for Resend / any STARTTLS relay; change to 465 for implicit TLS).
+SMTP_RELAY_PORT="${SMTP_RELAY_PORT:-587}"
+
+# ─── Helpers ─────────────────────────────────────────────────────────────────
 
 CHAIN="DOCKER-USER"
 
-# Flush and rebuild (brief window — acceptable for local deployment)
+# Flush and rebuild. Brief rule-free window (~ms) is acceptable for a local deployment.
+# For zero-downtime production use, switch to iptables-restore with a prebuilt ruleset.
 iptables -F "$CHAIN" 2>/dev/null || true
 
-# 1. Drop NEW connections from OpenClaw to RFC1918/link-local (DNS rebinding defense)
-iptables -A "$CHAIN" -s 172.28.0.10 -d 10.0.0.0/8 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 100.64.0.0/10 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 169.254.0.0/16 -m conntrack --ctstate NEW -j DROP
+# ipt ARGS — idempotent rule insertion: check first, insert only if absent.
+ipt() {
+    if ! iptables -C "$CHAIN" "$@" 2>/dev/null; then
+        iptables -A "$CHAIN" "$@"
+    fi
+}
 
-# 2. Accept established/related connections
-iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+# block_rfc1918 SRC
+# Drop NEW connections from SRC to private/link-local address space.
+# Prevents DNS rebinding attacks and lateral movement to the host LAN.
+block_rfc1918() {
+    local src="$1"
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do
+        ipt -s "$src" -d "$net" -m conntrack --ctstate NEW -j DROP
+    done
+}
 
-# 3. Force OpenClaw through Blocky DNS — drop direct DNS
-iptables -A "$CHAIN" -s 172.28.0.10 -p udp --dport 53 -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 53 -j DROP
+# block_direct_dns SRC
+# Force SRC to use Blocky for DNS — drop any attempt to speak DNS elsewhere.
+block_direct_dns() {
+    local src="$1"
+    ipt -s "$src" -p udp --dport 53 -j DROP
+    ipt -s "$src" -p tcp --dport 53 -j DROP
+}
 
-# 4. Block OpenClaw access to known DoH provider IPs (bypass prevention)
-for ip in 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 208.67.220.220; do
-    iptables -A "$CHAIN" -s 172.28.0.10 -d "$ip" -j DROP
-done
+# block_doh_resolver_ips SRC
+# Drop connections from SRC to well-known public resolver IPs so containers
+# cannot speak DoH directly to 1.1.1.1, 8.8.8.8, etc., bypassing Blocky.
+block_doh_resolver_ips() {
+    local src="$1"
+    for ip in \
+        1.1.1.1 1.0.0.1 \
+        8.8.8.8 8.8.4.4 \
+        9.9.9.9 149.112.112.112 \
+        208.67.222.222 208.67.220.220 \
+        94.140.14.14 94.140.15.15; do
+        ipt -s "$src" -d "$ip" -j DROP
+    done
+}
 
-# 5. Block OpenClaw access to RFC1918 + RFC6598 (no lateral movement)
-iptables -A "$CHAIN" -s 172.28.0.10 -d 10.0.0.0/8 -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 172.16.0.0/12 -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 192.168.0.0/16 -j DROP
-iptables -A "$CHAIN" -s 172.28.0.10 -d 100.64.0.0/10 -j DROP
+# ─── 1. Allow ESTABLISHED/RELATED globally ────────────────────────────────────
+# Return traffic for existing connections does not need per-container matching.
+ipt -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-# 6. Block SearXNG and Blocky from reaching RFC1918 (prevent lateral movement if compromised)
-for src in 172.28.0.30 172.28.0.53; do
-    iptables -A "$CHAIN" -s "$src" -d 10.0.0.0/8 -m conntrack --ctstate NEW -j DROP
-    iptables -A "$CHAIN" -s "$src" -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP
-    iptables -A "$CHAIN" -s "$src" -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP
-done
+# ─── 2. openclaw-gateway ──────────────────────────────────────────────────────
+# Deny lateral movement and DNS bypass, then allow specific egress destinations.
+block_rfc1918        "$GW_IP"
+block_direct_dns     "$GW_IP"
+block_doh_resolver_ips "$GW_IP"
 
-# 7. Life-firewall (172.28.0.40): DNS rebinding defense + force Blocky DNS
-iptables -A "$CHAIN" -s 172.28.0.40 -d 10.0.0.0/8 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -d 100.64.0.0/10 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -d 169.254.0.0/16 -m conntrack --ctstate NEW -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -p udp --dport 53 -j DROP
-iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 53 -j DROP
-for ip in 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 208.67.220.220; do
-    iptables -A "$CHAIN" -s 172.28.0.40 -d "$ip" -j DROP
-done
-iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 993 -j ACCEPT
-iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 465 -j ACCEPT
-iptables -A "$CHAIN" -s 172.28.0.40 -p tcp --dport 443 -j ACCEPT
+# Ollama on the host (OpenAI-compatible API)
+ipt -s "$GW_IP" -p tcp --dport 11434 -j ACCEPT
+# Stalwart IMAP and CalDAV via host loopback (reached through host-gateway)
+ipt -s "$GW_IP" -p tcp --dport 143  -j ACCEPT
+ipt -s "$GW_IP" -p tcp --dport 8080 -j ACCEPT
+# Blocky DNS (TCP path — some resolvers use TCP for large responses)
+ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# SearXNG search API
+ipt -s "$GW_IP" -d "$SEARXNG_IP" -p tcp --dport 8888 -j ACCEPT
+# Outbound HTTPS for configured external APIs (Slack, Telegram, etc.)
+ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
+# Deny everything else from the gateway
+ipt -s "$GW_IP" -j DROP
 
-# 8. Allow Blocky outbound HTTPS (DoH upstream)
-iptables -A "$CHAIN" -s 172.28.0.53 -p tcp --dport 443 -j ACCEPT
+# ─── 3. stalwart (MTA) ────────────────────────────────────────────────────────
+# Stalwart needs: port 25 for SMTP receive handshakes, the configured relay port
+# for outbound relay, and HTTPS for relay provider API calls.
+block_rfc1918        "$STALWART_IP"
+block_direct_dns     "$STALWART_IP"
+block_doh_resolver_ips "$STALWART_IP"
 
-# 8. Allow SearXNG outbound HTTPS (search queries)
-iptables -A "$CHAIN" -s 172.28.0.30 -p tcp --dport 443 -j ACCEPT
+# Blocky DNS (both UDP and TCP — MX lookups may exceed UDP payload limits)
+ipt -s "$STALWART_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
+ipt -s "$STALWART_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# SMTP receive: port 25 outbound so Stalwart can respond to inbound connections
+ipt -s "$STALWART_IP" -p tcp --dport 25 -j ACCEPT
+# Outbound relay: port 587 (or 465 if SMTP_RELAY_PORT=465). DNS-filtered by Blocky.
+ipt -s "$STALWART_IP" -p tcp --dport "$SMTP_RELAY_PORT" -j ACCEPT
+# HTTPS: relay provider API health checks, webhook callbacks
+ipt -s "$STALWART_IP" -p tcp --dport 443 -j ACCEPT
+# Deny everything else from Stalwart
+ipt -s "$STALWART_IP" -j DROP
 
-# 9. Allow OpenClaw outbound HTTPS (443), IMAPS (993), Ollama (11434)
-iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 443 -j ACCEPT
-iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 993 -j ACCEPT
-iptables -A "$CHAIN" -s 172.28.0.10 -p tcp --dport 11434 -j ACCEPT
+# ─── 4. searxng ───────────────────────────────────────────────────────────────
+# Search engines are reachable on HTTP and HTTPS. Nothing else.
+block_rfc1918        "$SEARXNG_IP"
+block_direct_dns     "$SEARXNG_IP"
+block_doh_resolver_ips "$SEARXNG_IP"
 
-# 10. Drop everything else from egress network
-iptables -A "$CHAIN" -s 172.28.0.0/24 -j DROP
+ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
+ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+ipt -s "$SEARXNG_IP" -p tcp --dport 80  -j ACCEPT
+ipt -s "$SEARXNG_IP" -p tcp --dport 443 -j ACCEPT
+ipt -s "$SEARXNG_IP" -j DROP
 
-# 11. Return for non-docker traffic
-iptables -A "$CHAIN" -j RETURN
+# ─── 5. blocky ────────────────────────────────────────────────────────────────
+# Blocky's upstreams are DoH (port 443). Bootstrap resolution needs plain DNS.
+# No RFC1918 lateral movement needed.
+block_rfc1918 "$BLOCKY_IP"
 
-echo "[egress-firewall] Rules applied: $(iptables -L $CHAIN -n 2>/dev/null | grep -c DROP) DROP rules active"
+# DoH upstreams (Cloudflare, Quad9, or whatever is configured in blocky-config.yml)
+ipt -s "$BLOCKY_IP" -p tcp --dport 443 -j ACCEPT
+# Bootstrap DNS (used on first start before DoH cache is warm)
+ipt -s "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
+ipt -s "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+ipt -s "$BLOCKY_IP" -j DROP
+
+# ─── 6. Drop unknown egress-network sources; pass everything else ─────────────
+# Catch any container that joins the egress network without an explicit ruleset above.
+ipt -s "$EGRESS_SUBNET" -j DROP
+# RETURN: let Docker's built-in rules handle traffic outside the egress subnet.
+ipt -j RETURN
+
+# ─── Summary ──────────────────────────────────────────────────────────────────
+DROP_COUNT=$(iptables -L "$CHAIN" -n 2>/dev/null | grep -c "DROP" || echo "?")
+echo "[egress-firewall $(date '+%H:%M:%S')] Rules applied — ${DROP_COUNT} DROP rules, egress subnet ${EGRESS_SUBNET}"
