@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# install.sh — OpenDeclawed zero-to-running installer.
+# install.sh — OpenDeclawed installer.
+#
+# Run this on your MacBook AFTER bootstrap.sh has run on the Mac Mini.
+# Drives the full installation remotely over Tailscale.
+#
+# Prerequisites (MacBook):
+#   - Tailscale running and connected to the same tailnet as the Mini
+#   - ssh, ssh-keygen, ssh-copy-id  (built into macOS)
+#   - curl
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/opendeclawed/opendeclawed/main/install.sh | bash
-#   ./install.sh
-#   ./install.sh --specialist      # specialist node setup (stub)
+#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
+#   bash install.sh          # if already downloaded / in a clone
 #
-# Supports running from a local clone or via curl pipe.
-# Re-entrant: safe to run again after partial completion.
 set -euo pipefail
 
-# ── Colour helpers ────────────────────────────────────────────────────────────
+REPO_URL="https://raw.githubusercontent.com/gofastercloud/opendeclawed/main"
+REPO_HTTPS="https://github.com/gofastercloud/opendeclawed.git"
+SSH_KEY="$HOME/.ssh/opendeclawed"
+SSH_CONFIG="$HOME/.ssh/config"
+DEFAULT_MINI_HOST="claw"
+DEFAULT_MINI_USER="$(id -un)"
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
 
@@ -18,196 +29,249 @@ info()    { printf "${BLUE}[INFO]${RESET}  %s\n" "$*"; }
 ok()      { printf "${GREEN}[ OK ]${RESET}  %s\n" "$*"; }
 warn()    { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()     { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
-step()    { printf "\n${CYAN}${BOLD}── %s${RESET}\n" "$*"; }
+section() { printf "\n${CYAN}${BOLD}── %s ──${RESET}\n" "$*"; }
 
-# ── Banner ────────────────────────────────────────────────────────────────────
-print_banner() {
-  printf "\n"
-  printf "${BOLD}${CYAN}"
-  printf "  ██████╗ ██████╗ ███████╗███╗   ██╗██████╗ ███████╗ ██████╗██╗      █████╗ ██╗    ██╗███████╗██████╗ \n"
-  printf " ██╔═══██╗██╔══██╗██╔════╝████╗  ██║██╔══██╗██╔════╝██╔════╝██║     ██╔══██╗██║    ██║██╔════╝██╔══██╗\n"
-  printf " ██║   ██║██████╔╝█████╗  ██╔██╗ ██║██║  ██║█████╗  ██║     ██║     ███████║██║ █╗ ██║█████╗  ██║  ██║\n"
-  printf " ██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║██║  ██║██╔══╝  ██║     ██║     ██╔══██║██║███╗██║██╔══╝  ██║  ██║\n"
-  printf " ╚██████╔╝██║     ███████╗██║ ╚████║██████╔╝███████╗╚██████╗███████╗██║  ██║╚███╔███╔╝███████╗██████╔╝\n"
-  printf "  ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝╚═════╝ ╚══════╝ ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚══════╝╚═════╝ \n"
-  printf "${RESET}\n"
-  printf "${BOLD}  Hardened local AI agent for Apple Silicon — 100%% on-device, no cloud${RESET}\n"
-  printf "  https://github.com/opendeclawed/opendeclawed\n\n"
-}
+printf "\n${BOLD}${CYAN}"
+printf "  ██████╗ ██████╗ ███████╗███╗   ██╗██████╗ ███████╗ ██████╗██╗      █████╗ ██╗    ██╗███████╗██████╗ \n"
+printf " ██╔═══██╗██╔══██╗██╔════╝████╗  ██║██╔══██╗██╔════╝██╔════╝██║     ██╔══██╗██║    ██║██╔════╝██╔══██╗\n"
+printf " ██║   ██║██████╔╝█████╗  ██╔██╗ ██║██║  ██║█████╗  ██║     ██║     ███████║██║ █╗ ██║█████╗  ██║  ██║\n"
+printf " ██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║██║  ██║██╔══╝  ██║     ██║     ██╔══██║██║███╗██║██╔══╝  ██║  ██║\n"
+printf " ╚██████╔╝██║     ███████╗██║ ╚████║██████╔╝███████╗╚██████╗███████╗██║  ██║╚███╔███╔╝███████╗██████╔╝\n"
+printf "  ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝╚═════╝ ╚══════╝ ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚══════╝╚═════╝ \n"
+printf "${RESET}\n"
+printf "${BOLD}MacBook installer${RESET} — drives the Mac Mini remotely over Tailscale\n\n"
 
-# ── Args ──────────────────────────────────────────────────────────────────────
-SPECIALIST=false
-for arg in "$@"; do
-  case "$arg" in
-    --specialist) SPECIALIST=true ;;
-    --help|-h)
-      print_banner
-      printf "Usage: %s [--specialist]\n\n" "$0"
-      printf "  (no flags)      Full setup wizard — recommended for new installs\n"
-      printf "  --specialist    Specialist node setup (see docs/specialist-nodes.md)\n"
-      exit 0
-      ;;
-  esac
+# ── Prerequisites ─────────────────────────────────────────────────────────────
+section "Prerequisites"
+
+[[ "$(uname)" == "Darwin" ]] || die "Run this on your MacBook (macOS only)."
+
+for tool in ssh ssh-keygen ssh-copy-id curl; do
+  command -v "$tool" &>/dev/null || die "$tool not found. Install OpenSSH: brew install openssh"
+done
+ok "SSH tools available"
+
+# Tailscale — must be running on MacBook
+TAILSCALE_CMD=""
+for candidate in tailscale \
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale" \
+    "/opt/homebrew/bin/tailscale" \
+    "/usr/local/bin/tailscale"; do
+  if command -v "$candidate" &>/dev/null 2>&1 || [[ -x "$candidate" ]]; then
+    TAILSCALE_CMD="$candidate"
+    break
+  fi
+done
+[[ -n "$TAILSCALE_CMD" ]] \
+  || die "Tailscale not found. Install from https://tailscale.com/download and connect before running this."
+
+TS_MACBOOK_STATE=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+  | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState',''))" 2>/dev/null \
+  || echo "")
+[[ "$TS_MACBOOK_STATE" == "Running" ]] \
+  || die "Tailscale is not connected on this MacBook. Run: tailscale up"
+ok "Tailscale: connected"
+
+# Derive tailnet MagicDNS suffix from the MacBook's own Tailscale status
+TS_SUFFIX=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+  | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('MagicDNSSuffix',''))" 2>/dev/null \
+  || echo "")
+[[ -n "$TS_SUFFIX" ]] \
+  || die "Could not determine tailnet MagicDNS suffix. Is MagicDNS enabled at https://login.tailscale.com/admin/dns ?"
+ok "Tailnet: $TS_SUFFIX"
+
+# uv — needed for the wizard
+if ! command -v uv &>/dev/null; then
+  info "Installing uv..."
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  # shellcheck source=/dev/null
+  source "$HOME/.local/bin/env" 2>/dev/null || export PATH="$HOME/.local/bin:$PATH"
+fi
+command -v uv &>/dev/null || die "uv install failed — install manually: https://docs.astral.sh/uv/"
+ok "uv: $(uv --version)"
+
+# ── Mini connection details ───────────────────────────────────────────────────
+section "Mac Mini Details"
+
+printf "Hostname set in bootstrap.sh (the name you gave the Mac Mini).\n"
+printf "Mini hostname [%s]: " "$DEFAULT_MINI_HOST"
+read -r MINI_HOST
+MINI_HOST="${MINI_HOST:-$DEFAULT_MINI_HOST}"
+
+printf "Username on the Mini [%s]: " "$DEFAULT_MINI_USER"
+read -r MINI_USER
+MINI_USER="${MINI_USER:-$DEFAULT_MINI_USER}"
+
+MINI_FQDN="${MINI_HOST}.${TS_SUFFIX}"
+ok "Will connect to: ${MINI_USER}@${MINI_FQDN}"
+
+# Verify the Mini is reachable on the tailnet
+info "Checking Mini is reachable at $MINI_FQDN ..."
+for i in $(seq 1 12); do
+  if "$TAILSCALE_CMD" ping --c 1 "$MINI_FQDN" &>/dev/null 2>&1; then
+    ok "Mini is reachable via Tailscale"
+    break
+  fi
+  [[ $i -lt 12 ]] && { info "Waiting for Mini on tailnet ($i/12)..."; sleep 5; } \
+    || die "Cannot reach $MINI_FQDN via Tailscale. Ensure bootstrap.sh completed on the Mini."
 done
 
-print_banner
+# ── SSH key ───────────────────────────────────────────────────────────────────
+section "SSH Key"
 
-# ── Specialist stub ───────────────────────────────────────────────────────────
-if [[ "$SPECIALIST" == "true" ]]; then
-  printf "${BOLD}Specialist Node Setup${RESET}\n\n"
-  printf "Specialist node support is planned but not yet fully automated.\n"
-  printf "A specialist node is a secondary OpenClaw instance (e.g. Raspberry Pi 5, old MacBook)\n"
-  printf "that the primary agent can delegate tasks to over Tailscale.\n\n"
-  printf "Design spec and manual setup instructions:\n"
-  printf "  ${CYAN}docs/specialist-nodes.md${RESET}\n\n"
-  printf "Until the automated installer is ready:\n"
-  printf "  1. Clone this repo on the specialist device\n"
-  printf "  2. Follow docs/specialist-nodes.md for manual configuration\n"
-  printf "  3. Connect it to your Tailscale network\n"
-  printf "  4. Point it at your primary Mac's Ollama: OLLAMA_HOST=<primary-ts-ip>:11434\n\n"
-  printf "Track progress: https://github.com/opendeclawed/opendeclawed/issues\n\n"
-  exit 0
-fi
-
-# ── Resolve script directory ──────────────────────────────────────────────────
-# Works whether run via `./install.sh`, `bash install.sh`, or piped from curl.
-# When piped from curl, BASH_SOURCE[0] is /dev/stdin — fall back to current dir.
-if [[ "${BASH_SOURCE[0]}" == "/dev/stdin" ]] || [[ "${BASH_SOURCE[0]}" == "bash" ]]; then
-  # Piped from curl — we need to clone the repo first.
-  SCRIPT_DIR="$(pwd)"
-  PIPED=true
+if [[ -f "${SSH_KEY}" ]]; then
+  ok "Dedicated key already exists: $SSH_KEY"
 else
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  PIPED=false
+  info "Creating dedicated SSH key for OpenDeclawed..."
+  printf "\n${YELLOW}Choose a strong passphrase${RESET} — this key is the only way in once password auth is disabled.\n\n"
+  ssh-keygen \
+    -t ed25519 \
+    -a 100 \
+    -C "opendeclawed@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
+    -f "$SSH_KEY"
+  ok "Key created: $SSH_KEY"
+  ok "  -t ed25519  : compact, fast, PQC-hybrid compatible"
+  ok "  -a 100      : 100 KDF rounds (vs default 16)"
 fi
 
-# ── Step 1: macOS version check ───────────────────────────────────────────────
-step "1/9  System checks"
+# ── Deposit key via one password-auth connection ──────────────────────────────
+section "Key Deposit"
 
-MACOS_VERSION="$(sw_vers -productVersion)"
-MACOS_MAJOR="$(echo "$MACOS_VERSION" | cut -d. -f1)"
-MACOS_MINOR="$(echo "$MACOS_VERSION" | cut -d. -f2)"
+# Check if key is already authorised (avoids redundant password prompt on re-runs)
+if ssh -i "$SSH_KEY" \
+    -o PasswordAuthentication=no \
+    -o StrictHostKeyChecking=accept-new \
+    -o ConnectTimeout=10 \
+    -o BatchMode=yes \
+    "${MINI_USER}@${MINI_FQDN}" true 2>/dev/null; then
+  ok "Key already authorised — skipping ssh-copy-id"
+else
+  printf "\nEnter the Mac Mini password once to deposit the SSH key:\n\n"
+  ssh-copy-id \
+    -i "${SSH_KEY}.pub" \
+    -o StrictHostKeyChecking=accept-new \
+    "${MINI_USER}@${MINI_FQDN}"
 
-if [[ "$MACOS_MAJOR" -lt 14 ]]; then
-  die "macOS 14 (Sonoma) or later required. Current: ${MACOS_VERSION}"
+  # Verify key auth works immediately
+  ssh -i "$SSH_KEY" \
+    -o PasswordAuthentication=no \
+    -o BatchMode=yes \
+    -o ConnectTimeout=10 \
+    "${MINI_USER}@${MINI_FQDN}" true \
+    || die "Key auth test failed — check $SSH_KEY is correct and retry."
+  ok "Key auth confirmed — password auth no longer needed"
 fi
 
-ok "macOS ${MACOS_VERSION}"
+# ── Write SSH client config ───────────────────────────────────────────────────
+section "SSH Config"
 
-# Apple Containers (macOS 26+) note
-if [[ "$MACOS_MAJOR" -lt 26 ]]; then
-  info "Note: macOS 26+ will support Apple Containers as an alternative to OrbStack."
-  info "For now, OrbStack is used as the container runtime."
+KEX="mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org"
+
+# Resolve LAN IP for the claw (local) entry — best-effort, not required
+LAN_IP=$(ssh -i "$SSH_KEY" \
+  -o BatchMode=yes -o ConnectTimeout=10 \
+  "${MINI_USER}@${MINI_FQDN}" \
+  "ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo ''" \
+  2>/dev/null || echo "")
+
+SSH_BLOCK=""
+
+# claw entry — LAN (fast, home-only)
+if [[ -n "$LAN_IP" ]]; then
+  SSH_BLOCK+="Host ${MINI_HOST}
+    HostName ${LAN_IP}
+    User ${MINI_USER}
+    IdentityFile ${SSH_KEY}
+    KexAlgorithms ${KEX}
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 5m
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+    Compression yes
+    ForwardAgent no
+    StrictHostKeyChecking accept-new
+
+"
 fi
 
-# ── Step 2: Apple Silicon check ───────────────────────────────────────────────
-ARCH="$(uname -m)"
-if [[ "$ARCH" != "arm64" ]]; then
-  warn "OpenDeclawed is designed for Apple Silicon (M1+). Intel Macs are not supported."
-  warn "Ollama's MLX backend requires Apple Silicon. Things will be slow or broken."
-  printf "Continue anyway? [y/N] "
-  read -r REPLY
-  [[ "$REPLY" =~ ^[Yy]$ ]] || exit 1
-fi
-ok "Apple Silicon (${ARCH})"
+# claw-ts entry — Tailscale MagicDNS (works anywhere)
+SSH_BLOCK+="Host ${MINI_HOST}-ts
+    HostName ${MINI_FQDN}
+    User ${MINI_USER}
+    IdentityFile ${SSH_KEY}
+    KexAlgorithms ${KEX}
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 5m
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+    ForwardAgent no
+    StrictHostKeyChecking accept-new
 
-# ── Step 3: Xcode Command Line Tools ─────────────────────────────────────────
-if ! xcode-select -p &>/dev/null; then
-  info "Xcode Command Line Tools not installed — installing..."
-  xcode-select --install
-  printf "\nA dialog has appeared to install Xcode Command Line Tools.\n"
-  printf "Please complete the installation, then press Enter to continue: "
-  read -r _
-  # Verify
-  xcode-select -p &>/dev/null || die "Xcode CLT still not found after install."
-fi
-ok "Xcode Command Line Tools"
+"
 
-# ── Step 4: Homebrew ──────────────────────────────────────────────────────────
-step "2/9  Homebrew"
-
-if ! command -v brew &>/dev/null; then
-  info "Homebrew not found — installing..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-  # Add Homebrew to PATH for the rest of this session
-  if [[ -f "/opt/homebrew/bin/brew" ]]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  elif [[ -f "/usr/local/bin/brew" ]]; then
-    eval "$(/usr/local/bin/brew shellenv)"
-  fi
+# Check if these Host entries already exist; only append if missing
+if grep -q "^Host ${MINI_HOST}$" "$SSH_CONFIG" 2>/dev/null \
+   || grep -q "^Host ${MINI_HOST}-ts$" "$SSH_CONFIG" 2>/dev/null; then
+  warn "SSH config entries for ${MINI_HOST} / ${MINI_HOST}-ts already exist — skipping."
+  warn "Edit $SSH_CONFIG manually to update them."
+else
+  touch "$SSH_CONFIG"
+  chmod 600 "$SSH_CONFIG"
+  printf "\n# OpenDeclawed — added by install.sh\n%s" "$SSH_BLOCK" >> "$SSH_CONFIG"
+  ok "SSH config written: $SSH_CONFIG"
+  ok "  ssh ${MINI_HOST}      ← LAN (home only)"
+  ok "  ssh ${MINI_HOST}-ts   ← Tailscale (anywhere)"
 fi
 
-command -v brew &>/dev/null || die "Homebrew install failed — brew not on PATH"
-ok "Homebrew $(brew --version | head -1 | awk '{print $2}')"
+# ── Clone repo on MacBook ─────────────────────────────────────────────────────
+section "Repository"
 
-# ── Step 5: If piped from curl, clone the repo ────────────────────────────────
-if [[ "$PIPED" == "true" ]]; then
-  step "3/9  Clone repository"
-  DEFAULT_CLONE_DIR="${HOME}/opendeclawed"
-  printf "Where should OpenDeclawed be cloned? [%s] " "$DEFAULT_CLONE_DIR"
-  read -r CLONE_DIR
-  CLONE_DIR="${CLONE_DIR:-$DEFAULT_CLONE_DIR}"
+# Detect if we're already inside a clone
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
+fi
 
-  if [[ -d "$CLONE_DIR/.git" ]]; then
-    info "Repo already cloned at ${CLONE_DIR} — pulling latest..."
-    git -C "$CLONE_DIR" pull --ff-only
+if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/scripts/wizard.py" ]]; then
+  REPO_DIR="$SCRIPT_DIR"
+  ok "Using existing clone: $REPO_DIR"
+else
+  DEFAULT_REPO_DIR="$HOME/Code/opendeclawed"
+  printf "Where to clone the repo [%s]: " "$DEFAULT_REPO_DIR"
+  read -r REPO_DIR
+  REPO_DIR="${REPO_DIR:-$DEFAULT_REPO_DIR}"
+
+  if [[ -d "$REPO_DIR/.git" ]]; then
+    ok "Repo already cloned at $REPO_DIR — pulling latest"
+    git -C "$REPO_DIR" pull --ff-only
   else
-    if [[ -d "$CLONE_DIR" ]]; then
-      die "Directory exists but is not a git repo: ${CLONE_DIR}"
-    fi
-    info "Cloning into ${CLONE_DIR}..."
-    git clone https://github.com/opendeclawed/opendeclawed.git "$CLONE_DIR"
+    info "Cloning into $REPO_DIR ..."
+    git clone "$REPO_HTTPS" "$REPO_DIR"
   fi
-
-  SCRIPT_DIR="$CLONE_DIR"
-  ok "Repository at ${SCRIPT_DIR}"
 fi
 
-# ── Step 6: brew bundle ───────────────────────────────────────────────────────
-BREWFILE_STEP=$( [[ "$PIPED" == "true" ]] && echo "4" || echo "3" )
-step "${BREWFILE_STEP}/9  Install dependencies (Brewfile)"
+cd "$REPO_DIR"
+info "Installing Python dependencies..."
+uv sync --quiet
+ok "Dependencies ready"
 
-BREWFILE="${SCRIPT_DIR}/Brewfile"
-if [[ ! -f "$BREWFILE" ]]; then
-  die "Brewfile not found at ${BREWFILE}"
-fi
+# ── Launch wizard ─────────────────────────────────────────────────────────────
+section "Starting Wizard"
 
-info "Running: brew bundle --no-lock --file=${BREWFILE}"
-brew bundle --no-lock --file="$BREWFILE"
-ok "Homebrew dependencies installed"
+printf "\n${GREEN}${BOLD}Connection established.${RESET}\n"
+printf "  MacBook key: %s\n" "$SSH_KEY"
+printf "  Mini:        %s@%s\n" "$MINI_USER" "$MINI_FQDN"
+printf "  SSH aliases: ssh %s  /  ssh %s-ts\n\n" "$MINI_HOST" "$MINI_HOST"
 
-# ── Step 7: uv ────────────────────────────────────────────────────────────────
-UV_STEP=$( [[ "$PIPED" == "true" ]] && echo "5" || echo "4" )
-step "${UV_STEP}/9  Python environment (uv)"
+printf "The wizard will collect your configuration here on the MacBook\n"
+printf "(browser, clipboard, and 1Password all work normally),\n"
+printf "then drive the Mac Mini setup remotely over Tailscale.\n\n"
 
-if ! command -v uv &>/dev/null; then
-  info "uv not found — installing via Homebrew..."
-  brew install uv
-fi
-ok "uv $(uv --version | awk '{print $2}')"
+export OPENDECLAWED_MINI_HOST="$MINI_HOST"
+export OPENDECLAWED_MINI_USER="$MINI_USER"
+export OPENDECLAWED_MINI_FQDN="$MINI_FQDN"
+export OPENDECLAWED_SSH_KEY="$SSH_KEY"
 
-# ── Step 8: Create config directory ──────────────────────────────────────────
-CONFDIR_STEP=$( [[ "$PIPED" == "true" ]] && echo "6" || echo "5" )
-step "${CONFDIR_STEP}/9  Config directory"
-
-mkdir -p "${HOME}/.opendeclawed"
-ok "~/.opendeclawed ready"
-
-# ── Step 9: uv sync ───────────────────────────────────────────────────────────
-SYNC_STEP=$( [[ "$PIPED" == "true" ]] && echo "7" || echo "6" )
-step "${SYNC_STEP}/9  Python dependencies (uv sync)"
-
-cd "$SCRIPT_DIR"
-uv sync
-ok "Python dependencies installed"
-
-# ── Hand off to wizard ────────────────────────────────────────────────────────
-WIZARD_STEP=$( [[ "$PIPED" == "true" ]] && echo "8" || echo "7" )
-step "${WIZARD_STEP}/9  Starting setup wizard"
-
-printf "\n${BOLD}Handing off to the interactive setup wizard...${RESET}\n"
-printf "This will guide you through the remaining configuration.\n"
-printf "Estimated time: ~15 minutes + model download.\n\n"
-
-exec uv run "${SCRIPT_DIR}/scripts/wizard.py" "$@"
+exec uv run scripts/wizard.py "$@"
