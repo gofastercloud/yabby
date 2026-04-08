@@ -1,57 +1,112 @@
-# SearXNG configuration for OpenDeclawed local deployment.
-# Provides JSON search API for the OpenClaw agent's web_search tool.
+# SearXNG configuration for OpenDeclawed.
+#
+# Private, single-tenant instance for the AI agent's web_search tool.
+# JSON format is required — the agent calls /search?format=json.
+# Not a public instance: rate limiting is still enabled to prevent runaway queries.
+#
+# Secret key: injected at runtime from the SEARXNG_SECRET environment variable
+# (set in ${OPENDECLAWED_DIR}/.env — defaults to $HOME/.opendeclawed/.env).
+# Never hardcoded here.
+#
+# Note: SearXNG reads settings.yml at startup. The SEARXNG_SECRET env var is
+# consumed by the entrypoint script which writes it into the config before
+# SearXNG starts, OR via the environment variable substitution that the official
+# searxng/searxng Docker image performs at container startup.
+# Set SEARXNG_SECRET in your opendeclawed .env file — the Docker entrypoint handles the rest.
 
 use_default_settings: true
 
 general:
   instance_name: "OpenDeclawed Search"
   debug: false
+  # Disable donation and contact links — this is a private instance.
   donation_url: false
   contact_url: false
   enable_metrics: false
 
+server:
+  port: 8888
+  bind_address: "0.0.0.0"
+  # Secret key is injected via SEARXNG_SECRET env var at container startup.
+  # The official searxng/searxng image runs `sed` to replace this placeholder.
+  secret_key: "${SEARXNG_SECRET}"
+  # Not a public instance — disable public-facing features.
+  public_instance: false
+  # Limiter prevents the agent from accidentally issuing a flood of queries.
+  limiter: true
+  # Image proxy not needed — the agent only uses JSON results.
+  image_proxy: false
+
 search:
-  formats:
-    - html
-    - json
+  # safe_search: 0 = off. The agent needs unfiltered results for research tasks.
   safe_search: 0
   autocomplete: ""
   default_lang: "en"
-
-server:
-  bind_address: "0.0.0.0"
-  port: 8080
-  secret_key: "REPLACE_AT_RUNTIME"
-  public_instance: false
-  limiter: true
-  image_proxy: false
+  # json format is required for the agent's web_search tool.
+  # html is included so the web UI works for manual debugging.
+  formats:
+    - html
+    - json
+  # No request timeout inflation — keep it tight for agent responsiveness.
+  # Per-engine timeouts are handled by outgoing.request_timeout below.
 
 ui:
   static_use_hash: true
   default_theme: simple
+  infinite_scroll: true
   results_on_new_tab: false
+  # Hotkeys off — keyboard-only navigation not needed for an API-only instance.
+  hotkeys: default
+
+outgoing:
+  # 3 seconds per engine. Agent will get partial results if some engines are slow
+  # rather than waiting indefinitely.
+  request_timeout: 3.0
+  # Max 5 redirects — search engines occasionally redirect.
+  max_redirects: 5
+  # Single worker (UWSGI_WORKERS=1 in docker-compose) means pool_connections and
+  # pool_maxsize don't need to be large.
+  pool_connections: 10
+  pool_maxsize: 10
+  # Useragent: appear as a generic browser to avoid engine blocks.
+  useragent_suffix: ""
+
+# ── Engines ───────────────────────────────────────────────────────────────────
+# Only general web search engines enabled. Image/video/news engines disabled
+# to reduce attack surface and memory usage in UWSGI single-worker mode.
+# All five provide good coverage; disagreement across engines surfaces better results.
 
 engines:
   - name: google
     engine: google
     disabled: false
+    # Weight 1 = equal priority. Google is often fastest for English queries.
+    weight: 1
 
   - name: bing
     engine: bing
     disabled: false
+    weight: 1
 
   - name: duckduckgo
     engine: duckduckgo
     disabled: false
-
-  - name: wikipedia
-    engine: wikipedia
-    disabled: false
+    weight: 1
 
   - name: brave
     engine: brave
     disabled: false
+    weight: 1
 
+  - name: wikipedia
+    engine: wikipedia
+    disabled: false
+    # Wikipedia gets lower weight for general queries — it's good for factual
+    # lookups but not for current events or technical documentation.
+    weight: 0.5
+
+  # Image, video, and news engines: all disabled.
+  # The agent's web_search tool only uses text results.
   - name: google images
     engine: google_images
     disabled: true
@@ -66,4 +121,8 @@ engines:
 
   - name: bing videos
     engine: bing_videos
+    disabled: true
+
+  - name: google news
+    engine: google_news
     disabled: true

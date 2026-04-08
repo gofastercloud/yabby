@@ -1,0 +1,77 @@
+# vdirsyncer configuration template for life-firewall.
+# This file is NOT used directly — entrypoint.sh builds /data/vdirsyncer.conf
+# at startup by selectively appending pair/storage blocks for each configured
+# iCal URL. This template documents the structure for each provider type.
+#
+# If you need to debug or manually reconstruct the config, the generated file
+# is at /data/vdirsyncer.conf inside the running container.
+#
+# Pattern for each iCal feed:
+#   - Storage A: HTTP read-only iCal URL (no auth — uses secret/private feed URLs)
+#   - Storage B: CalDAV on local Stalwart (agent account)
+#   - conflict_resolution = "a wins" — remote calendar is authoritative (read-only sync)
+#   - collections = null — single flat calendar per feed (iCal exports are monolithic)
+
+[general]
+status_path = "/data/vdirsyncer-status"
+
+# ── iCloud calendar (LF_ICAL_ICLOUD) ──────────────────────────────────────
+# iCloud provides a private iCal URL in Calendar.app → Share Calendar →
+# "Public Calendar". Copy the webcal:// URL and replace "webcal://" with
+# "https://" before setting LF_ICAL_ICLOUD.
+
+[pair icloud_cal]
+a = "icloud_remote"
+b = "icloud_local"
+collections = null
+conflict_resolution = "a wins"
+
+[storage icloud_remote]
+type = "http"
+url = "${LF_ICAL_ICLOUD}"
+
+[storage icloud_local]
+type = "caldav"
+url = "http://127.0.0.1:8080/dav/${LF_ASSISTANT_EMAIL}/calendar/icloud/"
+username = "${LF_ASSISTANT_EMAIL}"
+password = "${AGENT_PASS}"
+
+# ── Google calendar (LF_ICAL_GOOGLE) ──────────────────────────────────────
+# Google Calendar → Settings → Integrations → "Secret address in iCal format".
+# Use the https://calendar.google.com/calendar/ical/... URL directly.
+
+[pair google_cal]
+a = "google_remote"
+b = "google_local"
+collections = null
+conflict_resolution = "a wins"
+
+[storage google_remote]
+type = "http"
+url = "${LF_ICAL_GOOGLE}"
+
+[storage google_local]
+type = "caldav"
+url = "http://127.0.0.1:8080/dav/${LF_ASSISTANT_EMAIL}/calendar/google/"
+username = "${LF_ASSISTANT_EMAIL}"
+password = "${AGENT_PASS}"
+
+# ── Work / M365 calendar (LF_ICAL_WORK) ───────────────────────────────────
+# Outlook/M365: Calendar → ... → Share → "Publish to web" → ICS link.
+# For on-prem Exchange, your admin must enable CalDAV/ICS publishing.
+
+[pair work_cal]
+a = "work_remote"
+b = "work_local"
+collections = null
+conflict_resolution = "a wins"
+
+[storage work_remote]
+type = "http"
+url = "${LF_ICAL_WORK}"
+
+[storage work_local]
+type = "caldav"
+url = "http://127.0.0.1:8080/dav/${LF_ASSISTANT_EMAIL}/calendar/work/"
+username = "${LF_ASSISTANT_EMAIL}"
+password = "${AGENT_PASS}"

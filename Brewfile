@@ -1,0 +1,59 @@
+# OpenDeclawed Brewfile — server/headless Mac
+# Install: brew bundle --no-lock --file=Brewfile
+
+# ── Container runtime ────────────────────────────────────────
+cask "orbstack"                     # Docker runtime for macOS
+
+# ── AI / LLM ─────────────────────────────────────────────────
+brew "ollama"                       # Local LLM serving (MLX on Apple Silicon)
+
+# ── Network & remote access ──────────────────────────────────
+cask "tailscale"                    # Mesh VPN + exit node
+brew "mtr"                          # Network diagnostics
+brew "wget"                         # File retrieval
+brew "httpie"                       # HTTP client
+
+# ── Shell & terminal ─────────────────────────────────────────
+brew "atuin"                        # Smart shell history
+brew "fzf"                          # Fuzzy finder
+brew "starship"                     # Minimal prompt (replaces oh-my-posh for server)
+brew "tmux"                         # Terminal multiplexer
+brew "zoxide"                       # Smarter cd
+brew "zsh-completions"              # Additional zsh completions
+brew "zsh-fast-syntax-highlighting" # Zsh syntax highlighting
+
+# ── Modern CLI replacements ──────────────────────────────────
+brew "bat"                          # cat with syntax highlighting
+brew "btop"                         # Resource monitor
+brew "dust"                         # Intuitive du
+brew "eza"                          # Modern ls
+brew "fd"                           # Modern find
+brew "ripgrep"                      # Modern grep
+brew "jq"                           # JSON processor
+brew "yq"                           # YAML processor
+brew "glow"                         # Markdown renderer
+brew "watch"                        # Periodic command execution
+brew "tree"                         # Directory tree
+
+# ── Git ──────────────────────────────────────────────────────
+brew "git"                          # Version control
+brew "gh"                           # GitHub CLI
+brew "git-delta"                    # Better diffs
+brew "lazygit"                      # Terminal UI for git
+
+# ── Languages & runtimes ─────────────────────────────────────
+brew "mise"                         # Runtime manager (Node, Python — replaces nvm)
+brew "neovim"                       # Editor
+brew "uv"                           # Fast Python package manager
+
+# ── Backup ───────────────────────────────────────────────────
+brew "restic"                       # Snapshot-based backup
+
+# ── Security ─────────────────────────────────────────────────
+brew "grype"                        # Container image vulnerability scanner
+brew "trufflehog"                   # Secret scanning
+brew "gnupg"                        # GPG
+
+# ── DNS / networking utilities ───────────────────────────────
+brew "bind"                         # dig, for DNS verification in wizard
+brew "nmap"                         # Network scanning (health checks)

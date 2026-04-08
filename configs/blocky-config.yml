@@ -1,6 +1,27 @@
-# Blocky DNS firewall for OpenDeclawed local deployment.
-# Threat filtering, cryptomining blocking, DoH-bypass prevention.
+# Blocky DNS firewall for OpenDeclawed.
+#
+# Security posture:
+#   - All upstream queries go via DoH — cleartext UDP/53 to external resolvers is
+#     blocked by egress-firewall to prevent bypass.
+#   - Threat, cryptomining, and ad blocklists refresh every 4 hours.
+#   - Allowlist gates all required egress domains. Add domains here when you add
+#     new external integrations.
+#   - Query logging is disabled: DNS queries are sensitive metadata.
+#   - Caching reduces upstream query volume and latency.
+#
+# CLIENT IP ADDRESSES
+# -------------------
+# The clientGroupsBlock source IPs must match the ipv4_address values in
+# docker-compose.yml. If you change the egress subnet, update them here too.
+#
+# CUSTOM DNS
+# ----------
+# host.docker.internal resolves to the OrbStack bridge IP (192.168.65.2 default).
+# If your Docker runtime uses a different host bridge, update customDNS.mapping.
 
+# ── Upstream resolvers ────────────────────────────────────────────────────────
+# DoH only. Which providers you trust is a policy decision — Cloudflare and
+# Quad9 are defaults. Replace with your preferred DoH endpoints if desired.
 upstreams:
   groups:
     default:
@@ -10,20 +31,36 @@ upstreams:
 ports:
   dns: 53
 
+# ── Blocking ──────────────────────────────────────────────────────────────────
 blocking:
   denylists:
+    # Malware and phishing: Steven Black (comprehensive curated list),
+    # URLhaus and Phishing Army (live threat intelligence feeds),
+    # Hagezi Pro (multi-category blocklist with good false-positive rate).
     threats:
       - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
       - https://urlhaus.abuse.ch/downloads/hostfile/
       - https://phishing.army/download/phishing_army_blocklist.txt
-      - https://raw.githubusercontent.com/notracking/hosts-blocklists/master/hostnames.txt
       - https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt
+
+    # Cryptomining pools — prevents compromised containers from burning CPU
+    # and making egress connections to pool operators.
     cryptomining:
       - https://raw.githubusercontent.com/nicehash/NoCoin/master/hosts.txt
       - https://zerodot1.gitlab.io/CoinBlockerLists/hosts_browser
+
+    # Ad networks — reduces agent-fetched page size and blocks ad-network telemetry.
+    ads:
+      - https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-gambling-porn/hosts
+
+    # DoH bypass prevention — blocks hostname-based resolution of well-known
+    # public resolvers. The egress-firewall blocks their IPs; this handles names.
     doh-bypass:
       - |
         cloudflare-dns.com
+        security.cloudflare-dns.com
+        family.cloudflare-dns.com
         dns.google
         dns.quad9.net
         doh.opendns.com
@@ -33,49 +70,130 @@ blocking:
         doh.mullvad.net
 
   allowlists:
-    safe:
+    # Explicit allowlist for all required external domains.
+    # This is a security control — add domains conservatively and only when needed.
+    # Comment each entry with why it is required.
+    required:
       - |
-        api.slack.com
-        wss-primary.slack.com
-        wss-backup.slack.com
-        api.telegram.org
-        imap.gmail.com
-        smtp.gmail.com
-        www.googleapis.com
-        oauth2.googleapis.com
-        accounts.google.com
-        caldav.icloud.com
-        imap.mail.me.com
-        apidata.googleusercontent.com
+        # ── SMTP relay ──
+        # Default: Resend. Replace with your relay's hostname if different.
+        smtp.resend.com
+        api.resend.com
+
+        # ── LLM runtime (if model updates are enabled) ──
+        ollama.com
+        registry.ollama.ai
+
+        # ── Container registries (for image pulls during updates) ──
+        ghcr.io
+        docker.io
+        registry-1.docker.io
+        auth.docker.io
+        production.cloudflare.docker.com
+        index.docker.io
+
+        # ── Search engines (SearXNG backends) ──
         www.google.com
         www.bing.com
         duckduckgo.com
         html.duckduckgo.com
+        links.duckduckgo.com
         search.brave.com
         en.wikipedia.org
-        clawsec.prompt.security
+        www.wikipedia.org
 
+        # ── Agent notification channels ──
+        # Telegram
+        api.telegram.org
+        web.telegram.org
+
+        # ── Google Calendar (iCal/CalDAV sync) ──
+        updates.googleapis.com
+        www.googleapis.com
+        oauth2.googleapis.com
+        accounts.google.com
+        caldav.google.com
+        apidata.googleusercontent.com
+
+        # ── iCloud (calendar CalDAV + IMAP) ──
+        caldav.icloud.com
+        imap.mail.me.com
+        p01-caldav.icloud.com
+        p02-caldav.icloud.com
+        p03-caldav.icloud.com
+        p04-caldav.icloud.com
+        p05-caldav.icloud.com
+        p06-caldav.icloud.com
+        p07-caldav.icloud.com
+        p08-caldav.icloud.com
+        p09-caldav.icloud.com
+
+        # ── Gmail IMAP (fetchmail inbound sync) ──
+        imap.gmail.com
+
+  # Apply blocking groups to all clients by default.
+  # Then apply doh-bypass to the egress-network containers specifically.
+  # Update source IPs if you change the egress subnet in docker-compose.yml.
   clientGroupsBlock:
+    # Default: all clients get threat + cryptomining + ad blocking.
     default:
       - threats
       - cryptomining
-    172.28.0.10/32:
+      - ads
+    # Egress-networked containers also get DoH bypass blocking.
+    # These IPs must match docker-compose.yml ipv4_address values.
+    172.28.0.10/32:   # openclaw-gateway
       - threats
       - cryptomining
+      - ads
       - doh-bypass
-    172.28.0.40/32:
+    172.28.0.30/32:   # searxng
       - threats
       - cryptomining
+      - ads
       - doh-bypass
+    172.28.0.40/32:   # stalwart
+      - threats
+      - cryptomining
+      - ads
+      - doh-bypass
+    172.28.0.53/32:   # blocky itself (for its own upstream queries)
+      - threats
+      - cryptomining
 
-  blockType: zeroIp
+  # NXDOMAIN for blocked queries — cleaner than zeroIp (0.0.0.0) and easier
+  # to distinguish from genuine resolution failures in logs.
+  blockType: nxDomain
+
   loading:
+    # 4-hour refresh: short enough to catch new threats, long enough not to
+    # hammer upstream list servers.
     refreshPeriod: 4h
 
-queryLog:
-  type: console
+# ── Custom DNS ────────────────────────────────────────────────────────────────
+# Resolve host.docker.internal to the Docker host bridge IP so containers can
+# reach services running natively on the host (e.g. Ollama).
+#
+# OrbStack default bridge: 192.168.65.2
+# Standard Docker Desktop bridge: 192.168.65.2 (same)
+# Linux Docker bridge: typically 172.17.0.1 — update if running on Linux.
+customDNS:
+  customTTL: 60s
+  mapping:
+    host.docker.internal: ${DOCKER_HOST_BRIDGE_IP:-192.168.65.2}
 
+# ── Query logging ─────────────────────────────────────────────────────────────
+# Disabled — DNS queries reveal what the agent is researching.
+queryLog:
+  type: none
+
+# ── Caching ───────────────────────────────────────────────────────────────────
 caching:
+  # Respect TTLs down to 5 minutes — prevents hammering upstream for short-TTL records.
   minTime: 5m
-  maxTime: 30m
+  # Cap at 1 hour — stale records from dead IPs should not persist indefinitely.
+  maxTime: 1h
+  # Proactively refresh popular records before TTL expires to avoid latency spikes.
   prefetching: true
+  prefetchThreshold: 5
+  prefetchExpiration: 2h

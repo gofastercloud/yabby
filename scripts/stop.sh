@@ -1,30 +1,58 @@
 #!/usr/bin/env bash
-# Stop OpenDeclawed: shut down Docker sidecar stack and optionally Ollama.
+# scripts/stop.sh — Graceful shutdown of the OpenDeclawed stack.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
+BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
+
+info() { printf "${BLUE}[INFO]${RESET}  %s\n" "$*"; }
+ok()   { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
+warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-OPENCLAW_CONFIG_DIR="${OPENCLAW_CONFIG_DIR:-$HOME/.openclaw}"
 
-log() { echo "[opendeclawed] $(date '+%H:%M:%S') $*"; }
+printf "\n${BOLD}=== OpenDeclawed — Stopping Stack ===${RESET}\n\n"
 
-# 1. Stop Docker sidecar stack
-log "Stopping Docker sidecar stack..."
-cd "$PROJECT_DIR"
-docker compose down 2>/dev/null || true
-
-# 2. Optionally stop Ollama (only if we started it)
-if [ -f "$OPENCLAW_CONFIG_DIR/ollama.pid" ]; then
-    PID=$(cat "$OPENCLAW_CONFIG_DIR/ollama.pid")
-    if kill -0 "$PID" 2>/dev/null && ps -p "$PID" -o comm= 2>/dev/null | grep -q ollama; then
-        log "Stopping Ollama (PID $PID)..."
-        kill "$PID" 2>/dev/null || true
-    else
-        log "PID $PID is not an Ollama process — skipping kill."
-    fi
-    rm -f "$OPENCLAW_CONFIG_DIR/ollama.pid"
+# ── 1. Docker Compose down ────────────────────────────────────────────────────
+info "Stopping Docker sidecar stack..."
+if docker info &>/dev/null; then
+  cd "$PROJECT_DIR"
+  docker compose down
+  ok "Docker stack stopped"
 else
-    log "Ollama not managed by us — leaving it running."
+  warn "Docker not running — skipping docker compose down"
 fi
 
-log "OpenDeclawed stopped."
+# ── 2. Ollama ─────────────────────────────────────────────────────────────────
+info "Stopping Ollama..."
+OLLAMA_PIDS="$(pgrep -x ollama 2>/dev/null || true)"
+if [[ -n "$OLLAMA_PIDS" ]]; then
+  # SIGTERM first — Ollama handles it gracefully
+  kill -TERM $OLLAMA_PIDS 2>/dev/null || true
+  # Wait up to 10s
+  for i in $(seq 1 10); do
+    if ! pgrep -x ollama &>/dev/null; then break; fi
+    sleep 1
+  done
+  # SIGKILL if still running
+  if pgrep -x ollama &>/dev/null; then
+    warn "Ollama didn't exit cleanly — sending SIGKILL"
+    kill -KILL "$(pgrep -x ollama)" 2>/dev/null || true
+  fi
+  ok "Ollama stopped"
+else
+  ok "Ollama was not running"
+fi
+
+# ── 3. Remove Tailscale serve for Dozzle ──────────────────────────────────────
+info "Removing Tailscale serve for Dozzle..."
+if command -v tailscale &>/dev/null; then
+  tailscale serve --bg --remove http://127.0.0.1:9999 2>/dev/null || \
+    warn "tailscale serve --remove failed (may not have been active)"
+  ok "Tailscale serve removed"
+else
+  warn "tailscale not on PATH — skipping"
+fi
+
+printf "\n${GREEN}${BOLD}OpenDeclawed stopped.${RESET}\n\n"

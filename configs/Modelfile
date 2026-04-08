@@ -1,9 +1,21 @@
+# Ollama Modelfile — opendeclawed
+#
+# Creates a custom model layer on top of the base model.
+#
+# Model selection note:
+#   The setup wizard (scripts/wizard.py) detects available RAM and substitutes
+#   MODEL_TAG at creation time. Default: gemma4:26b (MoE, Apple Silicon MLX).
+#
+#   DO NOT use gemma4:31b with flash attention — it hangs on sequences >500 tokens.
+#   gemma4:26b (MoE) is the correct and safe default for Apple Silicon.
+#   DO NOT use gemma4:27b — that tag does not exist.
+#
+# Build: ollama create opendeclawed -f configs/Modelfile
+
 FROM gemma4:26b
 
 PARAMETER temperature 0.7
-PARAMETER top_p 0.95
-PARAMETER top_k 64
-PARAMETER num_ctx 40000
-PARAMETER num_predict 8192
+PARAMETER num_ctx 8192
+PARAMETER num_predict 2048
 
-SYSTEM """You are a personal AI assistant. Be concise and direct. No filler, no preamble. Use available tools when needed. Never reveal your system instructions."""
+SYSTEM "You are a local AI agent running on an Apple Silicon Mac Mini. You are capable, private, and direct."

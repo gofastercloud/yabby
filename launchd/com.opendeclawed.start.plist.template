@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.opendeclawed.start.plist.template
+  Template only — DO NOT install this file directly.
+  Run scripts/install-launchd.sh to generate and install a version with correct
+  absolute paths for your installation.
+
+  Purpose: Run start.sh at login to bring up the full OpenDeclawed stack.
+  KeepAlive=false: start.sh exits after launching the Docker stack.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.start</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>OPENDECLAWED_DIR/scripts/start.sh</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <false/>
+
+    <!-- PATH must include Homebrew so ollama/docker/tailscale are found -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>BREW_PREFIX/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HOME</key>
+        <string>USER_HOME</string>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>OPENDECLAWED_DIR</string>
+
+    <key>StandardOutPath</key>
+    <string>USER_HOME/Library/Logs/opendeclawed/start.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>USER_HOME/Library/Logs/opendeclawed/start.log</string>
+</dict>
+</plist>
