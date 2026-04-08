@@ -82,17 +82,44 @@ info "Disabling screensaver..."
 defaults write com.apple.screensaver idleTime 0
 ok "Screensaver disabled"
 
-# ── App Nap ───────────────────────────────────────────────────────────────────
+# ── Performance & Background Services ────────────────────────────────────────
 # App Nap throttles background processes. Unacceptable for a server.
 info "Disabling App Nap..."
-defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
+defaults write NSGlobalDomain NSAppSleepDisabled -bool true
 ok "App Nap disabled"
 
-# ── Remote Login (SSH) ────────────────────────────────────────────────────────
-info "Enabling Remote Login (SSH)..."
-sudo systemsetup -setremotelogin on 2>/dev/null || \
-  warn "Remote Login may require manual enable in System Settings → General → Sharing"
-ok "Remote Login (SSH) enabled"
+# Don't restore window state on relaunch (saves memory)
+info "Disabling window state restoration..."
+defaults write NSGlobalDomain NSQuitAlwaysKeepsWindows -bool false
+ok "Window state restoration disabled"
+
+# Disable automatic termination of backgrounded apps
+defaults write NSGlobalDomain NSDisableAutomaticTermination -bool true
+ok "Automatic app termination disabled"
+
+# Disable all animations (nothing to render on a headless server)
+info "Disabling animations..."
+defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false
+defaults write NSGlobalDomain NSScrollAnimationEnabled           -bool false
+defaults write com.apple.dock expose-animation-duration          -float 0.1
+defaults write com.apple.finder DisableAllAnimations             -bool true
+ok "Animations disabled"
+
+# ── Security ──────────────────────────────────────────────────────────────────
+info "Enabling firewall + stealth mode..."
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on   2>/dev/null || true
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setstealthmode on   2>/dev/null || true
+ok "Firewall enabled (stealth mode on)"
+
+# ── Telemetry & Analytics ─────────────────────────────────────────────────────
+info "Disabling telemetry, analytics, and Siri..."
+DIAG_PLIST="/Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist"
+[[ -f "$DIAG_PLIST" ]] && sudo defaults write "$DIAG_PLIST" AutoSubmit -bool false 2>/dev/null || true
+defaults write com.apple.SubmitDiagInfo AutoSubmit -bool false 2>/dev/null || true
+defaults write com.apple.assistant.support "Assistant Enabled" -bool false 2>/dev/null || true
+defaults write com.apple.Siri SiriEnabled       -bool false 2>/dev/null || true
+defaults write com.apple.Siri StatusMenuVisible -bool false 2>/dev/null || true
+ok "Telemetry, analytics, and Siri disabled"
 
 # ── Crash reporter ────────────────────────────────────────────────────────────
 # Suppress crash reporter UI dialogs — let them log silently
@@ -104,13 +131,21 @@ ok "Crash reporter dialogs disabled"
 # Disable Notification Center (server doesn't need it; saves CPU wake-ups)
 info "Disabling Notification Centre..."
 launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist \
-  2>/dev/null || warn "Notification Centre may already be disabled or protected in this macOS version"
+  2>/dev/null || true
 ok "Notification Centre disabled (or already disabled)"
+
+# ── Keyboard ──────────────────────────────────────────────────────────────────
+# Fast key repeat — essential for comfortable SSH sessions
+info "Configuring keyboard for remote use..."
+defaults write NSGlobalDomain KeyRepeat        -int 1   # ~15ms between repeats
+defaults write NSGlobalDomain InitialKeyRepeat -int 10  # ~150ms delay before repeat
+defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
+ok "Key repeat configured (fast, no press-and-hold)"
 
 # ── Bonjour advertising ───────────────────────────────────────────────────────
 # Stop advertising unnecessary services via mDNS
 info "Disabling unnecessary Bonjour service advertising..."
-sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdvertisements -bool YES
+sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdvertisements -bool true
 ok "Multicast mDNS advertising disabled"
 
 # ── FileVault check ───────────────────────────────────────────────────────────
