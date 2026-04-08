@@ -1518,9 +1518,108 @@ def step_backup(state: dict) -> None:
     mark_complete(state, 16)
 
 
+def step_harden_ssh(state: dict) -> None:
+    """Step 17: Harden SSH — disable password auth, require key-based login."""
+    console.rule("[bold]Step 17: SSH Hardening[/bold]")
+
+    BOOTSTRAP_CONF = Path("/etc/ssh/sshd_config.d/100-opendeclawed-bootstrap.conf")
+    HARDENED_CONF  = Path("/etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf")
+    current_user   = os.environ.get("USER", subprocess.check_output(["id", "-un"]).decode().strip())
+
+    if not BOOTSTRAP_CONF.exists() and not HARDENED_CONF.exists():
+        console.print(
+            "[dim]Bootstrap SSH config not found — skipping (SSH was not set up via bootstrap.sh).[/dim]"
+        )
+        mark_complete(state, 17)
+        return
+
+    if HARDENED_CONF.exists():
+        console.print("[dim]SSH already hardened — skipping.[/dim]")
+        mark_complete(state, 17)
+        return
+
+    console.print(Panel(
+        "bootstrap.sh enabled SSH with temporary password auth so you could\n"
+        "install remotely. Now that setup is complete, we should disable\n"
+        "password auth and require SSH key authentication only.\n\n"
+        "[bold]Before proceeding, ensure your SSH public key is authorised.[/bold]\n\n"
+        "From your MacBook:\n"
+        f"  [cyan]ssh-copy-id -i ~/.ssh/id_ed25519.pub {current_user}@$(hostname)[/cyan]\n\n"
+        "Or manually append your public key to:\n"
+        f"  [cyan]~/.ssh/authorized_keys[/cyan]",
+        title="SSH Hardening",
+        border_style="yellow",
+    ))
+
+    # Check if any authorised keys exist
+    auth_keys = Path.home() / ".ssh" / "authorized_keys"
+    has_keys = auth_keys.exists() and auth_keys.stat().st_size > 0
+
+    if not has_keys:
+        console.print("[yellow]No authorized_keys found yet.[/yellow]")
+        console.print(
+            "Add your public key now (run ssh-copy-id from your MacBook), then press Enter."
+        )
+        input("Press Enter when your key is in ~/.ssh/authorized_keys: ")
+        if not (auth_keys.exists() and auth_keys.stat().st_size > 0):
+            console.print("[yellow]Still no keys found. Skipping SSH hardening.[/yellow]")
+            console.print("Run this manually later:")
+            console.print(
+                "  sudo tee /etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf <<'EOF'\n"
+                f"  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n"
+                f"  PermitRootLogin no\n  AllowUsers {current_user}\n  EOF"
+            )
+            mark_complete(state, 17)
+            return
+
+    console.print("[green]authorized_keys found.[/green]")
+    ans = Prompt.ask("Disable password SSH auth and require keys only?", choices=["y", "n"], default="y")
+    if ans.lower() != "y":
+        console.print("[yellow]Skipped. Remember to harden SSH manually before exposing to the internet.[/yellow]")
+        mark_complete(state, 17)
+        return
+
+    hardened_content = (
+        "# OpenDeclawed — hardened SSH config (replaces bootstrap temporary config)\n"
+        "PasswordAuthentication no\n"
+        "KbdInteractiveAuthentication no\n"
+        "PermitRootLogin no\n"
+        f"AllowUsers {current_user}\n"
+    )
+
+    with console.status("Writing hardened sshd config..."):
+        try:
+            result = subprocess.run(
+                ["sudo", "tee", str(HARDENED_CONF)],
+                input=hardened_content.encode(),
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(["sudo", "chmod", "644", str(HARDENED_CONF)], check=True)
+
+            # Remove the bootstrap config
+            if BOOTSTRAP_CONF.exists():
+                subprocess.run(["sudo", "rm", "-f", str(BOOTSTRAP_CONF)], check=True)
+
+            # Reload sshd
+            subprocess.run(
+                ["sudo", "launchctl", "kickstart", "-k", "system/com.openssh.sshd"],
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            console.print(f"[red]Failed to write hardened sshd config: {exc}[/red]")
+            console.print("[yellow]SSH hardening skipped — do it manually.[/yellow]")
+            mark_complete(state, 17)
+            return
+
+    console.print("[green]SSH hardened — password auth disabled, key-only required.[/green]")
+    console.print("[dim]Verify your key works before closing this session.[/dim]")
+    mark_complete(state, 17)
+
+
 def step_done(state: dict) -> None:
-    """Step 17: Final summary."""
-    console.rule("[bold]Step 17: Setup Complete[/bold]")
+    """Step 18: Final summary."""
+    console.rule("[bold]Step 18: Setup Complete[/bold]")
 
     domain = state["data"].get("domain", "your-domain.com")
     bot_username = state["data"].get("telegram_bot_username", "your_bot")
@@ -1562,7 +1661,7 @@ def step_done(state: dict) -> None:
     ]
 
     console.print(Panel("\n".join(lines), title="Setup Complete", border_style="green"))
-    mark_complete(state, 17)
+    mark_complete(state, 18)
 
 
 # ---------------------------------------------------------------------------
@@ -1587,7 +1686,8 @@ STEPS = [
     (14, "Dotfiles",                 step_dotfiles),
     (15, "Start Stack",              step_start_stack),
     (16, "Backup Setup",             step_backup),
-    (17, "Done",                     step_done),
+    (17, "SSH Hardening",            step_harden_ssh),
+    (18, "Done",                     step_done),
 ]
 
 

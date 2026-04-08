@@ -41,16 +41,27 @@ See the [shopping list](#accounts--api-keys) below for everything you'll need be
 
 ## Quick Start
 
-```bash
-# Clone (or let the installer do it)
-git clone https://github.com/your-username/opendeclawed.git
-cd opendeclawed
+Setup is two phases: **bootstrap** (run at the keyboard) then **install** (run over SSH from your MacBook).
 
-# Run the installer — guided wizard handles everything
-./install.sh
+### Phase 1 — Bootstrap (Mac Mini, keyboard attached)
+
+```bash
+# On the Mac Mini (can be run before signing in to anything)
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
 ```
 
-The wizard takes ~15 minutes (plus model download time — Gemma 4 26B is ~18GB).
+Bootstrap takes ~2 minutes. It configures macOS for headless server operation (power, firewall, telemetry, performance) and enables SSH with temporary password authentication. At the end it prints your LAN IP and the SSH command to use.
+
+### Phase 2 — Install (from your MacBook, over SSH)
+
+```bash
+# From your MacBook — paste the ssh command bootstrap printed, then:
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
+```
+
+The full installer clones this repo, installs Homebrew and all dependencies, and launches the interactive wizard. The wizard takes ~15 minutes plus model download time (Gemma 4 26B is ~18GB).
+
+At the end of the wizard, SSH is hardened: password auth is disabled and key-only authentication is required. Make sure your SSH public key is in `~/.ssh/authorized_keys` before that step (the wizard will prompt you and wait).
 
 ---
 
