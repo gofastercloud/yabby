@@ -2,17 +2,20 @@
 
 **One command turns a Mac Mini into a private, self-hosted AI agent.**
 
+[![CI](https://github.com/gofastercloud/opendeclawed/actions/workflows/ci.yml/badge.svg)](https://github.com/gofastercloud/opendeclawed/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Status: Beta](https://img.shields.io/badge/status-beta-orange.svg)](CHANGELOG.md)
 [![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-black.svg)](#requirements)
 [![Shell: bash 5+](https://img.shields.io/badge/shell-bash%205+-green.svg)](#requirements)
 
 OpenDeclawed installs and configures [OpenClaw](https://github.com/openclaw/openclaw)
-on an Apple Silicon Mac with self-hosted email relay (Resend), a local CalDAV
-server (Radicale), private web search (SearXNG), a DNS firewall (Blocky),
-Tailscale remote access, and encrypted hourly backups — all driven by a
-guided wizard. No cloud LLM providers. No data leaves your hardware for
-inference. No hardcoded domain, IP, or identity anywhere.
+on an Apple Silicon Mac with an API-backed email pipeline (Resend), a local
+CalDAV server (Radicale), private web search (SearXNG), a DNS firewall
+(Blocky), Tailscale remote access, and encrypted hourly backups — all
+driven by a guided wizard. **LLM inference runs entirely on your Mac**
+(Ollama + Gemma 4, MLX-accelerated). Email, DNS, and backups stay on your
+hardware. Calendar data lives in plain `.ics` files you own. No cloud LLM
+providers. No hardcoded domain, IP, or identity anywhere.
 
 ```bash
 # On the Mac Mini (keyboard attached), then SSH from your MacBook — see below.
@@ -60,8 +63,10 @@ entirely on your hardware, reachable from anywhere via Tailscale.
 
 All services run under a locked-down Docker Compose stack: `read_only`
 rootfs, `no-new-privileges`, `cap_drop: ALL`, memory limits, network
-segmentation (internal + egress bridges), per-container iptables rules,
-SHA256-pinned images.
+segmentation (internal bridge with no internet + egress bridge with
+filtered access), per-container egress rules enforced by an `iptables`
+sidecar on the `DOCKER-USER` chain, SHA256-pinned images re-verified
+on every `scripts/update.sh`.
 
 ---
 
@@ -152,7 +157,9 @@ The wizard handles:
 - restic backup repo initialisation
 - launchd agents for all scheduled jobs
 - SSH hardening (disables password auth, enforces key-only, upgrades
-  the key exchange to post-quantum hybrids)
+  the key exchange algorithms to include post-quantum hybrids such as
+  `sntrup761x25519-sha512`; classical `curve25519-sha256` is retained
+  for forward compatibility with older clients)
 
 At the very end the wizard prints a summary with URLs, the Telegram bot
 handle, and the commands to check health or view logs.
@@ -165,7 +172,8 @@ handle, and the commands to check health or view logs.
 Host (macOS, Apple Silicon)
 ├── Ollama ──────────── LLM inference (MLX, gemma4:26b, localhost:11434)
 ├── Tailscale ───────── WireGuard mesh VPN, optional exit node
-├── restic ──────────── Hourly encrypted backups → external drive
+├── restic ──────────── Hourly encrypted backups → external drive (or
+│                       local path for dogfood / testing installs)
 │
 └── Docker (OrbStack)
     ├── openclaw-gateway ── AI agent (Telegram, email, calendar, search)
@@ -173,7 +181,8 @@ Host (macOS, Apple Silicon)
     ├── blocky ───────────── DNS firewall (127.0.0.1:53)
     ├── searxng ──────────── Private metasearch (127.0.0.1:8888)
     ├── egress-firewall ──── iptables per-container egress rules
-    └── dozzle ───────────── Log viewer (127.0.0.1:9999, Tailscale-only)
+    └── dozzle ───────────── Log viewer (127.0.0.1:9999, reachable from
+                             other devices via `tailscale serve`)
 
 Networks:
   openclaw-internal (172.27.0.0/24)  — no internet access
@@ -321,12 +330,17 @@ will join Tailscale, install OpenClaw, and register itself. Full spec:
 ## Testing
 
 ```bash
+# Offline (no live credentials required)
 scripts/test-ollama.sh              # Ollama + model sanity
 scripts/test-guard.sh               # Prompt injection classifier
 scripts/test-wiki.sh                # wiki-compile.sh end to end
 scripts/test-stack.sh --teardown    # Full Docker stack up + probes + tear down
+
+# Online (require live credentials for the service being tested)
 CF_TOKEN=... CF_DOMAIN=... scripts/test-cf-tunnel.sh       # CF REST API
 CF_TOKEN=... CF_DOMAIN=... scripts/test-cf-tunnel-live.sh  # Full tunnel e2e
+RESEND_API_KEY=... RESEND_DOMAIN=... RESEND_FROM=... \
+  scripts/test-resend-e2e.sh                               # Full mail loop
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full test matrix and
