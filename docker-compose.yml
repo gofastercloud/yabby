@@ -327,12 +327,23 @@ services:
       - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
     environment:
       DOZZLE_NO_ANALYTICS: "true"
-      DOZZLE_ADDR: "127.0.0.1:9999"
+      # Inside the container we must bind 0.0.0.0 so Docker's port-forward
+      # can reach the process. The host-side "127.0.0.1:9999:" prefix below
+      # is what keeps this loopback-only from outside the container.
+      DOZZLE_ADDR: "0.0.0.0:9999"
     ports:
       - "127.0.0.1:9999:9999"
     networks:
       openclaw-internal:
         ipv4_address: 172.27.0.20
+      # Docker silently drops port publishing when a service's only
+      # attached network is internal:true — same gotcha as radicale
+      # (172.28.0.50). Attaching dozzle to openclaw-egress re-enables
+      # the host-side 127.0.0.1:9999 publish. The egress-firewall
+      # container drops all outbound from 172.28.0.20 → 0.0.0.0/0 so
+      # dozzle still has no real internet access.
+      openclaw-egress:
+        ipv4_address: 172.28.0.20
     healthcheck:
       test: ["CMD", "/dozzle", "healthcheck"]
       interval: 60s
