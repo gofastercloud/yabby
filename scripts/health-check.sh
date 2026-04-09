@@ -4,6 +4,15 @@
 # Exit 0 = all checks passed. Exit 1 = one or more checks failed.
 set -euo pipefail
 
+# Bash 5+ required. This script uses a python heredoc inside $(...) command
+# substitution, which trips a parser bug in macOS system bash 3.2.
+if (( BASH_VERSINFO[0] < 5 )); then
+  printf "ERROR: this script requires bash 5 or newer. You're running: %s\n" "$BASH_VERSION" >&2
+  printf "Install it with: brew install bash\n" >&2
+  printf "And ensure /opt/homebrew/bin is ahead of /bin in PATH.\n" >&2
+  exit 1
+fi
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
 
