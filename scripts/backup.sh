@@ -83,7 +83,10 @@ info "Starting backup..."
 TARGETS=()
 [[ -d "${HOME}/.openclaw" ]] && TARGETS+=("${HOME}/.openclaw")
 
-# 2. Project directory (skip .git and any large model/cache blobs)
+# 2. OpenDeclawed user config dir — secrets.env, radicale data + config + users
+[[ -d "${HOME}/.opendeclawed" ]] && TARGETS+=("${HOME}/.opendeclawed")
+
+# 3. Project directory (skip .git and any large model/cache blobs)
 TARGETS+=("$OPENDECLAWED_DIR")
 
 restic backup \
@@ -99,25 +102,11 @@ restic backup \
 
 ok "File backup complete"
 
-# 3. Docker volume: stalwart-data
-info "Backing up stalwart-data Docker volume..."
-if docker info &>/dev/null && docker volume inspect stalwart-data &>/dev/null 2>&1; then
-  docker run --rm \
-    -v stalwart-data:/data:ro \
-    --entrypoint "" \
-    "${ALPINE_BACKUP_IMAGE}" \
-    tar -czC /data . \
-  | restic backup \
-      --stdin \
-      --stdin-filename "docker-volumes/stalwart-data.tar.gz" \
-      --tag "opendeclawed" \
-      --tag "docker-volume"
-  ok "stalwart-data volume backed up"
-else
-  warn "stalwart-data volume not found or Docker not running — skipping"
-fi
+# Radicale data lives in ${HOME}/.opendeclawed/radicale/ as plain .ics files —
+# already covered by the file backup above. No Docker volume to dump.
+# (Stalwart's stalwart-data volume is gone along with the service itself.)
 
-# 4. Docker volume: openclaw-data
+# 3. Docker volume: openclaw-data
 info "Backing up openclaw-data Docker volume..."
 if docker info &>/dev/null && docker volume inspect openclaw-data &>/dev/null 2>&1; then
   docker run --rm \

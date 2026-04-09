@@ -86,9 +86,10 @@ source "$SECRETS_FILE"
 set +a
 
 # Sensible defaults for non-secret values that may be absent.
+# LIFE_FIREWALL_ENV is deliberately gone: Stalwart has been replaced by Radicale
+# and Resend, neither of which needs a smarthost relay env file.
 export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Declawed}"
 export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.opendeclawed/.env}"
-export LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-${HOME}/.opendeclawed/life-firewall.env}"
 
 # Specialist tokens are now plain env vars in secrets.env (SPECIALIST_*_TOKEN).
 # The wizard appends them at register-specialist time; `set -a; source` above
@@ -256,8 +257,7 @@ if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then
   printf "  Dozzle (TS)     https://%s:9999  (via tailscale serve)\n" "$TAILSCALE_IP"
 fi
 printf "  SearXNG         http://127.0.0.1:8888\n"
-printf "  Stalwart IMAP   127.0.0.1:143\n"
-printf "  Stalwart CalDAV http://127.0.0.1:8080\n"
+printf "  Radicale CalDAV http://127.0.0.1:5232\n"
 
 # ── 11. Persistent tmux monitoring session ────────────────────────────────────
 # Services run under launchd/Docker (proper crash recovery). The tmux session
