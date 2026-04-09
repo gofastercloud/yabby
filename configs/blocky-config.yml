@@ -14,10 +14,15 @@
 # The clientGroupsBlock source IPs must match the ipv4_address values in
 # docker-compose.yml. If you change the egress subnet, update them here too.
 #
-# CUSTOM DNS
-# ----------
-# host.docker.internal resolves to the OrbStack bridge IP (192.168.65.2 default).
-# If your Docker runtime uses a different host bridge, update customDNS.mapping.
+# host.docker.internal RESOLUTION
+# -------------------------------
+# Blocky deliberately does not define a customDNS mapping for host.docker.internal.
+# The only container that needs to resolve it is openclaw-gateway, which uses
+# Docker's `extra_hosts: host.docker.internal:host-gateway` in docker-compose.yml.
+# That entry lands in the container's /etc/hosts and is consulted before DNS,
+# so blocky never sees the query. Adding a hardcoded customDNS mapping here
+# would risk drifting out of sync with the actual host bridge IP across runtimes
+# (OrbStack vs Docker Desktop vs Linux), so we let Docker handle it.
 
 # ── Upstream resolvers ────────────────────────────────────────────────────────
 # DoH only. Which providers you trust is a policy decision — Cloudflare and
@@ -169,18 +174,6 @@ blocking:
     # 4-hour refresh: short enough to catch new threats, long enough not to
     # hammer upstream list servers.
     refreshPeriod: 4h
-
-# ── Custom DNS ────────────────────────────────────────────────────────────────
-# Resolve host.docker.internal to the Docker host bridge IP so containers can
-# reach services running natively on the host (e.g. Ollama).
-#
-# OrbStack default bridge: 192.168.65.2
-# Standard Docker Desktop bridge: 192.168.65.2 (same)
-# Linux Docker bridge: typically 172.17.0.1 — update if running on Linux.
-customDNS:
-  customTTL: 60s
-  mapping:
-    host.docker.internal: ${DOCKER_HOST_BRIDGE_IP:-192.168.65.2}
 
 # ── Query logging ─────────────────────────────────────────────────────────────
 # Disabled — DNS queries reveal what the agent is researching.

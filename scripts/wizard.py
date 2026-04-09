@@ -1401,6 +1401,13 @@ def step_start_stack(state: dict) -> None:
     """Step 15: Start the stack."""
     console.rule("[bold]Step 15: Start the Stack[/bold]")
 
+    # Pre-create ~/.opendeclawed/state for the openclaw-gateway nested mount.
+    # docker-compose mounts ~/.opendeclawed read-only at /home/node/.opendeclawed,
+    # then mounts the openclaw-data volume on top at .../state. Docker cannot
+    # create state/ inside a read-only parent at runtime — it must already exist
+    # on the host. Defence in depth: scripts/start.sh also does this.
+    (CONFIG_DIR / "state").mkdir(parents=True, exist_ok=True)
+
     install_dir = state["data"].get("opendeclawed_dir", str(PROJECT_DIR))
     scripts_dir = Path(install_dir) / "scripts"
 
