@@ -11,6 +11,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Prompt injection guard — ProtectAI DeBERTa-v3-base-prompt-injection-v2
+# (~370MB model download on first run, Apache 2.0, ungated).
+# Install: uv pip install opendeclawed[guard]
+# Only needed on the Mac Mini, not the MacBook installer.
+# sentencepiece is required for DeBERTa-v3's SentencePiece tokenizer.
+guard = [
+    "transformers>=4.40.0",
+    "torch>=2.2.0",
+    "sentencepiece>=0.2.0",
+    "protobuf>=4.25.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",

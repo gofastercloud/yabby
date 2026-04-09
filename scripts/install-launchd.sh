@@ -223,12 +223,51 @@ write_plist "com.opendeclawed.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8
 </dict>
 </plist>"
 
+# ── 5. com.opendeclawed.resend-inbound ────────────────────────────────────────
+# Every 5 minutes: poll Resend for newly received emails and drop them into the
+# maildir at ~/.opendeclawed/inbox/new. OpenClaw reads from there.
+write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.resend-inbound</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/resend-inbound-poll.sh</string>
+    </array>
+
+    <key>StartInterval</key>
+    <integer>300</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>${OPENDECLAWED_DIR}</string>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/resend-inbound-poll.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/resend-inbound-poll.log</string>
+</dict>
+</plist>"
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 printf "\n${BOLD}=== Installed Agents ===${RESET}\n"
-printf "  com.opendeclawed.start    — runs start.sh at login\n"
-printf "  com.opendeclawed.health   — health check every 5 minutes\n"
-printf "  com.opendeclawed.backup   — restic backup every hour\n"
-printf "  com.opendeclawed.tailscale — tailscale up at login\n"
+printf "  com.opendeclawed.start          — runs start.sh at login\n"
+printf "  com.opendeclawed.health         — health check every 5 minutes\n"
+printf "  com.opendeclawed.backup         — restic backup every hour\n"
+printf "  com.opendeclawed.tailscale      — tailscale up at login\n"
+printf "  com.opendeclawed.resend-inbound — Resend inbound poll every 5 minutes\n"
 printf "\n${BOLD}Logs:${RESET} %s\n" "$LOG_DIR"
 printf "\n${BOLD}To check status:${RESET}\n"
 printf "  launchctl list | grep opendeclawed\n"

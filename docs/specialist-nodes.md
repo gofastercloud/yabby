@@ -47,7 +47,8 @@ Primary wizard
   └─ 3. Complete setup over Tailscale tunnel
           deploy OpenClaw (specialist profile)
           configure Ollama endpoint → primary
-          create mailbox on primary Stalwart
+          provision a Resend sub-identity for the specialist
+          create CalDAV user on primary Radicale
           install delegation skill on primary
 ```
 
@@ -57,7 +58,7 @@ Future: an OpenClaw skill on the primary that can SSH to a new device and run th
 
 ### On the primary (orchestrator)
 
-1. Adds a new mailbox on the primary's Stalwart: `{name}@{domain}` (e.g. `research@bordersquirrel.io`)
+1. Provisions a Resend sub-identity for `{name}@{domain}` (e.g. `research@bordersquirrel.io`) and a CalDAV user on the primary's Radicale
 2. Generates SSH keypair for primary → specialist communication (stored in Keychain)
 3. Registers the specialist in the primary's OpenClaw config as a delegate endpoint
 4. Installs a delegation skill in the primary's OpenClaw that knows how to call the specialist
@@ -69,10 +70,11 @@ Future: an OpenClaw skill on the primary that can SSH to a new device and run th
 3. Clones opendeclawed
 4. Runs a minimal wizard (non-interactive, config passed from primary):
    - `OLLAMA_BASE_URL`: primary's Ollama endpoint on Tailscale
-   - `LF_AGENT_USER`/`LF_AGENT_PASSWORD`: the new mailbox credentials from primary's Stalwart
+   - `RESEND_API_KEY`: scoped to the specialist's sub-identity
+   - `RADICALE_USER`/`RADICALE_PASSWORD`: CalDAV creds against the primary's Radicale (over Tailscale)
    - `SPECIALIST_NAME`: the name for this agent's persona
    - `OPENCLAW_GATEWAY_AUTH`: shared secret for primary → specialist API calls
-5. Starts OpenClaw container (specialist profile — no Stalwart, no Blocky, no SearXNG, no egress-firewall)
+5. Starts OpenClaw container (specialist profile — no Radicale, no Blocky, no SearXNG, no egress-firewall)
 6. Configures Tailscale on specialist (prompts for auth key if not already connected)
 7. Installs health monitoring that reports back to primary
 
@@ -95,7 +97,7 @@ A simple OpenClaw skill that:
 
 A stripped-down `docker-compose.specialist.yml` with only:
 - `openclaw-gateway` — the agent itself
-- No Stalwart (uses primary's over Tailscale)
+- No Radicale (uses primary's CalDAV over Tailscale)
 - No Blocky (uses primary's over Tailscale, or system DNS)
 - No SearXNG (uses primary's over Tailscale)
 - No egress-firewall (primary controls the network)
@@ -121,4 +123,4 @@ Ollama endpoint: `http://{primary-tailscale-ip}:11434/v1`
 
 - Tailscale ACL tags for restricting which tailnet devices can reach which OpenClaw ports
 - OpenClaw `sessions_spawn` and `sessions_send` tools (already allowlisted in primary config)
-- Stalwart multi-mailbox support (already in the stack)
+- Radicale per-user collections + Resend sub-identities (one per specialist)
