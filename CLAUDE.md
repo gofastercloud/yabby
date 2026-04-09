@@ -33,13 +33,15 @@ Networks:
 
 **Resend for outbound:** Most residential IPs are on Spamhaus PBL even with static IPs. Resend (free, 3k/month) handles SMTP relay and DKIM signing. Configurable — direct sending if preferred.
 
-**Read-only calendar via iCal URLs:** No CalDAV sync credentials. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Stalwart CalDAV. No OAuth.
+**Read-only calendar via iCal URLs:** No CalDAV sync credentials. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Radicale. No OAuth.
+
+**Radicale for CalDAV, not Stalwart:** Stalwart's MTA/IMAP roles are gone — Resend handles inbound+outbound. Radicale provides CalDAV only, backed by plain `.ics` files on disk (trivial to `restic` backup).
 
 **Tailscale replaces Caddy:** Dozzle bound to 127.0.0.1, exposed via `tailscale serve`. No auth layer needed — Tailscale is the auth layer.
 
 **No ClawHub skills ever:** ClawHavoc supply chain campaign (2026) contaminated ~12% of the ClawHub registry with macOS stealers. Tool policy is deny-by-default; no skill_install allowed.
 
-**Secrets in Keychain:** Nothing in `.env` files at rest. The wizard stores all secrets via `security add-generic-password` during setup. `start.sh` reads from Keychain at runtime.
+**Secrets in `~/.opendeclawed/secrets.env` (mode 0600):** The wizard writes this file during setup with `umask 077`; scripts source it via `set -a; source; set +a`. Encryption at rest is provided by FileVault (hard-required by `install.sh`). Keychain was rejected because launchd jobs can't reliably unlock it in a headless session — see SECURITY.md.
 
 **Generic by design:** No hardcoded domains, IPs, email addresses, or usernames anywhere. The wizard asks for everything. Works for any domain on any DNS provider (Cloudflare auto-configured or manual DNS records printed).
 
@@ -48,7 +50,7 @@ Networks:
 | File/Dir | Purpose |
 |----------|---------|
 | `install.sh` | Entry point: installs deps via Brewfile, runs wizard |
-| `scripts/wizard.py` | Rich TUI wizard: collects config, stores to Keychain, deploys |
+| `scripts/wizard.py` | Rich TUI wizard: collects config, writes `~/.opendeclawed/secrets.env`, deploys |
 | `scripts/start.sh` | Idempotent: Ollama + Docker stack startup |
 | `scripts/stop.sh` | Graceful shutdown |
 | `scripts/health-check.sh` | Full service verification with Telegram alerts |

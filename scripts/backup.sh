@@ -20,19 +20,29 @@ mkdir -p "$LOG_DIR"
 
 printf "\n${BOLD}=== OpenDeclawed Backup — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── Secrets from Keychain ──────────────────────────────────────────────────────
-keychain_get() {
-  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
-}
+# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+[[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
+PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
+[[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
+set -a; source "$SECRETS_FILE"; set +a
 
-RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
-[[ -n "$RESTIC_PASSWORD" ]] || die "RESTIC_PASSWORD not found in Keychain"
-export RESTIC_PASSWORD
+[[ -n "${RESTIC_PASSWORD:-}" ]] || die "RESTIC_PASSWORD not set in ${SECRETS_FILE}"
 
 # ── Repository path ───────────────────────────────────────────────────────────
-# Override with BACKUP_DEST env var; default to external NVMe if mounted.
-DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/opendeclawed"
-RESTIC_REPOSITORY="${BACKUP_DEST:-$DEFAULT_BACKUP_DEST}"
+# BACKUP_DEST env var or config file value is required. No hardcoded default —
+# the wizard sets this during setup and writes it to ~/.opendeclawed/config.
+CONFIG_FILE="${HOME}/.opendeclawed/config"
+
+# Read a single key from config — never source. See threat model T2.
+config_get() {
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
+  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
+    | cut -d= -f2- | tr -d "\"'"
+}
+
+RESTIC_REPOSITORY="${BACKUP_DEST:-$(config_get BACKUP_DEST)}"
+[[ -n "$RESTIC_REPOSITORY" ]] || die "BACKUP_DEST not set. Configure it in ~/.opendeclawed/config or set the env var."
 export RESTIC_REPOSITORY
 
 # Gracefully skip if destination volume isn't mounted
@@ -46,6 +56,18 @@ if [[ "$RESTIC_REPOSITORY" == /Volumes/* ]]; then
 fi
 
 mkdir -p "$RESTIC_REPOSITORY"
+
+# ── Alpine image (pinned digest) ─────────────────────────────────────────────
+# ALPINE_BACKUP_IMAGE is written to config by the wizard at install time.
+# To re-pin manually: docker pull alpine:3.21 && \
+#   docker inspect --format '{{index .RepoDigests 0}}' alpine:3.21
+# Paste the result as ALPINE_BACKUP_IMAGE in ~/.opendeclawed/config.
+ALPINE_BACKUP_IMAGE="$(config_get ALPINE_BACKUP_IMAGE)"
+if [[ -z "$ALPINE_BACKUP_IMAGE" ]]; then
+  # Fall back to tag — warn so the user knows pinning is missing.
+  warn "ALPINE_BACKUP_IMAGE not pinned in config — using alpine:3.21 tag (supply chain risk)"
+  ALPINE_BACKUP_IMAGE="alpine:3.21"
+fi
 
 # ── Init repo if needed ───────────────────────────────────────────────────────
 if ! restic snapshots &>/dev/null; then
@@ -83,7 +105,7 @@ if docker info &>/dev/null && docker volume inspect stalwart-data &>/dev/null 2>
   docker run --rm \
     -v stalwart-data:/data:ro \
     --entrypoint "" \
-    alpine:3.21 \
+    "${ALPINE_BACKUP_IMAGE}" \
     tar -czC /data . \
   | restic backup \
       --stdin \
@@ -101,7 +123,7 @@ if docker info &>/dev/null && docker volume inspect openclaw-data &>/dev/null 2>
   docker run --rm \
     -v openclaw-data:/data:ro \
     --entrypoint "" \
-    alpine:3.21 \
+    "${ALPINE_BACKUP_IMAGE}" \
     tar -czC /data . \
   | restic backup \
       --stdin \

@@ -1,0 +1,119 @@
+# OpenDeclawed — Blog stack
+#
+# Ghost CMS + Cloudflare Tunnel. Completely isolated from the main stack.
+#
+# NETWORKS:
+#   openclaw-blog-internal (172.29.0.0/24, internal:true)
+#     ghost + cloudflared — Ghost has NO internet access; cloudflared reaches it here.
+#   openclaw-public (172.30.0.0/24)
+#     cloudflared only — outbound to Cloudflare's edge (port 443/7844). Nothing else.
+#
+# No container in this file has any route to the main stack's networks
+# (openclaw-internal 172.27.x.x / openclaw-egress 172.28.x.x).
+#
+# SETUP: Run scripts/wizard.py step_blog_setup first. It will:
+#   1. Create the Cloudflare Tunnel via the REST API (no browser OAuth)
+#   2. Write CLOUDFLARE_TUNNEL_TOKEN to ~/.opendeclawed/secrets.env (mode 0600)
+#   3. Add blog.<domain> CNAME to Cloudflare DNS
+#   4. Start this stack
+#
+# MANUAL START (after wizard):
+#   set -a; source ~/.opendeclawed/secrets.env; set +a
+#   docker compose -f docker-compose.blog.yml up -d
+#
+# GHOST ADMIN API KEY: After first start, visit https://blog.<domain>/ghost
+#   Settings → Integrations → Add custom integration
+#   Copy the Admin API key and append it to secrets.env:
+#     echo "GHOST_ADMIN_API_KEY='<id>:<secret>'" >> ~/.opendeclawed/secrets.env
+
+services:
+
+  # ── Ghost CMS ─────────────────────────────────────────────────────────────
+  # Serves the blog. No internet access — internal network only.
+  ghost:
+    image: ghost:5-alpine
+    restart: unless-stopped
+    read_only: false   # Ghost needs write access to its content dir
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      url: ${GHOST_URL:-https://blog.example.com}
+      database__client: sqlite3
+      database__connection__filename: /var/lib/ghost/content/data/ghost.db
+      # Mail: disabled (automated posts don't need subscriber emails)
+      mail__transport: Direct
+      NODE_ENV: production
+    volumes:
+      - ghost-data:/var/lib/ghost/content
+    networks:
+      openclaw-blog-internal:
+        ipv4_address: 172.29.0.10
+    # No ports exposed to host — cloudflared proxies via the internal network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2368/ghost/api/v4/admin/site/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "1.0"
+
+  # ── Cloudflare Tunnel ─────────────────────────────────────────────────────
+  # Routes public HTTPS traffic to Ghost. Outbound-only to Cloudflare's edge.
+  # Routing: blog.<domain> → http://ghost:2368 (configured by wizard via CF API).
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      # Internal: reach Ghost
+      openclaw-blog-internal:
+        ipv4_address: 172.29.0.20
+      # Public: outbound to Cloudflare edge (ports 443 and 7844)
+      openclaw-public:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      ghost:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:size=32m
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.5"
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+networks:
+  openclaw-blog-internal:
+    name: openclaw-blog-internal
+    driver: bridge
+    internal: true    # Ghost has zero internet access
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.29.0.0/24
+
+  openclaw-public:
+    name: openclaw-public
+    driver: bridge
+    # NOT internal — cloudflared needs to reach Cloudflare's edge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.30.0.0/24
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  ghost-data:
+    # Stores all Ghost content: posts, images, themes, SQLite db
