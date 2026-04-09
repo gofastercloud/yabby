@@ -56,7 +56,7 @@ write_plist "com.opendeclawed.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/start.sh</string>
     </array>
 
@@ -99,7 +99,7 @@ write_plist "com.opendeclawed.health" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/health-check.sh</string>
     </array>
 
@@ -137,7 +137,7 @@ write_plist "com.opendeclawed.backup" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/backup.sh</string>
     </array>
 
@@ -180,11 +180,16 @@ if [[ -f "$CONFIG_FILE" ]]; then
   [[ "$_ts_val" == "true" ]] && TAILSCALE_EXIT_NODE="true"
 fi
 
+# `tailscale up` requires mentioning ALL non-default flags every time, which
+# breaks on re-login when the admin console has set flags we don't know about.
+# `tailscale set` only changes what you specify and is safe to re-run. The
+# node is already authenticated at this point (initial wizard handled `up`),
+# so we only need to reconcile our declared flags.
 if [[ "${TAILSCALE_EXIT_NODE:-false}" == "true" ]]; then
-  TS_ARGS="tailscale up --advertise-exit-node --accept-routes"
+  TS_ARGS="tailscale set --accept-routes --advertise-exit-node=true"
   info "Tailscale will advertise as exit node (TAILSCALE_EXIT_NODE=true)"
 else
-  TS_ARGS="tailscale up --accept-routes"
+  TS_ARGS="tailscale set --accept-routes --advertise-exit-node=false"
   info "Tailscale will NOT advertise as exit node (set TAILSCALE_EXIT_NODE=true to change)"
 fi
 
@@ -197,7 +202,7 @@ write_plist "com.opendeclawed.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>-c</string>
         <string>${TS_ARGS}</string>
     </array>
@@ -238,7 +243,7 @@ write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/resend-inbound-poll.sh</string>
     </array>
 
@@ -275,7 +280,7 @@ write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/update.sh</string>
     </array>
 
@@ -319,7 +324,7 @@ write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"
     <string>com.opendeclawed.advisory-check</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/check-advisories.sh</string>
     </array>
     <key>StartInterval</key>
@@ -350,7 +355,7 @@ write_plist "com.opendeclawed.news-digest" "<?xml version=\"1.0\" encoding=\"UTF
     <string>com.opendeclawed.news-digest</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/news-digest.sh</string>
     </array>
     <key>StartCalendarInterval</key>
@@ -388,7 +393,7 @@ write_plist "com.opendeclawed.blog-post" "<?xml version=\"1.0\" encoding=\"UTF-8
     <string>com.opendeclawed.blog-post</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
         <string>--wait</string>
         <string>Write and publish a blog post based on today's security news. Use the feed cache at ~/.opendeclawed/feed-cache/ for context and supplement with web research. Target: 800-1200 words, technical security audience. After writing, publish to the Ghost blog using scripts/post-to-blog.sh. Confirm via Telegram when published.</string>
@@ -426,7 +431,7 @@ write_plist "com.opendeclawed.calendar-summary" "<?xml version=\"1.0\" encoding=
     <string>com.opendeclawed.calendar-summary</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
         <string>Send me my calendar summary for today via Telegram. Include all events with time, location or join link if present, and any back-to-back conflicts. Flag anything starting within 2 hours. If the day is clear, say so briefly.</string>
     </array>
@@ -465,7 +470,7 @@ write_plist "com.opendeclawed.wiki-compile" "<?xml version=\"1.0\" encoding=\"UT
     <string>com.opendeclawed.wiki-compile</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/wiki-compile.sh</string>
         <string>compile</string>
     </array>

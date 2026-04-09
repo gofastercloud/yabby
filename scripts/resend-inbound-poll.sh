@@ -56,12 +56,22 @@ RESEND_API_KEY="${RESEND_API_KEY:-}"
 [[ -n "$RESEND_API_KEY" ]] || die "RESEND_API_KEY missing from ${SECRETS_FILE}"
 
 # ── Concurrency guard ─────────────────────────────────────────────────────────
-# flock on the state file; if another poller is running, exit cleanly.
-exec 9>"${STATE_FILE}.lock"
-if ! flock -n 9; then
-  info "Another poll cycle is running — exiting"
-  exit 0
+# mkdir-based lock: portable (macOS ships no flock(1)), atomic, self-cleaning
+# via trap. If another poller is running, exit cleanly.
+LOCK_DIR="${STATE_FILE}.lock.d"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  # Check for stale lock: if the owning pid is gone, take it over.
+  if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
+    warn "Stale lock found (owner dead) — reclaiming"
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" || { info "Another poll cycle is running — exiting"; exit 0; }
+  else
+    info "Another poll cycle is running — exiting"
+    exit 0
+  fi
 fi
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 # ── Cursor ────────────────────────────────────────────────────────────────────
 # State file stores the most recent email id we successfully ingested.

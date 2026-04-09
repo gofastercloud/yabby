@@ -40,7 +40,9 @@ PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FI
 set -a; source "$SECRETS_FILE"; set +a
 
 [[ -n "${TELEGRAM_BOT_TOKEN:-}" ]] || die "TELEGRAM_BOT_TOKEN not set in ${SECRETS_FILE}"
-[[ -n "${TELEGRAM_CHAT_ID:-}" ]]   || die "TELEGRAM_CHAT_ID not set in ${SECRETS_FILE}"
+# For DMs chat_id == user_id; accept either name so old installs keep working.
+TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
+[[ -n "$TELEGRAM_CHAT_ID" ]] || die "TELEGRAM_CHAT_ID (or TELEGRAM_USER_ID) not set in ${SECRETS_FILE}"
 
 # ── State ─────────────────────────────────────────────────────────────────────
 STATE_DIR="${HOME}/.opendeclawed"

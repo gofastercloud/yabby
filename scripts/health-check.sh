@@ -43,6 +43,8 @@ if [[ -f "$SECRETS_FILE" ]]; then
   [[ "$PERMS" == "600" ]] || { printf "secrets.env permissions %s, expected 600\n" "$PERMS" >&2; exit 1; }
   set -a; source "$SECRETS_FILE"; set +a
 fi
+# For Telegram DMs chat_id == user_id; accept either name so old installs keep working.
+TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 # Health check is tolerant of missing secrets — it just skips those checks.
 # RESTIC_PASSWORD exported by `set -a` above if present.
 

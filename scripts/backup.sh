@@ -57,18 +57,6 @@ fi
 
 mkdir -p "$RESTIC_REPOSITORY"
 
-# ── Alpine image (pinned digest) ─────────────────────────────────────────────
-# ALPINE_BACKUP_IMAGE is written to config by the wizard at install time.
-# To re-pin manually: docker pull alpine:3.21 && \
-#   docker inspect --format '{{index .RepoDigests 0}}' alpine:3.21
-# Paste the result as ALPINE_BACKUP_IMAGE in ~/.opendeclawed/config.
-ALPINE_BACKUP_IMAGE="$(config_get ALPINE_BACKUP_IMAGE)"
-if [[ -z "$ALPINE_BACKUP_IMAGE" ]]; then
-  # Fall back to tag — warn so the user knows pinning is missing.
-  warn "ALPINE_BACKUP_IMAGE not pinned in config — using alpine:3.21 tag (supply chain risk)"
-  ALPINE_BACKUP_IMAGE="alpine:3.21"
-fi
-
 # ── Init repo if needed ───────────────────────────────────────────────────────
 if ! restic snapshots &>/dev/null; then
   info "Initialising restic repository at ${RESTIC_REPOSITORY}..."
@@ -102,27 +90,10 @@ restic backup \
 
 ok "File backup complete"
 
-# Radicale data lives in ${HOME}/.opendeclawed/radicale/ as plain .ics files —
-# already covered by the file backup above. No Docker volume to dump.
-# (Stalwart's stalwart-data volume is gone along with the service itself.)
-
-# 3. Docker volume: openclaw-data
-info "Backing up openclaw-data Docker volume..."
-if docker info &>/dev/null && docker volume inspect openclaw-data &>/dev/null 2>&1; then
-  docker run --rm \
-    -v openclaw-data:/data:ro \
-    --entrypoint "" \
-    "${ALPINE_BACKUP_IMAGE}" \
-    tar -czC /data . \
-  | restic backup \
-      --stdin \
-      --stdin-filename "docker-volumes/openclaw-data.tar.gz" \
-      --tag "opendeclawed" \
-      --tag "docker-volume"
-  ok "openclaw-data volume backed up"
-else
-  warn "openclaw-data volume not found or Docker not running — skipping"
-fi
+# Radicale data lives under ${HOME}/.opendeclawed/radicale/ as plain .ics
+# files — already covered by the file backup above. OpenClaw state (sessions,
+# memory, etc.) lives under ${HOME}/.opendeclawed/ via the gateway's bind
+# mount — also already covered. There are no named Docker volumes to dump.
 
 # ── Retention policy ──────────────────────────────────────────────────────────
 info "Applying retention policy..."

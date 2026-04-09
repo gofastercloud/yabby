@@ -50,7 +50,12 @@ services:
         ipv4_address: 172.29.0.10
     # No ports exposed to host — cloudflared proxies via the internal network
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2368/ghost/api/v4/admin/site/"]
+      # Ghost issues a 301 to its configured public URL for /ghost/api/... which
+      # wget then tries to follow — but the container is on an internal-only
+      # network with no DNS, so the follow fails and the check reports unhealthy
+      # even though Ghost is up. Use node (shipped in the image) to do a single
+      # HEAD that accepts any non-5xx response.
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:2368/',r=>{process.exit(r.statusCode>=500?1:0)}).on('error',()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 5
