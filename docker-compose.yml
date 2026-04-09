@@ -4,7 +4,8 @@
 # IMAGE DIGESTS: placeholders below (sha256:abc123...).
 # Replace with real pinned digests via `scripts/pin-images.sh` before first run.
 #
-# SECRETS: sourced from ${OPENDECLAWED_DIR}/.env (defaults to $HOME/.opendeclawed/.env).
+# SECRETS: sourced from ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/.env
+#          (runtime non-secret config) plus secrets.env sourced by start.sh.
 # Never store secrets in the project directory.
 #
 # NETWORK SUBNETS: defaults are 172.27.0.0/24 (internal) and 172.28.0.0/24 (egress).
@@ -30,7 +31,11 @@ services:
     restart: unless-stopped
     env_file:
       # Load from user's config dir — never from the project directory.
-      - ${OPENDECLAWED_ENV_FILE:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/.env}
+      # CONFIG_DIR = ~/.opendeclawed (user data); DIR = project checkout.
+      # Do NOT fall back to OPENDECLAWED_DIR here — that would resolve to
+      # the git checkout path and docker compose will hard-error if the
+      # resulting file doesn't exist.
+      - ${OPENDECLAWED_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/.env}
     environment:
       HOME: /home/node
       TERM: xterm-256color
@@ -38,15 +43,35 @@ services:
       OPENCLAW_AGENT_NAME: ${OPENCLAW_AGENT_NAME:-Declawed}
       # SearXNG internal address — must match the ipv4_address below.
       SEARXNG_BASE_URL: http://172.27.0.30:8080
+      # Node.js V8 doesn't automatically pick up cgroup memory limits in
+      # all container runtimes, so pin the heap explicitly. Keep this
+      # comfortably below the deploy.resources.limits.memory cap below
+      # (we use 1024 heap inside a 1280 MB container to leave headroom
+      # for V8 native memory + other allocations).
+      NODE_OPTIONS: "--max-old-space-size=1024"
     extra_hosts:
       # Resolves host.docker.internal to the Docker host bridge IP so the agent
       # can reach Ollama running natively on the host.
       - "host.docker.internal:host-gateway"
     volumes:
-      # Agent config: read-only mount of user's config dir.
-      - ${OPENDECLAWED_CONFIG_DIR:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}}:/home/node/.opendeclawed:ro
-      # Persistent agent state (memory, conversation history) — separate named volume.
-      - openclaw-data:/home/node/.opendeclawed/state
+      # HOST side: ~/.opendeclawed/ is OpenDeclawed's installer convention.
+      # CONTAINER side: ~/.openclaw/ is OpenClaw's upstream convention — the
+      # gateway binary hard-codes this path (see `openclaw config file`).
+      # The bind mount bridges the two naming conventions.
+      #
+      # Mount is READ-WRITE because OpenClaw 2026.4+ writes runtime state
+      # (sessions, memory, config meta updates, wizard timestamps) to the
+      # same directory as openclaw.json. Attempting to make this :ro causes
+      # atomic-rename config writes to fail with EROFS on first boot.
+      # Defence-in-depth for config tampering is enforced at the file-system
+      # level (umask 077, owner-only) and by upstream OpenClaw validating
+      # every write against the schema.
+      - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
+      # The openclaw-data named volume is no longer used — state lives
+      # directly under ~/.opendeclawed/ (bind-mounted above), which means
+      # it's automatically included in the restic backup job without
+      # needing a separate `docker run --rm -v openclaw-data:/data ... tar`
+      # export step.
     tmpfs:
       - /tmp:size=256m,mode=1777
       - /home/node/.cache:size=128m
@@ -65,10 +90,6 @@ services:
       - "node"
       - "dist/index.js"
       - "gateway"
-      - "--bind"
-      - "lan"
-      - "--port"
-      - "18789"
     healthcheck:
       test:
         - "CMD"
@@ -82,7 +103,11 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
+          # 1280 MB leaves 1024 MB for V8 heap (NODE_OPTIONS above) + ~256 MB
+          # headroom for V8 native memory, libuv, tls certs, and runtime
+          # allocations. The previous 512 MB cap was hitting OOM before the
+          # gateway even finished loading the config.
+          memory: 1280m
           cpus: "1.5"
     depends_on:
       blocky:
@@ -127,14 +152,25 @@ services:
     environment:
       TZ: ${TZ:-UTC}
     volumes:
-      - ${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/radicale/data:/data
-      - ${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/radicale/config:/config:ro
+      # Radicale state lives in the USER DATA dir (~/.opendeclawed/radicale/),
+      # NOT the project dir. OPENDECLAWED_CONFIG_DIR points at user data;
+      # OPENDECLAWED_DIR points at the git checkout. These are different.
+      - ${OPENDECLAWED_CONFIG_DIR:-${HOME}/.opendeclawed}/radicale/data:/data
+      - ${OPENDECLAWED_CONFIG_DIR:-${HOME}/.opendeclawed}/radicale/config:/config:ro
     tmpfs:
       - /tmp:size=16m,mode=1777
     ports:
       # Loopback only — host health-check probes here. Agent uses container IP.
       - "127.0.0.1:5232:5232"
     networks:
+      # Must be on a non-internal network for docker to publish a host port.
+      # openclaw-internal is declared internal:true (no gateway), so port
+      # publishing from an internal-only container is silently dropped.
+      # Radicale does NOT initiate any outbound traffic, so adding it to
+      # openclaw-egress is safe. Follow-up: egress-firewall sidecar should
+      # explicitly deny OUTPUT from 172.28.0.50/32 as defence-in-depth.
+      openclaw-egress:
+        ipv4_address: 172.28.0.50
       openclaw-internal:
         ipv4_address: 172.27.0.50
     dns:
@@ -216,7 +252,7 @@ services:
     environment:
       UWSGI_WORKERS: "1"
       UWSGI_THREADS: "4"
-      # SEARXNG_SECRET must be set in ${OPENDECLAWED_DIR}/.env — random 32+ char string.
+      # SEARXNG_SECRET must be set in ~/.opendeclawed/secrets.env — random 32+ char string.
       SEARXNG_SECRET: ${SEARXNG_SECRET}
     ports:
       # Loopback only — agent accesses via container IP 172.27.0.30:8080.

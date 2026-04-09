@@ -1377,7 +1377,10 @@ def step_calendars(state: dict) -> None:
     )
     icloud_url = prompt("iCloud calendar URL (or Enter to skip)", default="")
     if icloud_url.strip():
-        calendars["ICAL_ICLOUD_URL"] = icloud_url.strip()
+        # webcal:// is iCloud's shared-calendar scheme but curl/vdirsyncer
+        # need https:// — they serve the same content over TLS.
+        url = icloud_url.strip().replace("webcal://", "https://", 1)
+        calendars["ICAL_ICLOUD"] = url
 
     # Google
     console.print(
@@ -1388,7 +1391,7 @@ def step_calendars(state: dict) -> None:
         open_browser("https://calendar.google.com/calendar/r/settings")
     google_url = prompt("Google Calendar iCal URL (or Enter to skip)", default="")
     if google_url.strip():
-        calendars["ICAL_GOOGLE_URL"] = google_url.strip()
+        calendars["ICAL_GOOGLE"] = google_url.strip().replace("webcal://", "https://", 1)
 
     # Work / other
     console.print(
@@ -1398,7 +1401,7 @@ def step_calendars(state: dict) -> None:
     )
     work_url = prompt("Work calendar iCal URL (or Enter to skip)", default="")
     if work_url.strip():
-        calendars["ICAL_WORK_URL"] = work_url.strip()
+        calendars["ICAL_WORK"] = work_url.strip().replace("webcal://", "https://", 1)
 
     for key, value in calendars.items():
         store_secret(key, value)

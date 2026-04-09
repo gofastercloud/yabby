@@ -3,7 +3,8 @@
 # Security posture:
 #   - All upstream queries go via DoH — cleartext UDP/53 to external resolvers is
 #     blocked by egress-firewall to prevent bypass.
-#   - Threat, cryptomining, and ad blocklists refresh every 4 hours.
+#   - Threat and ad blocklists refresh every 4 hours. Cryptomining coverage
+#     is provided by the hagezi pro list under `threats`.
 #   - Allowlist gates all required egress domains. Add domains here when you add
 #     new external integrations.
 #   - Query logging is disabled: DNS queries are sensitive metadata.
@@ -50,10 +51,11 @@ blocking:
       - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt
 
     # Cryptomining pools — prevents compromised containers from burning CPU
-    # and making egress connections to pool operators.
-    cryptomining:
-      - https://raw.githubusercontent.com/nicehash/NoCoin/master/hosts.txt
-      - https://zerodot1.gitlab.io/CoinBlockerLists/hosts_browser
+    # and making egress connections to pool operators. hagezi's pro list
+    # (loaded via `threats` above) already covers cryptomining domains, so
+    # we no longer maintain a dedicated crypto list here. The previous two
+    # sources (nicehash/NoCoin and zerodot1/CoinBlockerLists) are unreachable
+    # in 2026 and emitted 403/404 warnings on every startup.
 
     # Ad networks — reduces agent-fetched page size and blocks ad-network telemetry.
     ads:
@@ -140,26 +142,23 @@ blocking:
   # Then apply doh-bypass to the egress-network containers specifically.
   # Update source IPs if you change the egress subnet in docker-compose.yml.
   clientGroupsBlock:
-    # Default: all clients get threat + cryptomining + ad blocking.
+    # Default: all clients get threat + ad blocking.
+    # (Cryptomining coverage comes via the hagezi pro list under `threats`.)
     default:
       - threats
-      - cryptomining
       - ads
     # Egress-networked containers also get DoH bypass blocking.
     # These IPs must match docker-compose.yml ipv4_address values.
     172.28.0.10/32:   # openclaw-gateway
       - threats
-      - cryptomining
       - ads
       - doh-bypass
     172.28.0.30/32:   # searxng
       - threats
-      - cryptomining
       - ads
       - doh-bypass
     172.28.0.53/32:   # blocky itself (for its own upstream queries)
       - threats
-      - cryptomining
 
   # NXDOMAIN for blocked queries — cleaner than zeroIp (0.0.0.0) and easier
   # to distinguish from genuine resolution failures in logs.
@@ -184,4 +183,6 @@ caching:
   # Proactively refresh popular records before TTL expires to avoid latency spikes.
   prefetching: true
   prefetchThreshold: 5
-  prefetchExpiration: 2h
+  # prefetchExpiration: intentionally omitted — the field was renamed/removed
+  # in Blocky 0.25+ and the current image rejects the whole config if it's
+  # present. The default behaviour (2 h) is what we want anyway.
