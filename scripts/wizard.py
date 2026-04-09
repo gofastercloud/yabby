@@ -1740,6 +1740,14 @@ def step_start_stack(state: dict) -> None:
     install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
     scripts_dir = f"{install_dir}/scripts"
 
+    # Pre-create ~/.opendeclawed/state on the Mini for the openclaw-gateway
+    # nested mount. docker-compose mounts ~/.opendeclawed read-only at
+    # /home/node/.opendeclawed, then mounts the openclaw-data volume on top
+    # at .../state. Docker cannot create state/ inside a read-only parent
+    # at runtime — it must already exist on the host. Defence in depth:
+    # scripts/start.sh also does this.
+    remote_run("mkdir -p ~/.opendeclawed/state")
+
     # Install PromptGuard-86M on Mini for injection pre-filtering
     console.print("[cyan]Installing prompt injection guard (PromptGuard-86M)...[/cyan]")
     console.print("[dim]Meta's 86M BERT model for injection detection (~330MB, one-time download)[/dim]")
