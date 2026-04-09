@@ -4,7 +4,8 @@
 
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
-Email: security@[your-domain] (replace with your contact before publishing)
+Open a private security advisory on GitHub:
+<https://github.com/gofastercloud/opendeclawed/security/advisories/new>
 
 We aim to respond within 48 hours and ship a fix within 7 days for critical issues.
 
@@ -19,10 +20,10 @@ OpenDeclawed is built with defence-in-depth across nine layers:
 | DNS firewall | Blocky with threat/crypto/ad denylists, strict allowlist |
 | Egress firewall | iptables DOCKER-USER chain: per-container port/IP/protocol rules |
 | Tool policy | OpenClaw deny-by-default: no exec, no browser, no skill install |
-| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates |
-| Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning |
+| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, ProtectAI DeBERTa pre-filter on external content |
+| Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning, bash 5+ required |
 | Credential isolation | Resend API key held by gateway only; CalDAV uses local htpasswd creds |
-| Secrets management | macOS Keychain; nothing in .env files or env vars at rest |
+| Secrets management | `~/.opendeclawed/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh`/`bootstrap.sh` hard-require. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
 
 ## Known Threat Model
 
@@ -39,16 +40,70 @@ OpenDeclawed is built with defence-in-depth across nine layers:
 - Tailscale infrastructure compromise
 - LLM model poisoning (use only official Ollama registry models)
 
+## Secret Scanning
+
+The repo ships a pre-commit configuration that blocks committing common
+secret shapes. It is **not optional** if you are contributing changes.
+
+```bash
+# One-time, after cloning:
+brew install pre-commit trufflehog
+pre-commit install
+pre-commit install --hook-type pre-push
+
+# Then every commit is scanned automatically. Run on demand:
+pre-commit run --all-files
+
+# Full history scan (catches anything historical):
+trufflehog git file://. --only-verified --no-update
+```
+
+The pre-commit hooks run in two layers:
+
+1. **TruffleHog** scans the staged diff for verified secrets — anything
+   that matches a live credential for a service it knows about (Cloudflare,
+   Resend, Tailscale, HuggingFace, AWS, GitHub, Slack, Telegram, 300+ more).
+   Verification means it actively called the service's API to check the
+   token is real. Verified hits block the commit immediately.
+
+2. **Custom regex sweep** for the specific secret shapes this project
+   handles: `cfat_*` (Cloudflare account tokens), `re_*` (Resend),
+   `tskey-*CNTRL-*` (Tailscale), `<id>:AA*` (Telegram bot), `hf_*`
+   (HuggingFace), PEM private keys, AWS access keys, generic `Bearer`
+   tokens. Catches things TruffleHog's verifier misses (stale tokens,
+   self-rotated formats, etc.). Also blocks on match.
+
+If you trip the hook on something that looks like a secret but isn't —
+for example, a test fixture with a `cfat_FAKE...` placeholder — add the
+file path to the `ignore_paths` regex in `.pre-commit-config.yaml`
+under the `custom-secret-patterns` hook. Don't disable the hook wholesale.
+
+If you commit something real by accident:
+
+1. **Rotate the credential immediately.** Before anything else. The secret
+   is burned the moment it lands in git, even locally — assume the
+   repository history is public from that point on.
+2. Remove the value from the working tree and commit the removal.
+3. If the repo has been pushed, the secret is also in the remote history.
+   Rotate first, then use `git filter-repo` or BFG Repo-Cleaner to
+   rewrite the history, then force-push and notify any clones.
+
 ## Hardening Checklist
 
 Run after install and after major updates:
 
 ```bash
-# Check Ollama is localhost-only
+# Check Ollama is localhost-only (no public binding)
 curl -s http://0.0.0.0:11434/api/version && echo "EXPOSED — fix OLLAMA_HOST" || echo "OK"
 
-# Check no containers exposed to 0.0.0.0 — none should be, post Stalwart removal
+# Check no containers exposed to 0.0.0.0 — none should be
 docker ps --format '{{.Ports}}' | grep '0.0.0.0' && echo "EXPOSED — investigate" || echo "OK"
+
+# Verify secrets file is owner-only
+stat -f '%OLp' ~/.opendeclawed/secrets.env   # expect: 600
+
+# Verify FileVault is enabled (at-rest encryption for secrets.env)
+fdesetup status | grep -q "FileVault is On" && echo "OK" || echo "FIX — enable FileVault"
 
 # Scan images for vulnerabilities
 grype docker-compose.yml
@@ -57,7 +112,7 @@ grype docker-compose.yml
 trufflehog git file://. --only-verified
 
 # Verify OpenClaw version >= v2026.2.26 (CVE-2026-32922 fix)
-docker exec openclaw-gateway openclaw --version
+docker exec opendeclawed-openclaw-gateway-1 openclaw --version
 ```
 
 ## CVE History (OpenClaw)

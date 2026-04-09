@@ -1,0 +1,106 @@
+# Pre-commit hooks — install with `pre-commit install` once, then every
+# `git commit` runs these checks on the staged changes.
+#
+# Install tooling:
+#   brew install pre-commit trufflehog
+#
+# Activate in this repo:
+#   pre-commit install            # wire up .git/hooks/pre-commit
+#   pre-commit install --hook-type pre-push   # also run on push (optional but recommended)
+#
+# Run manually on every file:
+#   pre-commit run --all-files
+#
+# The secret-scanning hooks are tuned to catch the real services this
+# project touches (Cloudflare, Resend, Tailscale, Telegram, HuggingFace,
+# Ghost, restic). Detected secrets block the commit.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^\.venv/|\.ics$
+      - id: end-of-file-fixer
+        exclude: ^\.venv/|\.ics$
+      - id: check-yaml
+        exclude: ^configs/blocky-config\.yml$   # has Blocky-specific extensions
+      - id: check-toml
+      - id: check-json
+        exclude: ^openclaw/openclaw\.json$     # JSONC with comments
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+      - id: check-merge-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: mixed-line-ending
+
+  # TruffleHog — detect secrets in the diff being committed.
+  # We run it on staged files only (filesystem mode + --since-commit HEAD)
+  # so it's fast on every commit. Use --fail to block on any finding.
+  - repo: https://github.com/trufflesecurity/trufflehog
+    rev: v3.94.3
+    hooks:
+      - id: trufflehog
+        name: trufflehog (secret scanning)
+        description: Block commits that add any verified secret.
+        entry: trufflehog git file://. --since-commit HEAD --only-verified --fail --no-update
+        language: system
+        stages: [pre-commit, pre-push]
+
+  # Custom regex sweep for common secret shapes that we know we touch,
+  # caught early even if TruffleHog's verifier misses them.
+  - repo: local
+    hooks:
+      - id: custom-secret-patterns
+        name: custom secret patterns (CF/Resend/TS/TG/HF/Ghost)
+        description: Regex sweep for project-specific secret formats.
+        language: system
+        pass_filenames: false
+        entry: |
+          bash -c '
+            set -e
+            staged="$(git diff --cached --name-only --diff-filter=ACMRT)"
+            [ -z "$staged" ] && exit 0
+
+            # Never scan these paths (false positives from docs/examples).
+            ignore_paths="CHANGELOG\.md|CONTRIBUTING\.md|\.pre-commit-config\.yaml|\.env\.example|docs/|README\.md"
+            files=""
+            for f in $staged; do
+              if [[ "$f" =~ $ignore_paths ]]; then continue; fi
+              [ -f "$f" ] && files="$files $f"
+            done
+            [ -z "$files" ] && exit 0
+
+            patterns=(
+              # Cloudflare
+              "cfat_[a-zA-Z0-9_-]{20,}"                # account-owned API token
+              "CFPAT-[a-zA-Z0-9_-]{30,}"               # user scoped token (older)
+              "[a-f0-9]{32,40}.*cloudflare"            # account/zone ID near "cloudflare" word
+              # Resend
+              "re_[a-zA-Z0-9_]{20,}"
+              # Tailscale
+              "tskey-(auth|api|client)-[a-zA-Z0-9]{10,}CNTRL-[a-zA-Z0-9]{10,}"
+              # Telegram bot
+              "[0-9]{8,12}:AA[a-zA-Z0-9_-]{30,}"
+              # HuggingFace
+              "hf_[a-zA-Z0-9]{30,}"
+              # Ghost Admin API key
+              "[a-f0-9]{24}:[a-f0-9]{64}"
+              # Generic PEM private keys
+              "-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"
+              # AWS access key (SES/backup)
+              "(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}"
+              # Generic high-entropy bearer
+              "Bearer [a-zA-Z0-9_-]{32,}"
+            )
+
+            for pat in "${patterns[@]}"; do
+              if grep -En "$pat" $files 2>/dev/null; then
+                printf "\n❌ Custom secret pattern matched: %s\n" "$pat" >&2
+                printf "   Remove the value, rotate the real secret, and retry.\n" >&2
+                exit 1
+              fi
+            done
+            exit 0
+          '
