@@ -180,7 +180,7 @@ blocking:
 customDNS:
   customTTL: 60s
   mapping:
-    host.docker.internal: ${DOCKER_HOST_BRIDGE_IP:-192.168.65.2}
+    host.docker.internal: 192.168.65.2
 
 # ── Query logging ─────────────────────────────────────────────────────────────
 # Disabled — DNS queries reveal what the agent is researching.
@@ -196,4 +196,5 @@ caching:
   # Proactively refresh popular records before TTL expires to avoid latency spikes.
   prefetching: true
   prefetchThreshold: 5
-  prefetchExpiration: 2h
+  # prefetchExpiration: removed — field renamed/removed in blocky 0.25+;
+  # default (2h) is fine.

@@ -20,7 +20,7 @@ services:
   # AI agent. Reaches Ollama on the host via host.docker.internal, SearXNG for
   # web search, Stalwart for email/calendar, and Blocky for DNS filtering.
   openclaw-gateway:
-    image: ghcr.io/openclaw/openclaw@sha256:abc123aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    image: ghcr.io/openclaw/openclaw@sha256:d65cc3d5fd0c8b1f752c2f70377843230112250c10e99c3b61769234c217c5db
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -35,8 +35,9 @@ services:
       HOME: /home/node
       TERM: xterm-256color
       TZ: ${TZ:-UTC}
+      OPENCLAW_AGENT_NAME: ${OPENCLAW_AGENT_NAME:-Declawed}
       # SearXNG internal address — must match the ipv4_address below.
-      SEARXNG_BASE_URL: http://172.27.0.30:8888
+      SEARXNG_BASE_URL: http://172.27.0.30:8080
     extra_hosts:
       # Resolves host.docker.internal to the Docker host bridge IP so the agent
       # can reach Ollama running natively on the host.
@@ -161,7 +162,7 @@ services:
   # Upstream queries go via DoH — the egress firewall blocks direct UDP/53 to
   # external resolvers so containers cannot bypass Blocky.
   blocky:
-    image: spx01/blocky@sha256:abc123bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    image: spx01/blocky@sha256:a6d99f323d3036a99a3767a52ad612f4d8f3f31167492bfc14d4ea57b24cdfd0
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -201,7 +202,7 @@ services:
   # web_search tool. UWSGI_WORKERS=1 conserves RAM; four threads handle
   # concurrent engine queries within that single worker.
   searxng:
-    image: searxng/searxng@sha256:abc123cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    image: searxng/searxng@sha256:6a89a150d0163877caab1982b7a20d0a03fd4b39401a0d3f26f61ad205949442
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -219,8 +220,9 @@ services:
       # SEARXNG_SECRET must be set in ${OPENDECLAWED_DIR}/.env — random 32+ char string.
       SEARXNG_SECRET: ${SEARXNG_SECRET}
     ports:
-      # Loopback only — agent accesses via container IP 172.27.0.30:8888.
-      - "127.0.0.1:8888:8888"
+      # Loopback only — agent accesses via container IP 172.27.0.30:8080.
+      # SearXNG (granian) listens on 8080 inside the container.
+      - "127.0.0.1:8888:8080"
     networks:
       openclaw-internal:
         ipv4_address: 172.27.0.30
@@ -229,7 +231,7 @@ services:
     dns:
       - 172.27.0.53
     healthcheck:
-      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8888/healthz"]
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -249,7 +251,7 @@ services:
   # Alpine is used for minimal footprint — only iptables is added at startup.
   # read_only is intentionally omitted: apk writes to / during the first boot.
   egress-firewall:
-    image: alpine@sha256:abc123dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    image: alpine@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659
     cap_drop:
       - ALL
     cap_add:
@@ -278,7 +280,7 @@ services:
   # To access remotely, run: tailscale serve 9999
   # No reverse proxy required — Tailscale handles TLS and auth.
   dozzle:
-    image: amir20/dozzle@sha256:abc123eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    image: amir20/dozzle@sha256:034bb79c668dbd861e8d1ea131ad9c7abfe136e423edf80efaf502f8aae9c127
     read_only: true
     security_opt:
       - no-new-privileges:true

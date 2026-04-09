@@ -14,6 +14,12 @@ brew "wget"                         # File retrieval
 brew "httpie"                       # HTTP client
 
 # ── Shell & terminal ─────────────────────────────────────────
+# Bash 5+ is REQUIRED. Several OpenDeclawed scripts use heredocs inside
+# $(...) command substitution and associative arrays, both of which are
+# broken in macOS-shipped bash 3.2. All scripts use `#!/usr/bin/env bash`
+# so they'll pick up the brew bash as long as /opt/homebrew/bin is
+# ahead of /bin on PATH — which install-launchd.sh enforces for launchd.
+brew "bash"                         # Modern bash (macOS ships bash 3.2 which breaks heredocs)
 brew "atuin"                        # Smart shell history
 brew "fzf"                          # Fuzzy finder
 brew "starship"                     # Minimal prompt (replaces oh-my-posh for server)
@@ -57,3 +63,4 @@ brew "gnupg"                        # GPG
 # ── DNS / networking utilities ───────────────────────────────
 brew "bind"                         # dig, for DNS verification in wizard
 brew "nmap"                         # Network scanning (health checks)
+brew "cloudflared"                  # Cloudflare Tunnel CLI (blog tunnel setup)
