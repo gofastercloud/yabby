@@ -18,9 +18,9 @@ services:
 
   # ── openclaw-gateway ──────────────────────────────────────────────────────
   # AI agent. Reaches Ollama on the host via host.docker.internal, SearXNG for
-  # web search, Stalwart for email/calendar, and Blocky for DNS filtering.
+  # web search, Radicale for CalDAV, and Blocky for DNS filtering.
   openclaw-gateway:
-    image: ghcr.io/openclaw/openclaw@sha256:abc123aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    image: ghcr.io/openclaw/openclaw@sha256:d65cc3d5fd0c8b1f752c2f70377843230112250c10e99c3b61769234c217c5db
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -35,8 +35,9 @@ services:
       HOME: /home/node
       TERM: xterm-256color
       TZ: ${TZ:-UTC}
+      OPENCLAW_AGENT_NAME: ${OPENCLAW_AGENT_NAME:-Declawed}
       # SearXNG internal address — must match the ipv4_address below.
-      SEARXNG_BASE_URL: http://172.27.0.30:8888
+      SEARXNG_BASE_URL: http://172.27.0.30:8080
     extra_hosts:
       # Resolves host.docker.internal to the Docker host bridge IP so the agent
       # can reach Ollama running natively on the host.
@@ -88,70 +89,69 @@ services:
         condition: service_healthy
       searxng:
         condition: service_healthy
-      stalwart:
+      radicale:
         condition: service_healthy
 
-  # ── stalwart ──────────────────────────────────────────────────────────────
-  # Full MTA: receives inbound mail on port 25 (must be internet-reachable for
-  # your MX record), exposes IMAP (143) and CalDAV (8080) on loopback for local
-  # access. Relays outbound via a smarthost (configurable in life-firewall.env;
-  # defaults to Resend on smtp.resend.com:587, but any SMTP relay works).
+  # ── radicale ──────────────────────────────────────────────────────────────
+  # CalDAV-only server. Replaces Stalwart for calendar storage.
+  # Outbound mail is handled by Resend (API), inbound by Resend's receive
+  # pipeline — neither needs a local MTA. Radicale is a ~20MB Python app that
+  # stores plain `.ics` files on disk under /data/collections.
   #
-  # Port 25 binds 0.0.0.0 intentionally — that is the MX record destination.
-  # IMAP/CalDAV/submission bind to 127.0.0.1; the agent reaches them via the
-  # openclaw-internal network address, not through these host-side ports.
-  stalwart:
-    build:
-      context: ./life-firewall
+  # Port 5232 is bound to 127.0.0.1 on the host so the host-side health-check
+  # can probe it; the agent reaches Radicale via the openclaw-internal network
+  # address (172.27.0.50) using the `radicale` service name.
+  #
+  # Auth: htpasswd (bcrypt). Both the `config` file and the `users` htpasswd
+  # file live in the single /config directory mount — a separate /config/users
+  # mount fails when the rootfs is read_only because runc cannot create the
+  # mountpoint. The wizard writes both files into ${OPENDECLAWED_DIR}/radicale/config/
+  # at install time using the templates configs/radicale-config and
+  # configs/radicale-users.example.
+  radicale:
+    image: tomsquest/docker-radicale:latest
     read_only: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # NET_BIND_SERVICE: required for ports < 1024 (25, 143, 587) as non-root.
+    # tomsquest/docker-radicale runs as a non-root user but needs CHOWN/SETUID/SETGID
+    # at startup to drop privileges, and KILL for the s6-overlay supervisor shutdown.
     cap_add:
-      - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
+      - KILL
     init: true
     restart: unless-stopped
-    env_file:
-      - ${STALWART_ENV_FILE:-${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/life-firewall.env}
     environment:
       TZ: ${TZ:-UTC}
     volumes:
-      - stalwart-data:/opt/stalwart
-      - ./life-firewall/configs/:/etc/life-firewall/:ro
+      - ${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/radicale/data:/data
+      - ${OPENDECLAWED_DIR:-$HOME/.opendeclawed}/radicale/config:/config:ro
     tmpfs:
-      - /tmp:size=128m,mode=1777
-      - /run:size=16m
-      - /home/lifefw:size=64m
-      - /var/log/supervisor:size=16m
+      - /tmp:size=16m,mode=1777
     ports:
-      # MX receive — intentionally 0.0.0.0. Ensure your firewall/router forwards port 25.
-      - "0.0.0.0:25:25"
-      # Local access only — agent uses the container IP on openclaw-internal.
-      - "127.0.0.1:143:143"
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:587:587"
+      # Loopback only — host health-check probes here. Agent uses container IP.
+      - "127.0.0.1:5232:5232"
     networks:
-      # Internal: agent reaches IMAP/CalDAV via 172.27.0.40 with no internet hop.
       openclaw-internal:
-        ipv4_address: 172.27.0.40
-      # Egress: needed for outbound SMTP relay (e.g. Resend) and DNS via Blocky.
-      openclaw-egress:
-        ipv4_address: 172.28.0.40
+        ipv4_address: 172.27.0.50
     dns:
       - 172.27.0.53
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/healthz/live"]
+      # Probe the discovery root with a known-good health user (in /config/users).
+      # 200/207/302/401 all indicate Radicale is responding; -f only fails on 5xx.
+      test: ["CMD", "curl", "-sf", "-u", "health:health", "http://127.0.0.1:5232/"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 60s
+      start_period: 15s
     deploy:
       resources:
         limits:
-          memory: 384m
-          cpus: "0.5"
+          memory: 128m
+          cpus: "0.25"
     depends_on:
       blocky:
         condition: service_healthy
@@ -161,7 +161,7 @@ services:
   # Upstream queries go via DoH — the egress firewall blocks direct UDP/53 to
   # external resolvers so containers cannot bypass Blocky.
   blocky:
-    image: spx01/blocky@sha256:abc123bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    image: spx01/blocky@sha256:a6d99f323d3036a99a3767a52ad612f4d8f3f31167492bfc14d4ea57b24cdfd0
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -201,7 +201,7 @@ services:
   # web_search tool. UWSGI_WORKERS=1 conserves RAM; four threads handle
   # concurrent engine queries within that single worker.
   searxng:
-    image: searxng/searxng@sha256:abc123cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    image: searxng/searxng@sha256:6a89a150d0163877caab1982b7a20d0a03fd4b39401a0d3f26f61ad205949442
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -219,8 +219,9 @@ services:
       # SEARXNG_SECRET must be set in ${OPENDECLAWED_DIR}/.env — random 32+ char string.
       SEARXNG_SECRET: ${SEARXNG_SECRET}
     ports:
-      # Loopback only — agent accesses via container IP 172.27.0.30:8888.
-      - "127.0.0.1:8888:8888"
+      # Loopback only — agent accesses via container IP 172.27.0.30:8080.
+      # SearXNG (granian) listens on 8080 inside the container.
+      - "127.0.0.1:8888:8080"
     networks:
       openclaw-internal:
         ipv4_address: 172.27.0.30
@@ -229,7 +230,7 @@ services:
     dns:
       - 172.27.0.53
     healthcheck:
-      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8888/healthz"]
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -249,7 +250,7 @@ services:
   # Alpine is used for minimal footprint — only iptables is added at startup.
   # read_only is intentionally omitted: apk writes to / during the first boot.
   egress-firewall:
-    image: alpine@sha256:abc123dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    image: alpine@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659
     cap_drop:
       - ALL
     cap_add:
@@ -278,7 +279,7 @@ services:
   # To access remotely, run: tailscale serve 9999
   # No reverse proxy required — Tailscale handles TLS and auth.
   dozzle:
-    image: amir20/dozzle@sha256:abc123eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    image: amir20/dozzle@sha256:034bb79c668dbd861e8d1ea131ad9c7abfe136e423edf80efaf502f8aae9c127
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -312,8 +313,6 @@ services:
 volumes:
   # Persistent agent state: memory, conversation history, tool state.
   openclaw-data:
-  # Stalwart mail store: RocksDB, admin token, owner password.
-  stalwart-data:
 
 # ── Networks ──────────────────────────────────────────────────────────────────
 # Default subnets: 172.27.0.0/24 (internal) and 172.28.0.0/24 (egress).

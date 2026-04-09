@@ -21,7 +21,7 @@ OpenDeclawed is built with defence-in-depth across nine layers:
 | Tool policy | OpenClaw deny-by-default: no exec, no browser, no skill install |
 | Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates |
 | Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning |
-| Credential isolation | Stalwart keeps upstream mail credentials; agent gets local-only creds |
+| Credential isolation | Resend API key held by gateway only; CalDAV uses local htpasswd creds |
 | Secrets management | macOS Keychain; nothing in .env files or env vars at rest |
 
 ## Known Threat Model
@@ -47,8 +47,8 @@ Run after install and after major updates:
 # Check Ollama is localhost-only
 curl -s http://0.0.0.0:11434/api/version && echo "EXPOSED — fix OLLAMA_HOST" || echo "OK"
 
-# Check no containers exposed to 0.0.0.0 unexpectedly (port 25 for Stalwart is intentional)
-docker ps --format '{{.Ports}}' | grep '0.0.0.0' | grep -v ':25->'
+# Check no containers exposed to 0.0.0.0 — none should be, post Stalwart removal
+docker ps --format '{{.Ports}}' | grep '0.0.0.0' && echo "EXPOSED — investigate" || echo "OK"
 
 # Scan images for vulnerabilities
 grype docker-compose.yml

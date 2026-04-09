@@ -12,16 +12,23 @@ can resume after interruption.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import platform
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
+import threading
 import time
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 # ---------------------------------------------------------------------------
 # Dependency guard — give a useful error before Rich is loaded
@@ -96,48 +103,147 @@ def is_complete(state: dict[str, Any], step: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Keychain helpers (macOS security command)
+# Secrets helpers — ~/.opendeclawed/secrets.env (mode 0600)
 # ---------------------------------------------------------------------------
+#
+# We migrated off macOS Keychain because launchd jobs on a headless Mac Mini
+# cannot unlock it (errSecInteractionNotAllowed). Encryption at rest is
+# delegated to FileVault, which install.sh hard-requires.
+#
+# File format: a bash-sourceable env file. Values are wrapped in single
+# quotes with embedded single quotes escaped POSIX-style ('\''), so the file
+# can be loaded with `set -a; source secrets.env; set +a` from any script.
+#
+# All writes are atomic (.tmp + rename) under umask 077 with explicit chmod
+# 0600 on the temp file to handle the case where the destination already
+# exists with looser perms.
 
-KEYCHAIN_SERVICE = "opendeclawed"
+SECRETS_FILE = CONFIG_DIR / "secrets.env"
+
+
+def _shell_escape(value: str) -> str:
+    """POSIX-safe single-quote escape for use as RHS of KEY=... in a file
+    later sourced by bash. Handles single quotes, multiline, unicode, etc."""
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def _unescape_single_quoted(rhs: str) -> str:
+    """Reverse of _shell_escape for the `'...'` form."""
+    inner = rhs[1:-1]
+    return inner.replace("'\\''", "'")
+
+
+def _read_secrets_file() -> dict[str, str]:
+    """Parse existing secrets.env into a dict. Tolerates missing file,
+    blank lines, and `# comment` lines. Supports single-quoted values
+    (our canonical form) and bare values."""
+    if not SECRETS_FILE.exists():
+        return {}
+    result: dict[str, str] = {}
+    text = SECRETS_FILE.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if "=" not in line:
+            i += 1
+            continue
+        key, _, rhs = line.partition("=")
+        key = key.strip()
+        if not key:
+            i += 1
+            continue
+        # Multi-line single-quoted value: keep slurping lines until we
+        # find the closing single quote (that is not escaped via '\'').
+        if rhs.startswith("'"):
+            # Find the matching close-quote across lines.
+            buf = rhs
+            while True:
+                # A complete single-quoted value ends with a `'` that is
+                # NOT followed/preceded by the `\''` escape sequence. The
+                # simplest correct check: count unescaped quotes. Since
+                # _shell_escape only ever produces `'\''` for embedded
+                # quotes, we can replace those tokens with a placeholder
+                # before counting.
+                placeholder = buf.replace("'\\''", "\x00")
+                # After placeholder substitution, the value is a single
+                # `'...'` block iff there are exactly two quotes and they
+                # bookend the string.
+                if (
+                    len(placeholder) >= 2
+                    and placeholder[0] == "'"
+                    and placeholder[-1] == "'"
+                    and placeholder.count("'") == 2
+                ):
+                    break
+                i += 1
+                if i >= len(lines):
+                    break
+                buf = buf + "\n" + lines[i]
+            if buf.startswith("'") and buf.endswith("'") and len(buf) >= 2:
+                result[key] = _unescape_single_quoted(buf)
+            i += 1
+            continue
+        # Bare value (legacy / hand-edited).
+        result[key] = rhs.strip()
+        i += 1
+    return result
+
+
+def _write_secrets_file(entries: dict[str, str]) -> None:
+    """Atomically rewrite secrets.env from a dict.
+    Creates parent dir, uses umask 077, and ensures mode 0600 on the
+    final file. Atomic via tmp + rename within the same directory."""
+    SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SECRETS_FILE.parent / (SECRETS_FILE.name + ".tmp")
+    old_umask = os.umask(0o077)
+    try:
+        body_lines = [
+            "# OpenDeclawed secrets — managed by scripts/wizard.py",
+            "# File mode MUST remain 0600. FileVault provides at-rest encryption.",
+            "# Source from bash with: set -a; source secrets.env; set +a",
+            "",
+        ]
+        for key in sorted(entries.keys()):
+            body_lines.append(f"{key}={_shell_escape(entries[key])}")
+        tmp.write_text("\n".join(body_lines) + "\n", encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(SECRETS_FILE)
+    finally:
+        os.umask(old_umask)
 
 
 def store_secret(key: str, value: str) -> None:
-    """Store a secret in the macOS Keychain. Never prints value."""
-    subprocess.run(
-        [
-            "security",
-            "add-generic-password",
-            "-U",
-            "-s", KEYCHAIN_SERVICE,
-            "-a", KEYCHAIN_SERVICE,
-            "-l", key,
-            "-w", value,
-        ],
-        check=True,
-        capture_output=True,
-    )
+    """Idempotently write a secret to ~/.opendeclawed/secrets.env."""
+    entries = _read_secrets_file()
+    entries[key] = value
+    _write_secrets_file(entries)
 
 
 def get_secret(key: str) -> str:
-    """Retrieve a secret from the macOS Keychain. Returns empty string on miss."""
-    result = subprocess.run(
-        [
-            "security",
-            "find-generic-password",
-            "-s", KEYCHAIN_SERVICE,
-            "-a", KEYCHAIN_SERVICE,
-            "-l", key,
-            "-w",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    """Read a secret from ~/.opendeclawed/secrets.env. '' if missing."""
+    return _read_secrets_file().get(key, "")
+
+
+def delete_secret(key: str) -> None:
+    """Remove a secret from secrets.env (no-op if absent)."""
+    entries = _read_secrets_file()
+    if key in entries:
+        entries.pop(key)
+        _write_secrets_file(entries)
 
 
 def secret_exists(key: str) -> bool:
-    return bool(get_secret(key))
+    return key in _read_secrets_file()
+
+
+# Compatibility shims: legacy names used in earlier wizard.py versions.
+keychain_set = store_secret
+keychain_get = get_secret
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +266,133 @@ def run_output(cmd: list[str]) -> str:
 def run_ok(cmd: list[str]) -> bool:
     result = subprocess.run(cmd, capture_output=True)
     return result.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Remote execution — Mini over SSH + tmux
+# ---------------------------------------------------------------------------
+
+# Set by install.sh before exec'ing this script. All remote operations fail
+# fast if these are missing (checked in main()).
+MINI_FQDN   = os.environ.get("OPENDECLAWED_MINI_FQDN", "")
+MINI_USER   = os.environ.get("OPENDECLAWED_MINI_USER", "")
+SSH_KEY_PATH = os.environ.get("OPENDECLAWED_SSH_KEY",
+               str(Path.home() / ".ssh" / "opendeclawed"))
+TMUX_SESSION = "opendeclawed"
+
+
+def _ssh_base() -> list[str]:
+    return [
+        "ssh",
+        "-i", SSH_KEY_PATH,
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ConnectTimeout=15",
+        f"{MINI_USER}@{MINI_FQDN}",
+    ]
+
+
+def remote_run(cmd: str, *, check: bool = False) -> subprocess.CompletedProcess:
+    """Run a shell command on the Mini."""
+    return subprocess.run(_ssh_base() + [cmd], check=check)
+
+
+def remote_output(cmd: str) -> str:
+    """Run cmd on Mini, return stdout stripped."""
+    r = subprocess.run(_ssh_base() + [cmd], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def remote_ok(cmd: str) -> bool:
+    """Return True if cmd exits 0 on Mini."""
+    return subprocess.run(_ssh_base() + [cmd], capture_output=True).returncode == 0
+
+
+def remote_upload(local: Path, remote_path: str, *, delete: bool = False) -> None:
+    """rsync local file/directory to Mini."""
+    src = str(local) + ("/" if local.is_dir() else "")
+    cmd = [
+        "rsync", "-az", "--checksum",
+        "-e", f"ssh -i {SSH_KEY_PATH} -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
+    ]
+    if delete:
+        cmd.append("--delete")
+    cmd += [src, f"{MINI_USER}@{MINI_FQDN}:{remote_path}"]
+    subprocess.run(cmd, check=True)
+
+
+def remote_write_file(remote_path: str, content: str, sudo: bool = False) -> None:
+    """Write content to a file on Mini. Use sudo=True for privileged paths."""
+    import base64
+    b64 = base64.b64encode(content.encode()).decode()
+    tee = f"sudo tee {shlex.quote(remote_path)} > /dev/null" if sudo else f"tee {shlex.quote(remote_path)} > /dev/null"
+    remote_run(f"echo {shlex.quote(b64)} | base64 -d | {tee}", check=True)
+
+
+def store_remote_secret(key: str, value: str) -> None:
+    """Mirror a secret to the Mini's Keychain so start.sh can read it."""
+    remote_run(
+        f"security add-generic-password -U -s opendeclawed -a opendeclawed "
+        f"-l {shlex.quote(key)} -w {shlex.quote(value)}",
+        check=True,
+    )
+
+
+def ensure_tmux_session() -> None:
+    """Create the opendeclawed tmux session on Mini if it doesn't exist."""
+    remote_run(f"tmux new-session -d -s {TMUX_SESSION} 2>/dev/null || true")
+
+
+def tmux_run_job(window: str, cmd: str) -> int:
+    """
+    Run cmd in a named tmux window on the Mini.
+    Streams output live to the local terminal. Returns exit code.
+    Uses PIPESTATUS so the exit code reflects the actual command, not tee.
+    """
+    ensure_tmux_session()
+    log_file   = f"/tmp/od-{window}.log"
+    exit_file  = f"/tmp/od-{window}.exit"
+    script_file = f"/tmp/od-{window}.sh"
+
+    script_content = textwrap.dedent(f"""\
+        #!/bin/bash
+        {cmd} 2>&1 | tee {log_file}
+        echo ${{PIPESTATUS[0]}} > {exit_file}
+    """)
+    remote_write_file(script_file, script_content)
+    remote_run(f"tmux kill-window -t '{TMUX_SESSION}:{window}' 2>/dev/null; "
+               f"rm -f {log_file} {exit_file}")
+    remote_run(f"tmux new-window -t {TMUX_SESSION}: -n {shlex.quote(window)} "
+               f"'bash {script_file}'")
+
+    console.print(
+        f"  [dim]Attach to watch: ssh {MINI_USER}@{MINI_FQDN} -t "
+        f"'tmux attach -t {TMUX_SESSION}'[/dim]"
+    )
+
+    # Wait for log to appear, then tail it in a background thread
+    tail_proc = subprocess.Popen(
+        _ssh_base() + [
+            f"bash -c 'until [ -f {log_file} ]; do sleep 0.2; done; "
+            f"tail -n 9999 -F {log_file}'"
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+
+    try:
+        while True:
+            r = subprocess.run(
+                _ssh_base() + [f"cat {exit_file} 2>/dev/null"],
+                capture_output=True, text=True,
+            )
+            if r.returncode == 0 and r.stdout.strip().isdigit():
+                break
+            time.sleep(2)
+    finally:
+        tail_proc.terminate()
+        tail_proc.wait()
+
+    return int(r.stdout.strip())
 
 
 # ---------------------------------------------------------------------------
@@ -605,21 +838,40 @@ def step_welcome(state: dict) -> None:
 
 
 def step_system_check(state: dict) -> None:
-    """Step 1: System checks."""
+    """Step 1: System checks — queries the Mini remotely."""
     console.rule("[bold]Step 1: System Check[/bold]")
 
-    ram_gib = get_ram_gib()
-    chip = get_chip()
-    free_disk = get_free_disk_gib()
-    apple_si = is_apple_silicon()
+    console.print(f"[dim]Querying {MINI_FQDN}...[/dim]")
 
-    table = Table(title="System Summary", show_header=False, box=None)
+    # RAM (bytes → GiB)
+    mem_str = remote_output("sysctl -n hw.memsize 2>/dev/null || echo 0")
+    try:
+        ram_gib = int(mem_str) // 1073741824
+    except ValueError:
+        ram_gib = 0
+
+    # Chip
+    chip = remote_output(
+        "sysctl -n machdep.cpu.brand_string 2>/dev/null || "
+        "system_profiler SPHardwareDataType 2>/dev/null | awk -F': ' '/Chip/{print $2}' || echo unknown"
+    )
+
+    # Free disk on home filesystem (GiB)
+    df_str = remote_output("df -k $HOME | tail -1 | awk '{print $4}'")
+    try:
+        free_disk = int(df_str) // 1024 // 1024  # KiB → GiB
+    except ValueError:
+        free_disk = 0
+
+    apple_si = remote_ok("uname -m | grep -q arm64")
+
+    table = Table(title=f"Mini System Summary ({MINI_FQDN})", show_header=False, box=None)
     table.add_column("Key", style="bold")
     table.add_column("Value")
     table.add_row("Chip", chip)
     table.add_row("RAM", f"{ram_gib} GiB" + (" [yellow](< 16 GiB — model choice limited)[/yellow]" if ram_gib < 16 else ""))
     table.add_row("Free Disk", f"{free_disk} GiB" + (" [red](< 50 GiB — model may not fit)[/red]" if free_disk < 50 else ""))
-    table.add_row("Architecture", platform.machine() + (" [green](Apple Silicon)[/green]" if apple_si else " [red](Intel — not supported)[/red]"))
+    table.add_row("Architecture", ("arm64 [green](Apple Silicon)[/green]" if apple_si else "x86_64 [red](Intel — not supported)[/red]"))
     console.print(table)
 
     if ram_gib < 16:
@@ -630,25 +882,24 @@ def step_system_check(state: dict) -> None:
             "Free up space before continuing.[/red]"
         )
     if not apple_si:
-        console.print("[red]Error: Apple Silicon required. Intel is not supported.[/red]")
+        console.print("[red]Warning: Apple Silicon recommended. Intel is not supported for MLX.[/red]")
         if not confirm("Continue anyway (not recommended)?", default=False):
             sys.exit(1)
 
-    # Check OrbStack
-    console.print("\nChecking OrbStack...")
-    if not run_ok(["docker", "info"]):
-        console.print("[yellow]OrbStack not running — launching...[/yellow]")
-        subprocess.run(["open", "-a", "OrbStack"], check=False)
-        with Progress(SpinnerColumn(), TextColumn("Waiting for Docker socket..."), console=console) as progress:
-            task = progress.add_task("wait", total=None)
-            for _ in range(60):
-                if run_ok(["docker", "info"]):
+    # Check Docker on Mini (OrbStack was set up in bootstrap.sh)
+    console.print("\n[dim]Checking Docker on Mini...[/dim]")
+    if not remote_ok("docker info 2>/dev/null"):
+        console.print("[yellow]Docker not responding on Mini — waiting for OrbStack...[/yellow]")
+        with Progress(SpinnerColumn(), TextColumn("Waiting for Docker socket on Mini..."), console=console) as progress:
+            progress.add_task("wait", total=None)
+            for _ in range(30):
+                if remote_ok("docker info 2>/dev/null"):
                     break
-                time.sleep(1)
-        if not run_ok(["docker", "info"]):
-            console.print("[red]OrbStack failed to start. Please open it manually and retry.[/red]")
+                time.sleep(2)
+        if not remote_ok("docker info 2>/dev/null"):
+            console.print("[red]Docker not available on Mini. Ensure OrbStack is running.[/red]")
             sys.exit(1)
-    console.print("[green]OrbStack running.[/green]")
+    console.print("[green]Docker ready on Mini.[/green]")
 
     state["data"]["ram_gib"] = ram_gib
     state["data"]["chip"] = chip
@@ -657,19 +908,20 @@ def step_system_check(state: dict) -> None:
 
 
 def step_install_dir(state: dict) -> None:
-    """Step 2: Install directory."""
+    """Step 2: Install directory — rsync repo to Mini."""
     console.rule("[bold]Step 2: Install Directory[/bold]")
 
-    default_dir = str(PROJECT_DIR)
-    saved = state["data"].get("opendeclawed_dir", read_config("OPENDECLAWED_DIR"))
-    default = saved or default_dir
+    saved = state["data"].get("mini_install_dir", "")
+    default = saved or "~/opendeclawed"
+    install_dir = prompt("Install directory on Mini", default=default)
 
-    install_dir = prompt("Where is (or will be) OpenDeclawed installed?", default=default)
-    install_dir = str(Path(install_dir).expanduser().resolve())
+    state["data"]["mini_install_dir"] = install_dir
+    write_config("MINI_INSTALL_DIR", install_dir)
 
-    state["data"]["opendeclawed_dir"] = install_dir
-    write_config("OPENDECLAWED_DIR", install_dir)
-    console.print(f"[green]Install directory: {install_dir}[/green]")
+    console.print(f"\n[cyan]Syncing repo to Mini at {install_dir}...[/cyan]")
+    remote_run(f"mkdir -p {shlex.quote(install_dir)}")
+    remote_upload(PROJECT_DIR, install_dir, delete=True)
+    console.print(f"[green]Repo synced to Mini: {install_dir}[/green]")
     mark_complete(state, 2)
 
 
@@ -677,12 +929,12 @@ def step_ollama_model(state: dict) -> None:
     """Step 3: Ollama + model."""
     console.rule("[bold]Step 3: Ollama + Model[/bold]")
 
-    if not shutil.which("ollama"):
-        console.print("[red]Ollama not found. Install via: brew install ollama[/red]")
+    if not remote_ok("which ollama"):
+        console.print("[red]Ollama not found on Mini. Ensure bootstrap.sh ran successfully.[/red]")
         sys.exit(1)
-    console.print(f"[green]Ollama found: {run_output(['ollama', '--version'])}[/green]")
+    console.print(f"[green]Ollama found on Mini: {remote_output('ollama --version')}[/green]")
 
-    ram_gib = state["data"].get("ram_gib", get_ram_gib())
+    ram_gib = state["data"].get("ram_gib", 0)
     recommended = detect_model(ram_gib)
 
     # Print RAM-to-model table
@@ -713,35 +965,40 @@ def step_ollama_model(state: dict) -> None:
     model_tag = prompt("Model tag to use", default=recommended)
     state["data"]["model_tag"] = model_tag
 
-    # Check if already pulled
-    existing = ollama_list_models()
-    console.print(f"\nInstalled models: {', '.join(existing) if existing else 'none'}")
+    # Check installed models on Mini
+    existing_raw = remote_output("ollama list 2>/dev/null | tail -n +2 | awk '{print $1}'")
+    existing = [m.strip() for m in existing_raw.splitlines() if m.strip()]
+    console.print(f"\nInstalled models on Mini: {', '.join(existing) if existing else 'none'}")
 
-    if not ollama_model_exists(model_tag):
-        if confirm(f"Pull {model_tag} now? (this may take a while)", default=True):
-            console.print(f"\n[cyan]Pulling {model_tag}...[/cyan]")
-            console.print("[dim]Progress is shown by ollama directly.[/dim]\n")
-            result = subprocess.run(["ollama", "pull", model_tag])
-            if result.returncode != 0:
-                console.print(f"[red]Failed to pull {model_tag}. Check your internet connection.[/red]")
+    model_already_pulled = any(model_tag in m for m in existing)
+    if not model_already_pulled:
+        if confirm(f"Pull {model_tag} on Mini now? (may take a long time — runs in tmux)", default=True):
+            console.print(f"\n[cyan]Pulling {model_tag} on Mini...[/cyan]")
+            rc = tmux_run_job("ollama-pull", f"ollama pull {shlex.quote(model_tag)}")
+            if rc != 0:
+                console.print(f"[red]Failed to pull {model_tag} (exit {rc}). Check internet on Mini.[/red]")
                 sys.exit(1)
             console.print(f"[green]Model {model_tag} pulled.[/green]")
     else:
-        console.print(f"[green]Model {model_tag} already present.[/green]")
+        console.print(f"[green]Model {model_tag} already present on Mini.[/green]")
 
-    # Patch Modelfile and create the opendeclawed model
+    # Patch Modelfile locally, rsync to Mini, then create the model there
+    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
     modelfile_content = MODELFILE.read_text()
     modelfile_content = re.sub(r"^FROM .+$", f"FROM {model_tag}", modelfile_content, flags=re.MULTILINE)
     patched_modelfile = CONFIG_DIR / "Modelfile"
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     patched_modelfile.write_text(modelfile_content)
+    remote_upload(patched_modelfile, f"{install_dir}/configs/Modelfile")
 
-    console.print(f"\n[cyan]Creating opendeclawed model from Modelfile...[/cyan]")
-    result = subprocess.run(["ollama", "create", "opendeclawed", "-f", str(patched_modelfile)])
-    if result.returncode != 0:
-        console.print("[red]Failed to create opendeclawed model.[/red]")
+    console.print(f"\n[cyan]Creating opendeclawed model on Mini...[/cyan]")
+    rc = remote_run(
+        f"ollama create opendeclawed -f {shlex.quote(install_dir)}/configs/Modelfile"
+    ).returncode
+    if rc != 0:
+        console.print("[red]Failed to create opendeclawed model on Mini.[/red]")
         sys.exit(1)
-    console.print("[green]opendeclawed model created.[/green]")
+    console.print("[green]opendeclawed model created on Mini.[/green]")
 
     mark_complete(state, 3)
 
@@ -760,23 +1017,46 @@ def step_domain_email(state: dict) -> None:
     saved_owner_email = state["data"].get("owner_email", f"me@{domain}")
     owner_email = prompt("Your email address (where the assistant sends summaries)", default=saved_owner_email)
 
-    saved_agent_name = state["data"].get("agent_name", "Declawed")
-    agent_name = prompt("Agent name", default=saved_agent_name)
-
     state["data"]["domain"] = domain
     state["data"]["assistant_email"] = assistant_email
     state["data"]["owner_email"] = owner_email
-    state["data"]["agent_name"] = agent_name
 
     append_env("ASSISTANT_DOMAIN", domain)
     append_env("ASSISTANT_EMAIL", assistant_email)
     append_env("OWNER_EMAIL", owner_email)
-    append_env("AGENT_NAME", agent_name)
 
     console.print(f"\n[green]Domain: {domain}[/green]")
     console.print(f"[green]Assistant: {assistant_email}[/green]")
     console.print(f"[green]Owner: {owner_email}[/green]")
     mark_complete(state, 4)
+
+
+def step_agent_name(state: dict) -> None:
+    """Step 19 — Agent Name: ask for the bot/agent persona name."""
+    console.rule("[bold]Step 19 — Agent Name[/bold]")
+    console.print(
+        "Your OpenClaw agent needs a name. This is the persona it uses "
+        "in Telegram messages, email signatures, and the blog.\n"
+        "  Default: derived from your domain (e.g. bordersquirrel.io → BorderSquirrel)\n"
+    )
+
+    domain = state["data"].get("domain", "")
+    # Derive a default: take the part before the TLD, capitalise each word
+    default_name = "Declawed"
+    if domain:
+        base = domain.split(".")[0]  # e.g. "bordersquirrel"
+        default_name = base.replace("-", " ").title().replace(" ", "")  # "BorderSquirrel"
+
+    name = Prompt.ask("Agent name", default=default_name).strip()
+    if not name:
+        name = default_name
+
+    store_secret("OPENCLAW_AGENT_NAME", name)
+    store_remote_secret("OPENCLAW_AGENT_NAME", name)
+    state["data"]["agent_name"] = name
+    append_env("AGENT_NAME", name)
+    console.print(f"  [green]Agent name set: {name}[/green]")
+    mark_complete(state, 19)
 
 
 def step_cloudflare_dns(state: dict) -> None:
@@ -790,21 +1070,29 @@ def step_cloudflare_dns(state: dict) -> None:
     state["data"]["cloudflare_enabled"] = use_cf
 
     if use_cf:
+        # Deep link pre-selects the correct scopes and names the token.
+        # permissionGroupKeys: dns_records:edit + zone:read
+        cf_token_url = (
+            "https://dash.cloudflare.com/profile/api-tokens/create"
+            "?permissionGroupKeys=dns_records%3Aedit%2Czone%3Aread"
+            "&name=opendeclawed"
+        )
         console.print(
             Panel(
                 "\n".join([
-                    "1. Open the Cloudflare API tokens page (browser will open)",
-                    "2. Click [bold]Create Token[/bold]",
-                    "3. Use the [bold]Edit zone DNS[/bold] template",
-                    f"4. Scope the token to zone: [bold]{domain}[/bold]",
-                    "5. Click [bold]Continue to summary[/bold] → [bold]Create Token[/bold]",
-                    "6. Copy the token and paste it below",
+                    "A browser will open with the token form pre-filled.",
+                    "",
+                    f"1. Scope the token to zone: [bold]{domain}[/bold]",
+                    "2. Click [bold]Continue to summary[/bold] → [bold]Create Token[/bold]",
+                    "3. Copy the token and paste it below",
+                    "",
+                    "[dim]Scopes pre-selected: Zone → DNS → Edit, Zone → Zone → Read[/dim]",
                 ]),
                 title="Cloudflare API Token",
                 border_style="yellow",
             )
         )
-        open_browser("https://dash.cloudflare.com/profile/api-tokens")
+        open_browser(cf_token_url)
         wait_for_enter("Press Enter once you have your token ready")
 
         for attempt in range(3):
@@ -1023,6 +1311,12 @@ def step_telegram(state: dict) -> None:
         console.print("[yellow]Warning: That doesn't look like a numeric ID. Proceeding anyway.[/yellow]")
 
     store_secret("TELEGRAM_USER_ID", tg_user_id)
+    # health-check.sh reads TELEGRAM_CHAT_ID; for DMs the chat_id == user_id
+    store_secret("TELEGRAM_CHAT_ID", tg_user_id)
+    # Mirror to Mini's Keychain for health-check.sh and alerts
+    store_remote_secret("TELEGRAM_BOT_TOKEN", tg_token)
+    store_remote_secret("TELEGRAM_USER_ID", tg_user_id)
+    store_remote_secret("TELEGRAM_CHAT_ID", tg_user_id)
     state["data"]["telegram_user_id_set"] = True
     mark_complete(state, 7)
 
@@ -1126,15 +1420,18 @@ def step_generate_configs(state: dict) -> None:
     # Generate SearXNG secret
     searxng_secret = run_output(["openssl", "rand", "-hex", "32"])
     store_secret("SEARXNG_SECRET", searxng_secret)
+    store_remote_secret("SEARXNG_SECRET", searxng_secret)
 
     # Gateway token
     gateway_token = run_output(["openssl", "rand", "-hex", "32"])
     store_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
+    store_remote_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
 
     # Persist env vars
+    mini_install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
     append_env("SEARXNG_SECRET", searxng_secret)
-    append_env("OPENDECLAWED_DIR", install_dir)
-    append_env("TZ", run_output(["readlink", "/etc/localtime"]).split("zoneinfo/")[-1] if Path("/etc/localtime").exists() else "UTC")
+    append_env("OPENDECLAWED_DIR", mini_install_dir)
+    append_env("TZ", remote_output("readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||'") or "UTC")
 
     # Patch openclaw.json with domain / email variables
     if OPENCLAW_JSON.exists():
@@ -1157,10 +1454,15 @@ def step_generate_configs(state: dict) -> None:
         out_path.write_text(content)
         console.print(f"[green]Modelfile written to {out_path}[/green]")
 
-    write_config("OPENDECLAWED_DIR", install_dir)
+    write_config("MINI_INSTALL_DIR", mini_install_dir)
     write_config("TAILSCALE_EXIT_NODE", "false")
 
-    console.print("[green]Configs generated.[/green]")
+    # Rsync generated configs to Mini
+    console.print("[cyan]Syncing configs to Mini...[/cyan]")
+    remote_run(f"mkdir -p ~/.opendeclawed")
+    remote_upload(CONFIG_DIR, "~/.opendeclawed/")
+
+    console.print("[green]Configs generated and synced to Mini.[/green]")
     mark_complete(state, 10)
 
 
@@ -1217,10 +1519,9 @@ def step_tailscale(state: dict) -> None:
     state["data"]["tailscale_exit_node"] = exit_node
 
     if exit_node:
-        subprocess.run(
-            ["tailscale", "set", "--advertise-exit-node"],
-            check=False,
-        )
+        # Run on Mini — bootstrap.sh already ran tailscale up --advertise-exit-node,
+        # but use tailscale set for idempotency (doesn't reset other flags)
+        remote_run("tailscale set --advertise-exit-node 2>/dev/null || true")
         write_config("TAILSCALE_EXIT_NODE", "true")
         open_browser("https://login.tailscale.com/admin/machines")
         console.print(
@@ -1246,17 +1547,14 @@ def step_tailscale(state: dict) -> None:
         )
         wait_for_enter("Press Enter once you've approved the exit node in the admin console")
     else:
-        subprocess.run(["tailscale", "set", "--advertise-exit-node=false"], check=False)
+        remote_run("tailscale set --advertise-exit-node=false 2>/dev/null || true")
         write_config("TAILSCALE_EXIT_NODE", "false")
 
-    # Tailscale serve for Dozzle
-    console.print("\n[cyan]Configuring Tailscale serve for Dozzle (log viewer)...[/cyan]")
-    result = subprocess.run(
-        ["tailscale", "serve", "--bg", "http://127.0.0.1:9999"],
-        capture_output=True,
-    )
-    if result.returncode == 0:
-        ts_hostname = tailscale_hostname()
+    # Tailscale serve for Dozzle — runs on Mini
+    console.print("\n[cyan]Configuring Tailscale serve for Dozzle on Mini...[/cyan]")
+    rc = remote_run("tailscale serve --bg http://127.0.0.1:9999 2>/dev/null").returncode
+    if rc == 0:
+        ts_hostname = remote_output("tailscale status --json | python3 -c \"import sys,json; print(json.load(sys.stdin).get('Self',{}).get('HostName',''))\"")
         console.print(f"[green]Dozzle accessible at: https://{ts_hostname}:9999[/green]")
         state["data"]["dozzle_ts_url"] = f"https://{ts_hostname}:9999"
     else:
@@ -1275,16 +1573,15 @@ def step_pin_images(state: dict) -> None:
         "[dim]This may take several minutes.[/dim]"
     )
 
-    if not run_ok(["docker", "info"]):
-        console.print("[yellow]Docker not running — skipping image pinning.[/yellow]")
+    if not remote_ok("docker info 2>/dev/null"):
+        console.print("[yellow]Docker not running on Mini — skipping image pinning.[/yellow]")
         mark_complete(state, 12)
         return
 
-    # Extract image references from docker-compose.yml (skip 'build:' services)
+    # Extract image references from local docker-compose.yml
     compose_content = DOCKER_COMPOSE.read_text()
     image_pattern = re.compile(r"^\s+image:\s+(.+?)(?:@sha256:[0-9a-f]+)?\s*$", re.MULTILINE)
     image_refs = [m.group(1).strip() for m in image_pattern.finditer(compose_content)]
-    # Filter out placeholder digests (abc123...) or images with build context
     real_images = [img for img in image_refs if img and not img.startswith("#")]
 
     if not real_images:
@@ -1302,48 +1599,79 @@ def step_pin_images(state: dict) -> None:
     ) as progress:
         task = progress.add_task("Pinning images...", total=len(real_images))
         for image in real_images:
-            progress.update(task, description=f"Pinning {image.split('/')[-1].split('@')[0][:30]}")
-            digest = get_image_digest(image)
+            base_image = image.split("@")[0]
+            progress.update(task, description=f"Pinning {base_image.split('/')[-1][:30]}")
+            # Pull and inspect on Mini
+            pull_ok = remote_ok(f"docker pull {shlex.quote(image)} 2>&1")
+            if pull_ok:
+                digest_ref = remote_output(
+                    f"docker inspect --format='{{{{index .RepoDigests 0}}}}' {shlex.quote(base_image)} 2>/dev/null"
+                )
+                digest = digest_ref.split("@", 1)[1] if "@" in digest_ref else ""
+            else:
+                digest = ""
+
             if digest:
                 pin_docker_compose_image(DOCKER_COMPOSE, image, digest)
-                console.print(f"  [green]✓[/green] {image.split('/')[-1]}: {digest[:20]}...")
+                console.print(f"  [green]✓[/green] {base_image.split('/')[-1]}: {digest[:20]}...")
             else:
                 console.print(f"  [yellow]✗[/yellow] Could not pin {image} — skipping")
             progress.advance(task)
 
-    console.print(f"[green]docker-compose.yml updated with pinned digests.[/green]")
+    # Rsync updated docker-compose.yml to Mini
+    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    remote_upload(DOCKER_COMPOSE, f"{install_dir}/docker-compose.yml")
+    console.print("[green]docker-compose.yml pinned and synced to Mini.[/green]")
     mark_complete(state, 12)
 
 
 def step_macos_defaults(state: dict) -> None:
-    """Step 13: macOS defaults."""
+    """Step 13: macOS user-level defaults on Mini (non-interactive subset).
+
+    bootstrap.sh already handled the sudo-required settings (pmset, firewall,
+    hostname, timezone). Here we apply the user-level NSGlobalDomain / app
+    defaults that don't require sudo and don't need interactive input.
+    """
     console.rule("[bold]Step 13: macOS Server Defaults[/bold]")
 
-    defaults_script = PROJECT_DIR / "macos" / "defaults.sh"
-    if not defaults_script.exists():
-        console.print("[yellow]macos/defaults.sh not found — skipping.[/yellow]")
-        mark_complete(state, 13)
-        return
-
     console.print(
-        "This will apply macOS server defaults:\n"
-        "  • Disable sleep and screensaver\n"
-        "  • Enable SSH, Remote Login\n"
-        "  • Set automatic login\n"
-        "  • Configure hostname and timezone\n\n"
-        "[dim]sudo is required. Review macos/defaults.sh before proceeding.[/dim]"
+        "Applying user-level macOS defaults on Mini:\n"
+        "  • App Nap off, animations off, window state restoration off\n"
+        "  • Crash reporter dialogs silent\n"
+        "  • Notification Centre disabled\n"
+        "  • Fast key repeat\n\n"
+        "[dim](System-level settings were applied in bootstrap.sh)[/dim]"
     )
 
-    if not confirm("Apply macOS server defaults?", default=True):
-        console.print("[dim]Skipped — you can run macos/defaults.sh manually later.[/dim]")
+    if not confirm("Apply macOS defaults on Mini?", default=True):
+        console.print("[dim]Skipped.[/dim]")
         mark_complete(state, 13)
         return
 
-    result = subprocess.run(["bash", str(defaults_script)])
-    if result.returncode == 0:
-        console.print("[green]macOS defaults applied.[/green]")
+    headless_defaults = textwrap.dedent("""\
+        defaults write NSGlobalDomain NSAppSleepDisabled                -bool true
+        defaults write NSGlobalDomain NSQuitAlwaysKeepsWindows          -bool false
+        defaults write NSGlobalDomain NSDisableAutomaticTermination      -bool true
+        defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false
+        defaults write NSGlobalDomain NSScrollAnimationEnabled           -bool false
+        defaults write NSGlobalDomain KeyRepeat                          -int 1
+        defaults write NSGlobalDomain InitialKeyRepeat                   -int 10
+        defaults write NSGlobalDomain ApplePressAndHoldEnabled           -bool false
+        defaults write com.apple.screensaver idleTime                    0
+        defaults write com.apple.finder DisableAllAnimations             -bool true
+        defaults write com.apple.CrashReporter DialogType               none
+        defaults write com.apple.SubmitDiagInfo AutoSubmit               -bool false 2>/dev/null || true
+        defaults write com.apple.Siri SiriEnabled                        -bool false 2>/dev/null || true
+        defaults write com.apple.Siri StatusMenuVisible                  -bool false 2>/dev/null || true
+        launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2>/dev/null || true
+    """)
+
+    remote_write_file("/tmp/od-defaults.sh", headless_defaults)
+    rc = remote_run("bash /tmp/od-defaults.sh").returncode
+    if rc == 0:
+        console.print("[green]macOS defaults applied on Mini.[/green]")
     else:
-        console.print("[yellow]defaults.sh exited with errors — check output above.[/yellow]")
+        console.print("[yellow]Some defaults commands returned errors (may be non-fatal).[/yellow]")
 
     mark_complete(state, 13)
 
@@ -1365,77 +1693,154 @@ def step_dotfiles(state: dict) -> None:
         "nvim": Path.home() / ".config" / "nvim",
     }
 
-    available = {k: v for k, v in DOTFILE_MAP.items() if (dotfiles_dir / k).exists()}
+    # Remote paths map: src name → destination on Mini
+    DOTFILE_REMOTE_MAP = {
+        ".zshrc":    "~/.zshrc",
+        ".zprofile": "~/.zprofile",
+        ".tmux.conf":"~/.tmux.conf",
+        "nvim":      "~/.config/nvim",
+    }
+
+    available = {k: v for k, v in DOTFILE_REMOTE_MAP.items() if (dotfiles_dir / k).exists()}
     if not available:
         console.print("[dim]No dotfiles found to install.[/dim]")
         mark_complete(state, 14)
         return
 
-    console.print("Available dotfiles:")
+    console.print("Dotfiles to install on Mini:")
     for src_name, dest in available.items():
-        exists = "[yellow](exists — will back up)[/yellow]" if dest.exists() else "[dim](new)[/dim]"
-        console.print(f"  {src_name} → {dest}  {exists}")
+        console.print(f"  {src_name} → {MINI_FQDN}:{dest}")
 
-    if not confirm("\nInstall OpenDeclawed dotfiles?", default=True):
+    if not confirm("\nInstall dotfiles on Mini?", default=True):
         console.print("[dim]Skipped.[/dim]")
         mark_complete(state, 14)
         return
 
-    for src_name, dest in available.items():
+    for src_name, remote_dest in available.items():
         src = dotfiles_dir / src_name
-        # Back up existing
-        if dest.exists() or dest.is_symlink():
-            bak = Path(str(dest) + ".bak")
-            dest.rename(bak)
-            console.print(f"  [dim]Backed up {dest.name} → {bak.name}[/dim]")
-        # Create parent dirs if needed
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        # Symlink
-        dest.symlink_to(src)
-        console.print(f"  [green]✓[/green] {src_name} → {dest}")
+        # Back up existing on Mini
+        remote_run(
+            f"[ -e {shlex.quote(remote_dest)} ] && "
+            f"mv {shlex.quote(remote_dest)} {shlex.quote(remote_dest + '.bak')} 2>/dev/null || true"
+        )
+        # Ensure parent dir
+        parent = remote_dest.rsplit("/", 1)[0] if "/" in remote_dest else "~"
+        remote_run(f"mkdir -p {shlex.quote(parent)}")
+        # Upload
+        remote_upload(src, remote_dest)
+        console.print(f"  [green]✓[/green] {src_name} → Mini:{remote_dest}")
 
     mark_complete(state, 14)
 
 
 def step_start_stack(state: dict) -> None:
-    """Step 15: Start the stack."""
+    """Step 15: Start the stack on Mini."""
     console.rule("[bold]Step 15: Start the Stack[/bold]")
 
-    install_dir = state["data"].get("opendeclawed_dir", str(PROJECT_DIR))
-    scripts_dir = Path(install_dir) / "scripts"
+    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    scripts_dir = f"{install_dir}/scripts"
 
-    # Install launchd agents
-    install_launchd = scripts_dir / "install-launchd.sh"
-    if install_launchd.exists():
-        console.print("[cyan]Installing launchd agents...[/cyan]")
-        result = subprocess.run(["bash", str(install_launchd)])
-        if result.returncode != 0:
-            console.print("[yellow]launchd install returned non-zero — check output above.[/yellow]")
-        else:
-            console.print("[green]launchd agents installed.[/green]")
+    # Pre-create ~/.opendeclawed/state on the Mini for the openclaw-gateway
+    # nested mount. docker-compose mounts ~/.opendeclawed read-only at
+    # /home/node/.opendeclawed, then mounts the openclaw-data volume on top
+    # at .../state. Docker cannot create state/ inside a read-only parent
+    # at runtime — it must already exist on the host. Defence in depth:
+    # scripts/start.sh also does this.
+    remote_run("mkdir -p ~/.opendeclawed/state")
+
+    # Install PromptGuard-86M on Mini for injection pre-filtering
+    console.print("[cyan]Installing prompt injection guard (PromptGuard-86M)...[/cyan]")
+    console.print("[dim]Meta's 86M BERT model for injection detection (~330MB, one-time download)[/dim]")
+    guard_rc = remote_run(
+        f"cd {install_dir} && "
+        f"uv pip install 'transformers>=4.40.0' 'torch>=2.2.0' 2>&1 | tail -5"
+    ).returncode
+    if guard_rc == 0:
+        console.print("[green]PromptGuard dependencies installed.[/green]")
+        console.print("[dim]Model will download (~330MB) on first guard.py invocation.[/dim]")
     else:
-        console.print("[yellow]install-launchd.sh not found — skipping.[/yellow]")
+        console.print("[yellow]Guard install failed — injection screening will warn and fail-open.[/yellow]")
+        console.print("[dim]Retry manually: uv pip install transformers torch[/dim]")
 
-    # Start the stack
-    start_script = scripts_dir / "start.sh"
-    if start_script.exists():
-        console.print("\n[cyan]Starting OpenDeclawed stack...[/cyan]")
-        console.print("[dim]This may take a minute as containers pull/start.[/dim]\n")
-        result = subprocess.run(["bash", str(start_script)])
-        if result.returncode != 0:
-            console.print("[yellow]start.sh exited with errors — check output above.[/yellow]")
+    # Install launchd agents on Mini
+    console.print("[cyan]Installing launchd agents on Mini...[/cyan]")
+    rc = remote_run(
+        f"[ -f {scripts_dir}/install-launchd.sh ] && "
+        f"bash {scripts_dir}/install-launchd.sh || echo 'install-launchd.sh not found'"
+    ).returncode
+    if rc != 0:
+        console.print("[yellow]launchd install returned non-zero — check output above.[/yellow]")
     else:
-        console.print("[yellow]start.sh not found — skipping stack start.[/yellow]")
+        console.print("[green]launchd agents installed.[/green]")
 
-    # Run health check
-    health_script = scripts_dir / "health-check.sh"
-    if health_script.exists():
-        console.print("\n[cyan]Running health check...[/cyan]\n")
-        result = subprocess.run(["bash", str(health_script)])
-        if result.returncode == 0:
-            console.print("\n[green]Health check passed.[/green]")
+    # Start the stack in a tmux window (may take several minutes on first run)
+    console.print("\n[cyan]Starting OpenDeclawed stack on Mini...[/cyan]")
+    console.print("[dim]Running in tmux — first run pulls container images.[/dim]\n")
+    rc = tmux_run_job("stack-start", f"bash {scripts_dir}/start.sh")
+    if rc != 0:
+        console.print(f"[yellow]start.sh exited with code {rc} — check output above.[/yellow]")
+    else:
+        console.print("[green]Stack started.[/green]")
+
+    # Health check (fast, direct SSH)
+    console.print("\n[cyan]Running health check...[/cyan]")
+    rc = remote_run(f"bash {scripts_dir}/health-check.sh").returncode
+    if rc == 0:
+        console.print("[green]Health check passed.[/green]")
+    else:
+        console.print("[yellow]Some health checks failed — wait a moment and re-run the wizard to retry.[/yellow]")
+
+    # ── Telegram handshake ────────────────────────────────────────────────────
+    # The bot cannot send the user messages until the user has sent it at least
+    # one message. Poll getUpdates to confirm the handshake happened.
+    tg_token = get_secret("TELEGRAM_BOT_TOKEN")
+    bot_username = state["data"].get("telegram_bot_username", "your_bot")
+    if tg_token:
+        console.print(
+            Panel(
+                f"Your bot is running. To complete Telegram setup:\n\n"
+                f"  1. Open Telegram → find [bold]@{bot_username}[/bold]\n"
+                f"     (browser will open)\n"
+                f"  2. Send the bot any message or [bold]/start[/bold]\n\n"
+                f"This authorises the bot to send you messages (Telegram requirement).\n"
+                f"The wizard will wait up to 90 seconds for confirmation.",
+                title="Telegram Handshake",
+                border_style="yellow",
+            )
+        )
+        open_browser(f"https://t.me/{bot_username}")
+
+        confirmed = False
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("Waiting for Telegram handshake..."),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            progress.add_task("wait", total=None)
+            for _ in range(45):  # 45 × 2s = 90s
+                try:
+                    resp = httpx.get(
+                        f"https://api.telegram.org/bot{tg_token}/getUpdates",
+                        params={"limit": 5, "timeout": 1},
+                        timeout=5,
+                    )
+                    data = resp.json()
+                    if data.get("ok") and data.get("result"):
+                        confirmed = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(2)
+
+        if confirmed:
+            console.print("[green]Telegram handshake confirmed — bot can now message you.[/green]")
         else:
-            console.print("\n[yellow]Some health checks failed — see above. You may need to wait a minute and re-run.[/yellow]")
+            console.print(
+                "[yellow]No Telegram message received yet — you can send /start to the bot later.[/yellow]"
+            )
+    else:
+        console.print("[dim]Telegram token not in Keychain — skipping handshake.[/dim]")
 
     mark_complete(state, 15)
 
@@ -1444,44 +1849,39 @@ def step_backup(state: dict) -> None:
     """Step 16: Restic backup setup."""
     console.rule("[bold]Step 16: Backup Setup[/bold]")
 
-    install_dir = state["data"].get("opendeclawed_dir", str(PROJECT_DIR))
+    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
 
-    # Detect external volumes
-    external_vols = detect_external_volumes()
+    # Detect external volumes on Mini
+    console.print("[dim]Detecting external volumes on Mini...[/dim]")
+    vols_raw = remote_output(
+        "ls /Volumes/ 2>/dev/null | grep -vE '^(Macintosh HD|Preboot|VM|Data|Recovery|Update|\\.)'  || true"
+    )
+    external_vols = [v.strip() for v in vols_raw.splitlines() if v.strip()]
     backup_dest: str | None = None
 
     if external_vols:
-        console.print("External volumes detected:")
+        console.print("External volumes on Mini:")
         for i, vol in enumerate(external_vols):
-            try:
-                usage = shutil.disk_usage(vol)
-                free_gib = usage.free // 1073741824
-                total_gib = usage.total // 1073741824
-                console.print(f"  [{i}] {vol} — {free_gib} GiB free / {total_gib} GiB total")
-            except Exception:
-                console.print(f"  [{i}] {vol}")
+            size_info = remote_output(f"df -k /Volumes/{shlex.quote(vol)} 2>/dev/null | tail -1 | awk '{{print $4\" KiB free of \"$2\" KiB\"}}'")
+            console.print(f"  [{i}] /Volumes/{vol}  {size_info}")
 
         vol_choice = prompt("Use which volume for backups? (number, or Enter to skip)", default="")
         if vol_choice.isdigit() and int(vol_choice) < len(external_vols):
-            chosen_vol = external_vols[int(vol_choice)]
-            backup_dest = str(chosen_vol / "backups" / "opendeclawed")
+            chosen = external_vols[int(vol_choice)]
+            backup_dest = f"/Volumes/{chosen}/backups/opendeclawed"
             state["data"]["backup_dest"] = backup_dest
             write_config("BACKUP_DEST", backup_dest)
             console.print(f"[green]Backup destination: {backup_dest}[/green]")
         else:
             console.print("[dim]Skipping external volume backup.[/dim]")
     else:
-        console.print("[dim]No external volumes detected.[/dim]")
+        console.print("[dim]No external volumes detected on Mini.[/dim]")
         custom_dest = prompt(
-            "Backup destination path (or Enter to skip)",
-            default=str(Path.home() / "opendeclawed-backup"),
+            "Backup destination path on Mini (or Enter to skip)",
+            default="~/opendeclawed-backup",
         )
-        if custom_dest.strip() and custom_dest != str(Path.home() / "opendeclawed-backup"):
+        if custom_dest.strip():
             backup_dest = custom_dest.strip()
-        elif confirm("Use default backup path?", default=True):
-            backup_dest = str(Path.home() / "opendeclawed-backup")
-
-        if backup_dest:
             state["data"]["backup_dest"] = backup_dest
             write_config("BACKUP_DEST", backup_dest)
 
@@ -1490,196 +1890,142 @@ def step_backup(state: dict) -> None:
         mark_complete(state, 16)
         return
 
-    if not shutil.which("restic"):
-        console.print("[yellow]restic not found. Install: brew install restic[/yellow]")
+    if not remote_ok("which restic"):
+        console.print("[yellow]restic not found on Mini (should have been installed by Brewfile).[/yellow]")
         mark_complete(state, 16)
         return
 
-    # Generate and store restic password
+    # Generate password on MacBook, store in both Keychains
     existing_restic_pw = get_secret("RESTIC_PASSWORD")
     if existing_restic_pw:
-        console.print("[dim]restic password already in Keychain — reusing.[/dim]")
+        console.print("[dim]restic password already in MacBook Keychain — reusing.[/dim]")
         restic_password = existing_restic_pw
     else:
         restic_password = run_output(["openssl", "rand", "-hex", "32"])
         store_secret("RESTIC_PASSWORD", restic_password)
-        console.print("[green]Restic password stored in Keychain.[/green]")
+        console.print("[green]Restic password generated and stored in MacBook Keychain.[/green]")
 
-    # Init repo
-    Path(backup_dest).mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["RESTIC_PASSWORD"] = restic_password
-    env["RESTIC_REPOSITORY"] = backup_dest
+    store_remote_secret("RESTIC_PASSWORD", restic_password)
 
-    init_result = subprocess.run(
-        ["restic", "init"],
-        env=env,
-        capture_output=True,
-        text=True,
+    # Init repo on Mini
+    remote_run(f"mkdir -p {shlex.quote(backup_dest)}")
+    init_out = remote_output(
+        f"RESTIC_PASSWORD={shlex.quote(restic_password)} "
+        f"RESTIC_REPOSITORY={shlex.quote(backup_dest)} "
+        f"restic init 2>&1 || true"
     )
-    if init_result.returncode == 0:
-        console.print("[green]Restic repository initialised.[/green]")
-    elif "already exists" in (init_result.stdout + init_result.stderr).lower():
-        console.print("[dim]Restic repository already exists — reusing.[/dim]")
+    if "successfully initialized" in init_out.lower():
+        console.print("[green]Restic repository initialised on Mini.[/green]")
+    elif "already exists" in init_out.lower():
+        console.print("[dim]Restic repository already exists on Mini — reusing.[/dim]")
     else:
-        console.print(f"[yellow]restic init: {init_result.stderr.strip()}[/yellow]")
+        console.print(f"[yellow]restic init output: {init_out[:200]}[/yellow]")
 
-    # Run first backup
-    backup_script = Path(install_dir) / "scripts" / "backup.sh"
-    if backup_script.exists():
-        console.print("[cyan]Running first backup...[/cyan]")
-        result = subprocess.run(
-            ["bash", str(backup_script)],
-            env={**os.environ, "BACKUP_DEST": backup_dest},
-        )
-        if result.returncode == 0:
-            console.print("[green]First backup complete.[/green]")
-        else:
-            console.print("[yellow]Backup returned non-zero — check output above.[/yellow]")
+    # Pin the alpine image digest used by backup.sh for Docker volume backups.
+    # This closes the supply-chain risk of a poisoned alpine:3.21 tag.
+    console.print("  Pinning alpine:3.21 digest for backup container...")
+    alpine_digest = remote_output(
+        "docker pull alpine:3.21 -q 2>/dev/null; "
+        "docker inspect --format '{{index .RepoDigests 0}}' alpine:3.21 2>/dev/null || true"
+    )
+    if alpine_digest and "@sha256:" in alpine_digest:
+        write_config("ALPINE_BACKUP_IMAGE", alpine_digest)
+        console.print(f"  [green]alpine pinned: {alpine_digest[:60]}...[/green]")
+    else:
+        console.print("  [yellow]Could not pin alpine digest — backup.sh will use tag with warning.[/yellow]")
+
+    # First backup in tmux
+    console.print("[cyan]Running first backup on Mini...[/cyan]")
+    rc = tmux_run_job(
+        "restic-backup",
+        f"bash {install_dir}/scripts/backup.sh",
+    )
+    if rc == 0:
+        console.print("[green]First backup complete.[/green]")
+    else:
+        console.print(f"[yellow]Backup exited with code {rc} — check output above.[/yellow]")
 
     state["data"]["backup_configured"] = True
     mark_complete(state, 16)
 
 
 def step_harden_ssh(state: dict) -> None:
-    """Step 17: Harden SSH — disable password auth, require key-based login."""
+    """Step 17: Harden SSH on Mini.
+
+    install.sh already created the key (~/.ssh/opendeclawed) and deposited it.
+    This step writes the hardened sshd config remotely and disables password auth.
+    """
     console.rule("[bold]Step 17: SSH Hardening[/bold]")
 
-    BOOTSTRAP_CONF = Path("/etc/ssh/sshd_config.d/100-opendeclawed-bootstrap.conf")
-    HARDENED_CONF  = Path("/etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf")
-    current_user   = os.environ.get("USER", subprocess.check_output(["id", "-un"]).decode().strip())
+    BOOTSTRAP_CONF = "/etc/ssh/sshd_config.d/100-opendeclawed-bootstrap.conf"
+    HARDENED_CONF  = "/etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf"
 
-    if not BOOTSTRAP_CONF.exists() and not HARDENED_CONF.exists():
-        console.print(
-            "[dim]Bootstrap SSH config not found — skipping (SSH was not set up via bootstrap.sh).[/dim]"
-        )
-        _print_ssh_client_config(current_user)
+    # Check if already hardened
+    if remote_ok(f"test -f {HARDENED_CONF}"):
+        console.print("[dim]SSH already hardened on Mini — skipping.[/dim]")
         mark_complete(state, 17)
         return
 
-    if HARDENED_CONF.exists():
-        console.print("[dim]SSH already hardened — skipping.[/dim]")
-        _print_ssh_client_config(current_user)
+    if not remote_ok(f"test -f {BOOTSTRAP_CONF}"):
+        console.print("[yellow]Bootstrap SSH config not found on Mini — skipping.[/yellow]")
         mark_complete(state, 17)
         return
 
-    lan_ip = local_ip() or "<mac-mini-lan-ip>"
+    # Verify key auth still works (it must — we're talking to Mini right now)
+    console.print("[dim]Key auth confirmed (current connection is key-based).[/dim]")
 
-    # ── Step A: create a dedicated SSH key on the MacBook ────────────────────
     console.print(Panel(
-        "[bold]Open a new terminal on your MacBook[/bold] and run:\n\n"
-        "[cyan]ssh-keygen -t ed25519 -a 100 \\\n"
-        f'    -C "opendeclawed@$(hostname)" \\\n'
-        "    -f ~/.ssh/opendeclawed[/cyan]\n\n"
-        "When prompted for a passphrase, [bold]choose a strong one[/bold] — this key\n"
-        "will be the only way in once password auth is disabled.\n\n"
-        "Key details:\n"
-        "  [dim]-t ed25519[/dim]   Ed25519 — compact, fast, PQC-hybrid compatible\n"
-        "  [dim]-a 100[/dim]       100 KDF rounds (vs default 16) — hardens passphrase against brute-force\n"
-        "  [dim]-f ~/.ssh/opendeclawed[/dim]   Dedicated key, not mixed with id_ed25519\n\n"
-        "The SSH session will negotiate [bold]ML-KEM-768 + X25519[/bold] (NIST PQC hybrid)\n"
-        "for key exchange — quantum-resistant even if the classical part is broken.",
-        title="1 of 3 — Create SSH Key (MacBook)",
-        border_style="yellow",
-    ))
-    input("Press Enter once the key is created (you should see ~/.ssh/opendeclawed.pub): ")
-
-    # ── Step B: copy the public key to the Mini ───────────────────────────────
-    console.print(Panel(
-        "[bold]Still in the MacBook terminal:[/bold]\n\n"
-        "[cyan]ssh-copy-id -i ~/.ssh/opendeclawed.pub "
-        f"{current_user}@{lan_ip}[/cyan]\n\n"
-        "Enter your Mac Mini password when prompted.\n"
-        "This appends your public key to ~/.ssh/authorized_keys on this machine.",
-        title="2 of 3 — Authorise Key (MacBook → Mini)",
-        border_style="yellow",
-    ))
-
-    auth_keys = Path.home() / ".ssh" / "authorized_keys"
-    input("Press Enter once ssh-copy-id has run: ")
-    if not (auth_keys.exists() and auth_keys.stat().st_size > 0):
-        console.print("[yellow]No authorized_keys found yet — check that ssh-copy-id succeeded.[/yellow]")
-        console.print(f"Expected: {auth_keys}")
-        ans2 = Prompt.ask("Continue anyway?", choices=["y", "n"], default="n")
-        if ans2.lower() != "y":
-            console.print("[yellow]SSH hardening skipped. Re-run the wizard to retry.[/yellow]")
-            _print_ssh_client_config(current_user)
-            mark_complete(state, 17)
-            return
-
-    console.print("[green]authorized_keys present.[/green]")
-
-    # ── Step C: harden sshd ───────────────────────────────────────────────────
-    console.print(Panel(
-        "Disabling password auth and applying crypto hardening to sshd.\n\n"
+        "Disabling password auth and applying PQC-hybrid sshd config on Mini.\n\n"
         "KEX preference:\n"
-        "  [dim]mlkem768x25519-sha256[/dim]            NIST ML-KEM-768 hybrid (preferred)\n"
-        "  [dim]sntrup761x25519-sha512@openssh.com[/dim]  NTRU Prime hybrid (fallback)\n"
-        "  [dim]curve25519-sha256[/dim]                 X25519 classical (last resort)\n\n"
-        "Authentication: ed25519 only. ECDSA, RSA, and DSA host key types disabled.",
-        title="3 of 3 — Harden sshd (this machine)",
+        "  [dim]mlkem768x25519-sha256[/dim]              NIST ML-KEM-768 + X25519 (preferred)\n"
+        "  [dim]sntrup761x25519-sha512@openssh.com[/dim]  NTRU Prime + X25519 (fallback)\n"
+        "  [dim]curve25519-sha256[/dim]                  X25519 classical (last resort)\n\n"
+        "Authentication: ed25519 keys only. Password auth disabled.",
+        title="Harden sshd on Mini",
         border_style="yellow",
     ))
 
-    ans = Prompt.ask("Apply hardened sshd config?", choices=["y", "n"], default="y")
-    if ans.lower() != "y":
-        console.print("[yellow]Skipped. Remember to harden SSH manually before exposing to the internet.[/yellow]")
-        _print_ssh_client_config(current_user)
+    if not confirm("Apply hardened sshd config to Mini?", default=True):
+        console.print("[yellow]Skipped. Harden manually before exposing Mini to the internet.[/yellow]")
         mark_complete(state, 17)
         return
 
-    hardened_content = (
-        "# OpenDeclawed — hardened sshd config\n"
-        "# Replaces 100-opendeclawed-bootstrap.conf (temporary password auth)\n"
-        "#\n"
-        "# Auth\n"
-        "PasswordAuthentication no\n"
-        "KbdInteractiveAuthentication no\n"
-        "PermitRootLogin no\n"
-        f"AllowUsers {current_user}\n"
-        "PubkeyAuthentication yes\n"
-        "PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com\n"
-        "#\n"
-        "# Key exchange — prefer NIST ML-KEM-768 hybrid, fall back to NTRU Prime hybrid\n"
-        "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org\n"
-        "#\n"
-        "# Ciphers and MACs — AEAD only, ETM MACs only\n"
-        "Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com\n"
-        "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com\n"
-        "#\n"
-        "# Host key types advertised — ed25519 only\n"
-        "HostKeyAlgorithms ssh-ed25519\n"
+    current_user = remote_output("id -un")
+
+    hardened_content = textwrap.dedent(f"""\
+        # OpenDeclawed — hardened sshd config
+        # Replaces 100-opendeclawed-bootstrap.conf (temporary password auth)
+        #
+        # Auth
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PermitRootLogin no
+        AllowUsers {current_user}
+        PubkeyAuthentication yes
+        PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com
+        #
+        # Key exchange — prefer NIST ML-KEM-768 hybrid, fall back to NTRU Prime hybrid
+        KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org
+        #
+        # Ciphers and MACs — AEAD only, ETM MACs only
+        Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
+        MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com
+        #
+        # Host key types advertised — ed25519 only
+        HostKeyAlgorithms ssh-ed25519
+    """)
+
+    with console.status("Writing hardened sshd config on Mini..."):
+        remote_write_file(HARDENED_CONF, hardened_content, sudo=True)
+        remote_run(f"sudo chmod 644 {HARDENED_CONF}")
+        remote_run(f"sudo rm -f {BOOTSTRAP_CONF}")
+        remote_run("sudo launchctl kickstart -k system/com.openssh.sshd 2>/dev/null || true")
+
+    console.print("[green]SSH hardened on Mini — password auth disabled.[/green]")
+    console.print(
+        f"[dim]Connect with: ssh -i {SSH_KEY_PATH} {MINI_USER}@{MINI_FQDN}[/dim]\n"
+        f"[dim]Or via alias: ssh {os.environ.get('OPENDECLAWED_MINI_HOST', 'claw-ts')}[/dim]"
     )
-
-    with console.status("Writing hardened sshd config..."):
-        try:
-            result = subprocess.run(
-                ["sudo", "tee", str(HARDENED_CONF)],
-                input=hardened_content.encode(),
-                capture_output=True,
-                check=True,
-            )
-            subprocess.run(["sudo", "chmod", "644", str(HARDENED_CONF)], check=True)
-
-            # Remove the bootstrap config
-            if BOOTSTRAP_CONF.exists():
-                subprocess.run(["sudo", "rm", "-f", str(BOOTSTRAP_CONF)], check=True)
-
-            # Reload sshd
-            subprocess.run(
-                ["sudo", "launchctl", "kickstart", "-k", "system/com.openssh.sshd"],
-                capture_output=True,
-            )
-        except subprocess.CalledProcessError as exc:
-            console.print(f"[red]Failed to write hardened sshd config: {exc}[/red]")
-            console.print("[yellow]SSH hardening skipped — do it manually.[/yellow]")
-            mark_complete(state, 17)
-            return
-
-    console.print("[green]SSH hardened — password auth disabled, key-only required.[/green]")
-    console.print("[dim]Verify your key works before closing this session.[/dim]")
-
-    _print_ssh_client_config(current_user)
     mark_complete(state, 17)
 
 
@@ -1742,6 +2088,210 @@ def _print_ssh_client_config(current_user: str) -> None:
     ))
 
 
+def step_blog_setup(state: dict) -> None:
+    """Step 20 — Blog Setup: Ghost CMS via Cloudflare Tunnel. Optional — skippable."""
+    console.rule("[bold]Step 20 — Blog Setup (optional)[/bold]")
+
+    domain = state["data"].get("domain", "")
+    blog_domain = f"blog.{domain}"
+    agent_name = state["data"].get("agent_name", "Declawed")
+    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+
+    console.print(
+        Panel(
+            f"[bold]Set up your public blog at https://{blog_domain}[/bold]\n\n"
+            "This will:\n"
+            f"  1. Authenticate cloudflared using your Cloudflare API token\n"
+            f"     (requires Account:Tunnel:Edit in addition to Zone:Read + DNS:Edit)\n"
+            f"  2. Create a Cloudflare Tunnel and CNAME for blog.{domain}\n"
+            "  3. Deploy Ghost CMS in Docker\n"
+            "  4. Configure daily automated posting\n\n"
+            "[dim]Uses your existing Cloudflare API token — no browser login required.[/dim]",
+            title="Blog Setup",
+            border_style="blue",
+        )
+    )
+
+    if not Confirm.ask("Set up blog now?", default=False):
+        console.print("[dim]Skipping blog setup. Run wizard step again later to add it.[/dim]")
+        mark_complete(state, 20)
+        return
+
+    # ── Step 1: Load CF API token ────────────────────────────────────────────
+    # IMPORTANT: `cloudflared tunnel {list,create,delete}` requires a cert.pem
+    # from browser OAuth (`cloudflared tunnel login`) and CANNOT be driven by
+    # CLOUDFLARE_API_TOKEN. We therefore manage tunnels entirely via the CF
+    # REST API and use `cloudflared tunnel run --token ...` in the Docker
+    # container as the runner — that path only needs the tunnel-specific
+    # token, no cert.pem, no browser.
+    #
+    # Token permissions required:
+    #   - Zone:Read + Zone:DNS:Edit  (for CNAME)
+    #   - Account:Cloudflare Tunnel:Edit  (for tunnel CRUD)
+    cf_token = get_secret("CLOUDFLARE_TOKEN")
+    if not cf_token:
+        console.print("[red]No Cloudflare API token found (CLOUDFLARE_TOKEN).[/red]")
+        console.print("[dim]Complete step 6 (Domain Setup) first, or re-run it.[/dim]")
+        return
+
+    cf_api = "https://api.cloudflare.com/client/v4"
+    cf_headers = {
+        "Authorization": f"Bearer {cf_token}",
+        "Content-Type": "application/json",
+    }
+
+    def cf_call(method: str, path: str, body: dict | None = None) -> dict:
+        """Call the CF REST API. Returns parsed JSON or raises on transport error."""
+        resp = httpx.request(
+            method,
+            f"{cf_api}{path}",
+            headers=cf_headers,
+            json=body,
+            timeout=15.0,
+        )
+        try:
+            return resp.json()
+        except Exception:
+            return {"success": False, "errors": [{"message": f"HTTP {resp.status_code}: {resp.text[:200]}"}]}
+
+    # ── Step 2: Zone lookup + account_id auto-discovery ──────────────────────
+    console.print("  Looking up Cloudflare zone...")
+    zone_resp = cf_call("GET", f"/zones?name={domain}")
+    if not zone_resp.get("success") or not zone_resp.get("result"):
+        console.print(f"[red]Zone lookup failed for {domain}[/red]")
+        console.print(f"[dim]{zone_resp.get('errors')}[/dim]")
+        return
+    zone_id = zone_resp["result"][0]["id"]
+    account_id = zone_resp["result"][0]["account"]["id"]
+    console.print(f"  [green]Zone {zone_id[:16]}... / Account {account_id[:16]}...[/green]")
+
+    # ── Step 3: Create (or reuse) the tunnel via REST API ────────────────────
+    # config_src=cloudflare → "remotely managed" tunnel (ingress config
+    # served from Cloudflare's side; no tunnel config file needed in-container).
+    tunnel_name = "opendeclawed-blog"
+    console.print(f"  Creating tunnel '{tunnel_name}'...")
+
+    # Idempotency: check if a tunnel with this name already exists
+    existing = cf_call("GET", f"/accounts/{account_id}/cfd_tunnel?name={tunnel_name}&is_deleted=false")
+    tunnel_id = ""
+    if existing.get("success") and existing.get("result"):
+        tunnel_id = existing["result"][0]["id"]
+        console.print(f"  [yellow]Tunnel already exists: {tunnel_id[:8]}...[/yellow]")
+    else:
+        tunnel_secret = base64.b64encode(secrets.token_bytes(32)).decode()
+        create_resp = cf_call("POST", f"/accounts/{account_id}/cfd_tunnel", {
+            "name": tunnel_name,
+            "tunnel_secret": tunnel_secret,
+            "config_src": "cloudflare",
+        })
+        if not create_resp.get("success"):
+            console.print(f"[red]Tunnel create failed: {create_resp.get('errors')}[/red]")
+            return
+        tunnel_id = create_resp["result"]["id"]
+        console.print(f"  [green]Tunnel created: {tunnel_id[:8]}...[/green]")
+
+    # ── Step 4: Push ingress config (hostname → origin container) ────────────
+    console.print("  Pushing ingress config...")
+    ingress_resp = cf_call(
+        "PUT",
+        f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations",
+        {
+            "config": {
+                "ingress": [
+                    {"hostname": blog_domain, "service": "http://ghost:2368"},
+                    {"service": "http_status:404"},
+                ],
+            },
+        },
+    )
+    if not ingress_resp.get("success"):
+        console.print(f"[red]Ingress push failed: {ingress_resp.get('errors')}[/red]")
+        return
+    console.print(f"  [green]Ingress: {blog_domain} → http://ghost:2368[/green]")
+
+    # ── Step 5: Retrieve runtime token ───────────────────────────────────────
+    token_resp = cf_call("GET", f"/accounts/{account_id}/cfd_tunnel/{tunnel_id}/token")
+    if not token_resp.get("success") or not token_resp.get("result"):
+        console.print(f"[red]Could not retrieve tunnel runtime token: {token_resp.get('errors')}[/red]")
+        return
+    tunnel_token = token_resp["result"]
+    store_secret("CLOUDFLARE_TUNNEL_TOKEN", tunnel_token)
+    store_remote_secret("CLOUDFLARE_TUNNEL_TOKEN", tunnel_token)
+    console.print(f"  [green]Runtime token ({len(tunnel_token)} chars) stored[/green]")
+
+    # ── Step 6: Create or reuse the CNAME DNS record ─────────────────────────
+    console.print(f"  Creating CNAME: {blog_domain} → {tunnel_id[:8]}.cfargotunnel.com...")
+    cname_target = f"{tunnel_id}.cfargotunnel.com"
+    # Check for an existing record first (idempotent)
+    existing_cname = cf_call("GET", f"/zones/{zone_id}/dns_records?name={blog_domain}&type=CNAME")
+    if existing_cname.get("success") and existing_cname.get("result"):
+        rec = existing_cname["result"][0]
+        if rec.get("content") == cname_target and rec.get("proxied") is True:
+            console.print(f"  [yellow]CNAME already correct — skipping[/yellow]")
+        else:
+            # Update in place
+            upd = cf_call("PUT", f"/zones/{zone_id}/dns_records/{rec['id']}", {
+                "type": "CNAME", "name": blog_domain,
+                "content": cname_target, "proxied": True, "ttl": 1,
+            })
+            if not upd.get("success"):
+                console.print(f"[red]CNAME update failed: {upd.get('errors')}[/red]")
+                return
+            console.print(f"  [green]CNAME updated[/green]")
+    else:
+        new = cf_call("POST", f"/zones/{zone_id}/dns_records", {
+            "type": "CNAME", "name": blog_domain,
+            "content": cname_target, "proxied": True, "ttl": 1,
+        })
+        if not new.get("success"):
+            console.print(f"[red]CNAME create failed: {new.get('errors')}[/red]")
+            return
+        console.print(f"  [green]CNAME created[/green]")
+
+    # ── Step 7: Write GHOST_URL to secrets.env on Mini ───────────────────────
+    remote_run(
+        f"grep -q '^GHOST_URL=' ~/.opendeclawed/secrets.env 2>/dev/null && "
+        f"sed -i '' 's|^GHOST_URL=.*|GHOST_URL=https://{blog_domain}|' ~/.opendeclawed/secrets.env || "
+        f"(umask 077 && echo \"GHOST_URL='https://{blog_domain}'\" >> ~/.opendeclawed/secrets.env)"
+    )
+    console.print(f"  [green]GHOST_URL=https://{blog_domain} written to secrets.env[/green]")
+
+    # ── Step 8: Deploy Ghost + cloudflared ───────────────────────────────────
+    # Source secrets.env so CLOUDFLARE_TUNNEL_TOKEN and GHOST_URL are in env.
+    console.print("  Deploying Ghost and Cloudflare Tunnel containers...")
+    rc = tmux_run_job(
+        "blog-start",
+        f"cd {install_dir} && "
+        f"set -a && source ~/.opendeclawed/secrets.env && set +a && "
+        f"docker compose -f docker-compose.blog.yml up -d"
+    )
+    if rc != 0:
+        console.print("[red]Blog stack failed to start. Check logs on Mini.[/red]")
+        return
+
+    state["data"]["blog_domain"] = blog_domain
+    state["data"]["tunnel_id"] = tunnel_id
+    mark_complete(state, 20)
+
+    console.print(
+        Panel(
+            f"[bold green]Blog stack deployed![/bold green]\n\n"
+            f"  URL     : [cyan]https://{blog_domain}[/cyan]\n"
+            f"  Ghost   : running (Docker)\n"
+            f"  Tunnel  : {tunnel_id[:8]}... connected\n\n"
+            f"[bold]Next:[/bold] visit https://{blog_domain}/ghost to complete setup\n"
+            f"  1. Create your admin account\n"
+            f"  2. Set site title to [bold]{agent_name}[/bold]\n"
+            f"  3. Settings → Integrations → Add custom integration\n"
+            f"     Copy the Admin API key and append it to secrets.env on the Mini:\n"
+            f"     [dim]echo \"GHOST_ADMIN_API_KEY='<id>:<secret>'\" \\\n"
+            f"       >> ~/.opendeclawed/secrets.env[/dim]",
+            title="Blog Ready",
+            border_style="green",
+        )
+    )
+
+
 def step_done(state: dict) -> None:
     """Step 18: Final summary."""
     console.rule("[bold]Step 18: Setup Complete[/bold]")
@@ -1799,6 +2349,7 @@ STEPS = [
     (2,  "Install Directory",        step_install_dir),
     (3,  "Ollama + Model",           step_ollama_model),
     (4,  "Domain & Email",           step_domain_email),
+    (19, "Agent Name",               step_agent_name),
     (5,  "DNS Setup",                step_cloudflare_dns),
     (6,  "Resend SMTP",              step_resend),
     (7,  "Telegram",                 step_telegram),
@@ -1810,14 +2361,381 @@ STEPS = [
     (13, "macOS Defaults",           step_macos_defaults),
     (14, "Dotfiles",                 step_dotfiles),
     (15, "Start Stack",              step_start_stack),
+    (20, "Blog Setup",               step_blog_setup),
     (16, "Backup Setup",             step_backup),
     (17, "SSH Hardening",            step_harden_ssh),
     (18, "Done",                     step_done),
 ]
 
 
-def main() -> None:
+# ---------------------------------------------------------------------------
+# Specialist mode
+# ---------------------------------------------------------------------------
+
+SPECIALIST_STEPS = [
+    (0,  "Welcome",         step_welcome),
+    (1,  "System Check",    step_system_check),
+    (2,  "Install Dir",     step_install_dir),
+    (11, "Tailscale",       step_tailscale),
+    (15, "Start Stack",     step_start_stack),
+    (18, "Done",            step_done),
+]
+
+
+def _load_specialist_config(state: dict, config_path: str) -> None:
+    """Load specialist env file into os.environ and state. Called before any specialist step."""
+    p = Path(config_path)
+    if not p.exists():
+        console.print(f"[red]Specialist config not found: {config_path}[/red]")
+        sys.exit(1)
+    for line in p.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" in line:
+            key, _, val = line.partition("=")
+            os.environ.setdefault(key.strip(), val.strip())
+            state["data"][key.strip().lower()] = val.strip()
+    required = ["SPECIALIST_NAME", "PRIMARY_TAILSCALE_FQDN", "OPENCLAW_GATEWAY_TOKEN"]
+    missing = [k for k in required if not os.environ.get(k)]
+    if missing:
+        console.print(f"[red]Missing required specialist config keys: {', '.join(missing)}[/red]")
+        sys.exit(1)
+
+
+# ── Specialist-local steps (run on the RPi itself, not via SSH) ───────────────
+
+def step_specialist_system_check(state: dict) -> None:
+    """Verify local hardware meets specialist requirements."""
+    console.rule("[bold]Specialist — System Check[/bold]")
+
+    arch = subprocess.run(["uname", "-m"], capture_output=True, text=True).stdout.strip()
+    console.print(f"  Architecture : {arch}")
+
+    ram_kb = 0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                ram_kb = int(line.split()[1])
+                break
+    except Exception:
+        pass
+    ram_gb = ram_kb / 1024 / 1024
+    console.print(f"  RAM          : {ram_gb:.1f} GB")
+    if ram_gb < 3.5:
+        console.print("[yellow]  Warning: < 4 GB RAM — small model inference may be very slow[/yellow]")
+
+    disk = shutil.disk_usage("/")
+    disk_free_gb = disk.free / 1024 ** 3
+    console.print(f"  Disk free    : {disk_free_gb:.1f} GB")
+    if disk_free_gb < 8:
+        console.print("[yellow]  Warning: < 8 GB free disk — model storage may fail[/yellow]")
+
+    docker_ok = subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+    if docker_ok:
+        console.print("  Docker       : [green]running[/green]")
+    else:
+        console.print("  Docker       : [red]NOT running — check Docker Engine install[/red]")
+        sys.exit(1)
+
+    mark_complete(state, 101)
+
+
+def step_specialist_write_config(state: dict) -> None:
+    """Write ~/.opendeclawed/config and openclaw.json for the specialist node."""
+    console.rule("[bold]Specialist — Writing Config[/bold]")
+
+    specialist_name = os.environ.get("SPECIALIST_NAME", "specialist")
+    primary_fqdn    = os.environ.get("PRIMARY_TAILSCALE_FQDN", "")
+    tz              = os.environ.get("SPECIALIST_TZ", "UTC")
+
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+    # ~/.opendeclawed/config — sourced by start.sh / health-check.sh equivalents
+    config_content = textwrap.dedent(f"""\
+        # OpenDeclawed specialist config — generated by wizard.py --specialist
+        SPECIALIST_MODE=true
+        SPECIALIST_NAME={specialist_name}
+        PRIMARY_TAILSCALE_FQDN={primary_fqdn}
+        OPENCLAW_TIMEZONE={tz}
+    """)
+    config_file = CONFIG_DIR / "config"
+    config_file.write_text(config_content)
+    console.print(f"  Written: {config_file}")
+
+    # ~/.opendeclawed/openclaw.json — mounted read-only into the gateway container.
+    # Uses the local Ollama sidecar (http://ollama:11434/v1).
+    # No Stalwart / SearXNG — specialist nodes don't run those services.
+    # Sandbox disabled: no docker-in-docker on RPi hardware.
+    openclaw_json = textwrap.dedent("""\
+        {
+          "provider": {
+            "type": "ollama",
+            "model": "specialist",
+            "baseURL": "http://ollama:11434/v1",
+            "options": { "stream": true }
+          },
+          "auth": { "enabled": true, "token": "${OPENCLAW_GATEWAY_TOKEN}" },
+          "websocket": {
+            "originValidation": true,
+            "allowedOrigins": ["http://localhost:*", "http://127.0.0.1:*"]
+          },
+          "sandbox": { "mode": "disabled" },
+          "tools": {
+            "default": "deny",
+            "allow": ["bash", "read", "write", "edit", "sessions_list", "sessions_history"],
+            "deny": ["browser", "canvas", "nodes", "cron", "discord", "gateway", "skill_install", "exec"]
+          },
+          "heartbeat": {
+            "enabled": true,
+            "interval": "30m",
+            "schedule": "08:00-22:00 ${OPENCLAW_TIMEZONE}",
+            "target": "last"
+          },
+          "memory": { "enabled": true, "compaction": true, "flushInterval": "24h" },
+          "channels": {
+            "telegram": {
+              "enabled": true,
+              "token": "${TELEGRAM_BOT_TOKEN}",
+              "dmPolicy": "allowlist",
+              "allowedUsers": ["${TELEGRAM_USER_ID}"]
+            }
+          },
+          "logging": { "level": "info", "format": "json" }
+        }
+    """)
+    oc_path = CONFIG_DIR / "openclaw.json"
+    oc_path.write_text(openclaw_json)
+    console.print(f"  Written: {oc_path}")
+
+    mark_complete(state, 102)
+
+
+def step_specialist_deploy(state: dict) -> None:
+    """Pull the local small model and start the specialist Docker stack."""
+    console.rule("[bold]Specialist — Deploy Stack[/bold]")
+
+    repo_dir     = Path(__file__).parent.parent
+    compose_file = repo_dir / "docker-compose.specialist.yml"
+    if not compose_file.exists():
+        console.print(f"[red]docker-compose.specialist.yml not found at {repo_dir}[/red]")
+        sys.exit(1)
+
+    # Detect the right model for this hardware (Pi5 8GB → 3b, Pi4 → 1b, <4GB → tinyllama)
+    detect_script = repo_dir / "scripts" / "detect-model-specialist.sh"
+    if detect_script.exists():
+        base_model = subprocess.run(
+            ["bash", str(detect_script)], capture_output=True, text=True
+        ).stdout.strip() or "llama3.2:3b"
+    else:
+        base_model = "llama3.2:3b"
+    console.print(f"  Hardware model selection: [cyan]{base_model}[/cyan]")
+
+    # Pin the detected base into Modelfile.specialist so update-specialist.sh
+    # also uses the right model on subsequent updates.
+    modelfile = repo_dir / "configs" / "Modelfile.specialist"
+    if modelfile.exists():
+        content = modelfile.read_text()
+        updated = re.sub(r"^FROM .*$", f"FROM {base_model}", content, flags=re.MULTILINE)
+        if updated != content:
+            modelfile.write_text(updated)
+            console.print(f"  Updated Modelfile.specialist base → {base_model}")
+
+    # Bring up Ollama sidecar first so we can pull the model before the gateway starts.
+    console.print("  Starting Ollama sidecar...")
+    subprocess.run(
+        ["docker", "compose", "-f", str(compose_file), "up", "-d", "ollama"],
+        check=True,
+    )
+
+    console.print("  Waiting for Ollama API (up to 60s)...")
+    for i in range(30):
+        r = subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "exec", "-T", "ollama",
+             "curl", "-sf", "http://127.0.0.1:11434/api/version"],
+            capture_output=True,
+        )
+        if r.returncode == 0:
+            break
+        if i == 29:
+            console.print("[red]  Ollama sidecar did not respond after 60s[/red]")
+            sys.exit(1)
+        time.sleep(2)
+    console.print("  [green]Ollama API ready[/green]")
+
+    # Create the specialist model: use Modelfile.specialist for the custom system prompt,
+    # fall back to tagging the raw base model as 'specialist'.
+    if modelfile.exists():
+        console.print(f"  Creating 'specialist' model from Modelfile.specialist ({base_model})...")
+        subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "exec", "-T", "ollama",
+             "ollama", "create", "specialist", "-f", "/modelfiles/Modelfile.specialist"],
+            check=True,
+        )
+    else:
+        console.print(f"  Pulling {base_model}...")
+        subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "exec", "-T", "ollama",
+             "ollama", "pull", base_model],
+            check=True,
+        )
+        # Tag as 'specialist' so openclaw.json model name is stable across hardware tiers
+        subprocess.run(
+            ["docker", "compose", "-f", str(compose_file), "exec", "-T", "ollama",
+             "ollama", "cp", base_model, "specialist"],
+            check=True,
+        )
+
+    console.print("  Starting full specialist stack...")
+    subprocess.run(
+        ["docker", "compose", "-f", str(compose_file), "up", "-d"],
+        check=True,
+    )
+    console.print("[green]  Stack started.[/green]")
+    mark_complete(state, 103)
+
+
+def step_specialist_tailscale_serve(state: dict) -> None:
+    """Expose the specialist gateway on the tailnet via tailscale serve."""
+    console.rule("[bold]Specialist — Tailscale Serve[/bold]")
+    if not shutil.which("tailscale"):
+        console.print("[yellow]  tailscale not on PATH — skipping[/yellow]")
+        mark_complete(state, 104)
+        return
+    r = subprocess.run(
+        ["tailscale", "serve", "--bg", "http://127.0.0.1:18789"],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode == 0:
+        console.print("  [green]Gateway exposed on tailnet via tailscale serve[/green]")
+    else:
+        console.print(f"  [yellow]tailscale serve warning: {r.stderr.strip()}[/yellow]")
+    mark_complete(state, 104)
+
+
+def step_specialist_done(state: dict) -> None:
+    """Print specialist setup summary."""
+    specialist_name = os.environ.get("SPECIALIST_NAME", "specialist")
+    primary_fqdn    = os.environ.get("PRIMARY_TAILSCALE_FQDN", "?")
+    ts_ip = "?"
+    if shutil.which("tailscale"):
+        lines = subprocess.run(
+            ["tailscale", "ip", "-4"], capture_output=True, text=True
+        ).stdout.strip().splitlines()
+        ts_ip = lines[0] if lines else "?"
+
+    console.print(
+        Panel(
+            "[bold green]Specialist setup complete![/bold green]\n\n"
+            f"  Name          : [cyan]{specialist_name}[/cyan]\n"
+            f"  Tailscale IP  : [cyan]{ts_ip}[/cyan]\n"
+            f"  Primary Mini  : [cyan]{primary_fqdn}[/cyan]\n\n"
+            "Next steps on the primary Mac Mini:\n"
+            "  1. Register this specialist in openclaw.json sessions config\n"
+            f"  2. Health check: curl http://{ts_ip}:18789/healthz\n"
+            "  3. Restart primary gateway to load new config\n\n"
+            "Attach to logs:\n"
+            f"  ssh pi@{ts_ip} 'docker compose -f opendeclawed/docker-compose.specialist.yml logs -f'",
+            title="[green]Specialist Ready[/green]",
+            border_style="green",
+        )
+    )
+    mark_complete(state, 105)
+
+
+def run_specialist(config_path: str) -> None:
+    """Non-interactive specialist setup — driven by provision-specialist.sh config.
+
+    Runs entirely on the local device (RPi5/RPi4). Never calls remote_* helpers.
+    """
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    state = load_state()
+
+    console.print(
+        Panel(
+            "[bold cyan]OpenDeclawed Specialist Setup[/bold cyan]\n\n"
+            "Configuring this device as a specialist sub-agent.\n"
+            "Config sourced from: " + config_path,
+            title="Specialist Mode",
+            border_style="cyan",
+        )
+    )
+
+    _load_specialist_config(state, config_path)
+    console.print(f"  [green]Config loaded.[/green]  "
+                  f"Name: {os.environ.get('SPECIALIST_NAME')}  "
+                  f"Primary: {os.environ.get('PRIMARY_TAILSCALE_FQDN')}")
+
+    steps = [
+        (101, "System Check",     step_specialist_system_check),
+        (102, "Write Config",     step_specialist_write_config),
+        (103, "Deploy Stack",     step_specialist_deploy),
+        (104, "Tailscale Serve",  step_specialist_tailscale_serve),
+        (105, "Done",             step_specialist_done),
+    ]
+
+    try:
+        for step_num, step_name, step_fn in steps:
+            if is_complete(state, step_num):
+                console.print(f"[dim]Step {step_num} ({step_name}): already complete — skipping.[/dim]")
+                continue
+            step_fn(state)
+    except KeyboardInterrupt:
+        console.print("\n\n[yellow]Specialist setup interrupted. Progress saved.[/yellow]")
+        sys.exit(1)
+    except Exception as exc:
+        console.print(f"\n[red]Error in specialist setup: {exc}[/red]")
+        console.print_exception()
+        sys.exit(1)
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="OpenDeclawed setup wizard",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--specialist",
+        action="store_true",
+        help="Run in non-interactive specialist mode (RPi5 / secondary node)",
+    )
+    parser.add_argument(
+        "--config",
+        metavar="PATH",
+        help="Path to specialist config env file (required with --specialist)",
+    )
+    args = parser.parse_args()
+
+    if args.specialist:
+        if not args.config:
+            console.print("[red]--specialist requires --config /path/to/specialist-config.env[/red]")
+            sys.exit(1)
+        run_specialist(args.config)
+        return
+
+    # Normal (primary) wizard — requires Mini env vars from install.sh
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not MINI_FQDN or not MINI_USER:
+        console.print(
+            "[red]OPENDECLAWED_MINI_FQDN and OPENDECLAWED_MINI_USER must be set.[/red]\n"
+            "Run the wizard via install.sh, which sets these automatically.\n\n"
+            "For manual invocation:\n"
+            "  export OPENDECLAWED_MINI_FQDN=claw.your-tailnet.ts.net\n"
+            "  export OPENDECLAWED_MINI_USER=yourname\n"
+            "  export OPENDECLAWED_SSH_KEY=~/.ssh/opendeclawed\n"
+            "  uv run scripts/wizard.py"
+        )
+        sys.exit(1)
+
+    if not remote_ok("true"):
+        console.print(f"[red]Cannot reach Mini at {MINI_FQDN}.[/red]\n"
+                      "Check Tailscale is connected and the SSH key is correct.")
+        sys.exit(1)
+
     state = load_state()
 
     try:

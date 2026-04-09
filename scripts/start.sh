@@ -4,6 +4,16 @@
 # Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
+# Bash 5+ required. macOS system bash 3.2 has a known parser bug with
+# heredocs inside $(...) command substitution and is missing modern features
+# this script and its callees rely on.
+if (( BASH_VERSINFO[0] < 5 )); then
+  printf "ERROR: this script requires bash 5 or newer. You're running: %s\n" "$BASH_VERSION" >&2
+  printf "Install it with: brew install bash\n" >&2
+  printf "And ensure /opt/homebrew/bin is ahead of /bin in PATH.\n" >&2
+  exit 1
+fi
+
 # ── Colour helpers ────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -19,14 +29,25 @@ OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Allow override from a persistent config file (written by the setup wizard).
 CONFIG_FILE="${HOME}/.opendeclawed/config"
-if [[ -f "$CONFIG_FILE" ]]; then
-  # shellcheck source=/dev/null
-  source "$CONFIG_FILE"
-fi
-# OPENDECLAWED_DIR may now be overridden by config; fall back to script-relative
+
+# Read a single key=value pair from the config file. Never source the file.
+# Sourcing would allow arbitrary code execution if the agent were manipulated
+# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+config_get() {
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
+  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
+    | cut -d= -f2- | tr -d "\"'"
+}
+
+# OPENDECLAWED_DIR may be overridden by config; fall back to script-relative.
+_dir_override="$(config_get OPENDECLAWED_DIR)"
+[[ -n "$_dir_override" ]] && OPENDECLAWED_DIR="$_dir_override"
 OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
 printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
+
+# Ensure wiki directory exists (created on first start, populated by wiki-compile.sh)
+mkdir -p "${HOME}/.opendeclawed/wiki"/{threats,vulnerabilities,actors,concepts,context}
 
 # ── 1. OrbStack ───────────────────────────────────────────────────────────────
 info "Checking OrbStack..."
@@ -42,42 +63,65 @@ fi
 docker info &>/dev/null || die "OrbStack failed to start — Docker socket not available"
 ok "OrbStack running"
 
-# ── 2. Load secrets from macOS Keychain ───────────────────────────────────────
-# Secrets are stored as generic passwords in Keychain.
-# To add a secret: security add-generic-password -a opendeclawed -s opendeclawed -l KEY -w VALUE
-info "Loading secrets from Keychain..."
+# ── 2. Load secrets from ~/.opendeclawed/secrets.env ──────────────────────────
+# Secrets are stored in a 0600 file, owned by the user. FileVault provides
+# at-rest encryption (verified by install.sh). The wizard populates this file.
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+info "Loading secrets from ${SECRETS_FILE}..."
 
-keychain_get() {
-  # Returns the password for the given label, or empty string on miss.
-  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
-}
+if [[ ! -f "$SECRETS_FILE" ]]; then
+  die "Secrets file not found: ${SECRETS_FILE}. Run the wizard (scripts/wizard.py) first."
+fi
 
-SLACK_WEBHOOK="$(keychain_get SLACK_WEBHOOK)"
-TELEGRAM_BOT_TOKEN="$(keychain_get TELEGRAM_BOT_TOKEN)"
-TELEGRAM_CHAT_ID="$(keychain_get TELEGRAM_CHAT_ID)"
-SEARXNG_SECRET="$(keychain_get SEARXNG_SECRET)"
-RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
+# Hard permission check — refuse to proceed if the file is world/group readable.
+PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
+if [[ "$PERMS" != "600" ]]; then
+  die "Secrets file permissions are ${PERMS}, expected 600. Run: chmod 600 ${SECRETS_FILE}"
+fi
 
-export SLACK_WEBHOOK TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
-export SEARXNG_SECRET
-export RESTIC_PASSWORD
+# Auto-export all assignments, then source, then turn off auto-export.
+set -a
+# shellcheck disable=SC1090
+source "$SECRETS_FILE"
+set +a
 
-# Config file paths: Keychain overrides → config file fallback → hard default
-OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-$(keychain_get OPENCLAW_ENV_FILE)}"
-LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-$(keychain_get LIFE_FIREWALL_ENV)}"
-export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.openclaw/.env}"
-export LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-${HOME}/.openclaw/life-firewall.env}"
+# Sensible defaults for non-secret values that may be absent.
+# LIFE_FIREWALL_ENV is deliberately gone: Stalwart has been replaced by Radicale
+# and Resend, neither of which needs a smarthost relay env file.
+export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Declawed}"
+export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.opendeclawed/.env}"
 
-ok "Secrets loaded from Keychain"
+# Specialist tokens are now plain env vars in secrets.env (SPECIALIST_*_TOKEN).
+# The wizard appends them at register-specialist time; `set -a; source` above
+# already exports them for docker compose substitution.
+
+ok "Secrets loaded from ${SECRETS_FILE}"
 
 # ── 3. Ollama ─────────────────────────────────────────────────────────────────
 info "Checking Ollama..."
-OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+
+# SPECIALIST_NODES_ENABLED=true: bind Ollama to Tailscale IP so sub-agents can reach it.
+# Security: Tailscale provides WireGuard-level isolation — only tailnet devices can connect.
+# Default: loopback only (127.0.0.1).
+SPECIALIST_NODES_ENABLED="${SPECIALIST_NODES_ENABLED:-$(config_get SPECIALIST_NODES_ENABLED)}"
+SPECIALIST_NODES_ENABLED="${SPECIALIST_NODES_ENABLED:-false}"
+if [[ "${SPECIALIST_NODES_ENABLED}" == "true" ]]; then
+  TS_IP="$(tailscale ip -4 2>/dev/null | head -1 || echo '')"
+  if [[ -n "$TS_IP" ]]; then
+    OLLAMA_HOST="${OLLAMA_HOST:-${TS_IP}:11434}"
+    info "Specialist nodes enabled — Ollama binding to Tailscale IP: ${OLLAMA_HOST}"
+  else
+    warn "SPECIALIST_NODES_ENABLED=true but no Tailscale IP found — falling back to loopback"
+    OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+  fi
+else
+  OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+fi
 export OLLAMA_HOST
 
 if ! curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
   info "Ollama not running — starting..."
-  OLLAMA_HOST=127.0.0.1:11434 \
+  OLLAMA_HOST="${OLLAMA_HOST}" \
   OLLAMA_FLASH_ATTENTION=1 \
   OLLAMA_KV_CACHE_TYPE=q8_0 \
   OLLAMA_KEEP_ALIVE=-1 \
@@ -131,6 +175,13 @@ else
 fi
 
 # ── 7. Docker Compose up ──────────────────────────────────────────────────────
+# openclaw-gateway has a nested-mount situation: ~/.opendeclawed is mounted
+# read-only at /home/node/.opendeclawed, and the openclaw-data named volume is
+# mounted on top at /home/node/.opendeclawed/state. Docker cannot create the
+# state/ directory inside the read-only parent at runtime, so it must already
+# exist on the host before `docker compose up`. Pre-create it here.
+mkdir -p "${HOME}/.opendeclawed/state"
+
 info "Starting Docker sidecar stack..."
 cd "$OPENDECLAWED_DIR"
 docker compose up -d
@@ -177,6 +228,7 @@ done
 
 # ── 9. Tailscale serve for Dozzle ─────────────────────────────────────────────
 # Conditional on TAILSCALE_EXIT_NODE=true (set in ~/.opendeclawed/config or Keychain).
+TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-$(config_get TAILSCALE_EXIT_NODE)}"
 TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-false}"
 if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]] && command -v tailscale &>/dev/null; then
   info "Configuring Tailscale serve for Dozzle..."
@@ -205,6 +257,36 @@ if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then
   printf "  Dozzle (TS)     https://%s:9999  (via tailscale serve)\n" "$TAILSCALE_IP"
 fi
 printf "  SearXNG         http://127.0.0.1:8888\n"
-printf "  Stalwart IMAP   127.0.0.1:143\n"
-printf "  Stalwart CalDAV http://127.0.0.1:8080\n"
+printf "  Radicale CalDAV http://127.0.0.1:5232\n"
+
+# ── 11. Persistent tmux monitoring session ────────────────────────────────────
+# Services run under launchd/Docker (proper crash recovery). The tmux session
+# provides a named dashboard you can attach to from any SSH session:
+#   ssh claw-ts -t 'tmux attach -t opendeclawed'
+if command -v tmux &>/dev/null; then
+  SESSION="opendeclawed"
+  if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+    # logs window — live container log stream
+    tmux new-session -d -s "$SESSION" -n "logs" \
+      "cd ${OPENDECLAWED_DIR} && docker compose logs -f; exec bash"
+    # health window — watch health check every 60s
+    tmux new-window -t "${SESSION}:" -n "health" \
+      "watch -n 60 bash ${OPENDECLAWED_DIR}/scripts/health-check.sh 2>&1; exec bash"
+    # shell window — interactive shell, selected by default
+    tmux new-window -t "${SESSION}:" -n "shell"
+    tmux select-window -t "${SESSION}:shell"
+    ok "tmux session '${SESSION}' created"
+    ok "  logs   — docker compose logs -f"
+    ok "  health — watch health-check.sh (60s)"
+    ok "  shell  — interactive"
+  else
+    # Session exists — refresh the logs window (stack may have restarted)
+    tmux send-keys -t "${SESSION}:logs" "" Enter 2>/dev/null || true
+    ok "tmux session '${SESSION}' already running"
+  fi
+  info "Attach: ssh claw-ts -t 'tmux attach -t ${SESSION}'"
+else
+  warn "tmux not found — skipping monitoring session (brew install tmux)"
+fi
+
 printf "\n${GREEN}${BOLD}OpenDeclawed started successfully.${RESET}\n\n"
