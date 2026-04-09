@@ -1,30 +1,59 @@
 [project]
 name = "opendeclawed"
-version = "1.0.0"
-description = "Hardened local AI agent installer for Apple Silicon"
+version = "0.2.0"
+description = "One-command installer for a hardened, fully local AI agent on Apple Silicon"
+readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [
+    { name = "Dave Barton" },
+]
+keywords = [
+    "ai",
+    "agent",
+    "self-hosted",
+    "apple-silicon",
+    "ollama",
+    "openclaw",
+    "privacy",
+    "local-llm",
+    "homelab",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Installation/Setup",
+    "Topic :: Communications :: Chat",
+]
 dependencies = [
     "rich>=13.7.1",
     "httpx>=0.27.0",
-    "keyring>=25.2.1",
     "jinja2>=3.1.4",
 ]
 
+[project.urls]
+Homepage = "https://github.com/gofastercloud/opendeclawed"
+Repository = "https://github.com/gofastercloud/opendeclawed"
+Issues = "https://github.com/gofastercloud/opendeclawed/issues"
+Changelog = "https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
-# Prompt injection guard — ProtectAI DeBERTa-v3-base-prompt-injection-v2
-# (~370MB model download on first run, Apache 2.0, ungated).
-# Install: uv pip install opendeclawed[guard]
-# Only needed on the Mac Mini, not the MacBook installer.
-# sentencepiece is required for DeBERTa-v3's SentencePiece tokenizer.
+# Prompt-injection guard — ProtectAI's DeBERTa-v3-base-prompt-injection-v2.
+# Apache 2.0, ungated, ~370 MB model download on first invocation. Only
+# needed on the Mac Mini (where the agent runs), not on the MacBook installer.
+# sentencepiece + protobuf are required by DeBERTa-v3's SentencePiece tokenizer.
+# Install: `uv sync --extra guard`.
 guard = [
     "transformers>=4.40.0",
     "torch>=2.2.0",
     "sentencepiece>=0.2.0",
     "protobuf>=4.25.0",
-]
-dev = [
-    "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
 ]
 
 [build-system]
