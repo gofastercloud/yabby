@@ -96,14 +96,22 @@
     }
   },
 
-  // ── Email (Resend API) ───────────────────────────────────────────────────────
-  // Outbound is sent via the Resend HTTPS API. Inbound is also handled by
-  // Resend (separate receive pipeline — see scripts/check-advisories.sh and
-  // the Resend inbound polling roadmap). No local MTA, IMAP or SMTP relay.
+  // ── Email (Resend outbound + maildir inbound) ───────────────────────────────
+  // Outbound: agent POSTs to Resend's REST API using ${RESEND_API_KEY}.
+  //   See scripts/wizard.py step_resend for onboarding.
+  // Inbound:  scripts/resend-inbound-poll.sh runs via launchd every 5 minutes,
+  //   fetches new messages from GET /emails/receiving, and deposits maildir-
+  //   format .eml files into ~/.opendeclawed/inbox/new (mounted at /host/inbox
+  //   inside the container). The agent reads from maildir, moves processed
+  //   messages to cur/. No IMAP server, no open ports, no local MTA.
   "email": {
     "resend": {
       "apiKey": "${RESEND_API_KEY}",
       "from": "${ASSISTANT_EMAIL}"
+    },
+    "maildir": {
+      "path": "/host/inbox",
+      "moveToCur": true
     }
   },
 
