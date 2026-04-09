@@ -72,21 +72,27 @@ outgoing:
   useragent_suffix: ""
 
 # ── Engines ───────────────────────────────────────────────────────────────────
-# Only general web search engines enabled. Image/video/news engines disabled
-# to reduce attack surface and memory usage in UWSGI single-worker mode.
-# All five provide good coverage; disagreement across engines surfaces better results.
+# Privacy-only engines. Google and Bing are explicitly excluded — they correlate
+# queries with IP/timing metadata even from a private instance, creating a
+# continuous log of every topic the agent researches (including email content).
+#
+# Engine selection rationale:
+#   DuckDuckGo   — no user tracking, no search history; independent results index
+#   Brave Search  — independent crawler (not a Google/Bing wrapper), no tracking
+#   Startpage     — proxies Google results without exposing your IP or query identity
+#   Mojeek        — UK-based independent crawler, GDPR-compliant, no tracking
+#   Wikipedia     — factual lookups only; low weight for general queries
 
 engines:
   - name: google
     engine: google
-    disabled: false
-    # Weight 1 = equal priority. Google is often fastest for English queries.
-    weight: 1
+    disabled: true
+    # Disabled: Google logs raw queries and correlates with IP/timing.
 
   - name: bing
     engine: bing
-    disabled: false
-    weight: 1
+    disabled: true
+    # Disabled: same concern as Google. Both are surveillance-grade.
 
   - name: duckduckgo
     engine: duckduckgo
@@ -98,11 +104,21 @@ engines:
     disabled: false
     weight: 1
 
+  - name: startpage
+    engine: startpage
+    disabled: false
+    # Startpage proxies Google results — same quality, no identity leakage.
+    weight: 1
+
+  - name: mojeek
+    engine: mojeek
+    disabled: false
+    # Independent crawler. Weaker recall than DDG/Brave but zero tracking.
+    weight: 0.8
+
   - name: wikipedia
     engine: wikipedia
     disabled: false
-    # Wikipedia gets lower weight for general queries — it's good for factual
-    # lookups but not for current events or technical documentation.
     weight: 0.5
 
   # Image, video, and news engines: all disabled.
