@@ -1,14 +1,45 @@
 # OpenDeclawed
 
-**One-command setup for a hardened, fully local AI agent on Apple Silicon.**
+**One command turns a Mac Mini into a private, self-hosted AI agent.**
 
-OpenDeclawed installs and configures [OpenClaw](https://github.com/openclaw/openclaw) on your Mac with self-hosted email, private web search, DNS firewall, Tailscale remote access, and encrypted backups — guided by an interactive wizard that handles everything from domain DNS to Telegram bot setup.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Status: Beta](https://img.shields.io/badge/status-beta-orange.svg)](CHANGELOG.md)
+[![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-black.svg)](#requirements)
+[![Shell: bash 5+](https://img.shields.io/badge/shell-bash%205+-green.svg)](#requirements)
 
-No cloud accounts required beyond what you choose. No data leaves your hardware. No hardcoded anything — works with any domain.
+OpenDeclawed installs and configures [OpenClaw](https://github.com/openclaw/openclaw)
+on an Apple Silicon Mac with self-hosted email relay (Resend), a local CalDAV
+server (Radicale), private web search (SearXNG), a DNS firewall (Blocky),
+Tailscale remote access, and encrypted hourly backups — all driven by a
+guided wizard. No cloud LLM providers. No data leaves your hardware for
+inference. No hardcoded domain, IP, or identity anywhere.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/your-username/opendeclawed/main/install.sh | bash
+# On the Mac Mini (keyboard attached), then SSH from your MacBook — see below.
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
 ```
+
+> **Status: early beta (v0.2.0).** The stack has been tested end-to-end on a
+> fresh install — every component has an automated test and the full blog
+> tunnel roundtrip is verified. A live send/receive email loop still needs a
+> human-in-the-loop verification step on first install. Expect to file an
+> issue or two. See the [changelog](CHANGELOG.md).
+
+---
+
+## Why this exists
+
+You want a personal AI agent. You don't want your email, calendar, and
+search history uploaded to a third party for training data. You have a
+Mac Mini gathering dust, or one you can buy for the price of one year of
+a ChatGPT Plus subscription, and it can run a 26B-parameter model at 60+
+tokens/second locally.
+
+OpenDeclawed is the glue: a single command that stands up the whole stack,
+wires up DNS and email and calendar and search, hardens the network layer,
+and hands you a Telegram bot that can read your mail, check your calendar,
+search the web on your behalf, post to a blog, and run scheduled jobs —
+entirely on your hardware, reachable from anywhere via Tailscale.
 
 ---
 
@@ -16,198 +47,314 @@ curl -fsSL https://raw.githubusercontent.com/your-username/opendeclawed/main/ins
 
 | Component | What it does |
 |-----------|-------------|
-| **OpenClaw** (local agent) | AI assistant accessible via Telegram; reads email, checks calendar, searches the web, sends you proactive summaries |
-| **Ollama + Gemma 4** | Local LLM inference via MLX on Apple Silicon — no API keys, no cloud |
-| **Resend** (email API) | Outbound + inbound email via Resend's HTTPS API — no local MTA, no port 25 inbound |
-| **Radicale** (CalDAV) | Local CalDAV server for the agent's calendar — plain `.ics` files on disk |
-| **Blocky** (DNS firewall) | Blocks malware, ads, crypto, DoH bypass; strict egress allowlist |
-| **SearXNG** (private search) | Self-hosted metasearch engine; agent searches Google/DDG/Brave privately |
-| **Tailscale** | Access OpenClaw and logs from your MacBook/iPhone/iPad anywhere; optional exit node |
-| **restic** | Hourly encrypted backups of all config and mail data to external drive |
+| **OpenClaw** (local agent) | AI assistant accessible via Telegram; reads email, checks calendar, searches the web, runs scheduled jobs, posts to your blog |
+| **Ollama + Gemma 4 26B** | Local LLM inference on Apple Silicon — no API keys, no cloud, MLX-accelerated |
+| **Resend** (email API) | Outbound + inbound email via HTTPS API — no local MTA, no port 25 exposed to the internet |
+| **Radicale** (CalDAV) | Local CalDAV server; plain `.ics` files on disk, trivially backed up |
+| **Blocky** (DNS firewall) | Threat/ad/crypto denylists, strict egress allowlist |
+| **SearXNG** (private search) | Self-hosted metasearch (DuckDuckGo + Brave + Startpage + Mojeek; Google/Bing disabled) |
+| **Tailscale** | Access the agent from anywhere; optional exit node through your home network |
+| **restic** | Hourly encrypted backups to an external drive |
+| **Prompt-injection guard** | ProtectAI DeBERTa-v3 pre-filter on all externally-sourced content |
+| **Specialist nodes** *(optional)* | Satellite agents on Raspberry Pi 5/4 that delegate work to the primary |
+
+All services run under a locked-down Docker Compose stack: `read_only`
+rootfs, `no-new-privileges`, `cap_drop: ALL`, memory limits, network
+segmentation (internal + egress bridges), per-container iptables rules,
+SHA256-pinned images.
 
 ---
 
 ## Requirements
 
-- **Mac with Apple Silicon** (M2 or later recommended), 16GB+ RAM
-- **macOS 14 (Sonoma) or later**
-- **A domain name** you control (any DNS provider; Cloudflare auto-configured)
-- **A Resend account** for inbound + outbound email (free tier is plenty)
-- **Telegram account** (for talking to your agent)
-- External drive for backups (optional but recommended)
+### Hardware
 
-See the [shopping list](#accounts--api-keys) below for everything you'll need before running the wizard.
+- **Apple Silicon Mac** (M2 or later recommended, 16 GB+ RAM)
+- **macOS 14 (Sonoma) or later**
+- **External drive** for backups (optional but strongly recommended)
+- **A MacBook** to run the installer from (drives the Mac Mini over SSH)
+
+### Accounts & credentials (the "shopping list")
+
+The wizard will prompt for each of these and open the right browser page
+when needed. Create them before or during the wizard run.
+
+| What | Cost | Where |
+|------|------|-------|
+| **A domain name** you control | ~$10/year | any registrar |
+| **Cloudflare account** (recommended) | free | [cloudflare.com](https://cloudflare.com) — transfer/point the domain here |
+| **Resend account** | free tier: 3k emails/month *(see note below)* | [resend.com](https://resend.com) |
+| **Telegram bot token** | free | [@BotFather](https://t.me/BotFather) → `/newbot` |
+| **Your Telegram user ID** | free | [@userinfobot](https://t.me/userinfobot) |
+| **Tailscale account** | free (up to 3 users / 100 devices) | [tailscale.com](https://tailscale.com) |
+| **iCloud / Google / M365 iCal URLs** | free | read-only calendar sharing — wizard has per-provider instructions |
+
+> **Resend quota note:** the 3000/month free tier is shared between sent
+> and received messages. At typical personal volume (50 outbound + 50-100
+> inbound per day) this is comfortable — but if you forward a high-volume
+> mailing list to your domain, keep an eye on the `x-resend-monthly-quota`
+> response header. The next tier is ~$20/month. Both paths are documented
+> in [CHANGELOG.md](CHANGELOG.md#020--2026-04-10).
 
 ---
 
 ## Quick Start
 
-Setup is two phases: **bootstrap** (run at the keyboard) then **install** (run over SSH from your MacBook).
+Setup is two phases: **bootstrap** (five minutes, keyboard at the Mini)
+and **install** (twenty minutes plus model download, driven remotely
+from your MacBook).
 
-### Phase 1 — Bootstrap (Mac Mini, keyboard attached)
+### Phase 1 — Bootstrap the Mac Mini
+
+Boot the Mac Mini with a keyboard and monitor attached. Sign in as the
+user who will own the install. Then paste this into Terminal:
 
 ```bash
-# On the Mac Mini (can be run before signing in to anything)
 curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
 ```
 
-Bootstrap takes ~2 minutes. It configures macOS for headless server operation (power, firewall, telemetry, performance) and enables SSH with temporary password authentication. At the end it prints your LAN IP and the SSH command to use.
+Bootstrap takes about two minutes. It:
 
-### Phase 2 — Install (from your MacBook, over SSH)
+- Installs Xcode Command Line Tools, Homebrew, and Tailscale.
+- Signs the Mac Mini into your Tailscale network (you'll click a link).
+- Configures macOS for headless server operation: power settings,
+  firewall, telemetry off, App Nap disabled, fast keyboard repeat,
+  FileVault enforced.
+- Enables SSH with a temporary password so the MacBook can connect.
+
+At the end it prints the Tailscale hostname of the Mini and the SSH
+command your MacBook will use next.
+
+### Phase 2 — Install from your MacBook
+
+On your MacBook:
 
 ```bash
-# From your MacBook — paste the ssh command bootstrap printed, then:
 curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
 ```
 
-The full installer clones this repo, installs Homebrew and all dependencies, and launches the interactive wizard. The wizard takes ~15 minutes plus model download time (Gemma 4 26B is ~18GB).
+This clones the repo, installs dependencies, deposits an SSH key on the
+Mini, then launches the interactive wizard. The wizard asks questions in
+your Mac Mini's voice but runs all the heavy lifting remotely over SSH.
 
-At the end of the wizard, SSH is hardened: password auth is disabled and key-only authentication is required. Make sure your SSH public key is in `~/.ssh/authorized_keys` before that step (the wizard will prompt you and wait).
+Total wizard time: about fifteen minutes, plus the Gemma 4 model
+download (~18 GB — factor in your internet speed).
 
----
+The wizard handles:
 
-## Accounts & API Keys
+- Domain + DNS (auto-configures via Cloudflare API if applicable)
+- Resend domain verification (DKIM/SPF/DMARC records)
+- Telegram bot registration + user allowlist
+- Ollama model download + `opendeclawed` model creation
+- OpenClaw config generation
+- Docker stack deployment
+- Tailscale exit-node setup (optional)
+- restic backup repo initialisation
+- launchd agents for all scheduled jobs
+- SSH hardening (disables password auth, enforces key-only, upgrades
+  the key exchange to post-quantum hybrids)
 
-The wizard will prompt for these and open the right browser pages at each step. Get them ready or create them as you go.
-
-### Required
-| What | Where | Notes |
-|------|-------|-------|
-| **Telegram bot token** | [@BotFather](https://t.me/BotFather) → `/newbot` | Free |
-| **Your Telegram user ID** | [@userinfobot](https://t.me/userinfobot) | Numeric ID for allowlist |
-
-### Required for email
-| What | Where | Notes |
-|------|-------|-------|
-| **Domain name** | Any registrar | e.g. example.com |
-| **Cloudflare API token** *(if on Cloudflare)* | [dash.cloudflare.com](https://dash.cloudflare.com/profile/api-tokens) → "Edit zone DNS" template | Auto-configures MX/SPF/DKIM/DMARC |
-| **DNS records** *(if not on Cloudflare)* | Your DNS provider | Wizard prints them for copy-paste |
-| **Resend API key** *(recommended)* | [resend.com](https://resend.com) | Free 3k/month; handles SMTP relay + DKIM |
-
-### Optional
-| What | Where | Notes |
-|------|-------|-------|
-| **Tailscale auth key** | [tailscale.com/admin/settings/keys](https://login.tailscale.com/admin/settings/keys) | Reusable, 90-day expiry |
-| **iCloud calendar URL** | Calendar.app → right-click calendar → Share → Public Calendar | Read-only |
-| **Google Calendar URL** | [calendar.google.com](https://calendar.google.com) → ⚙️ → Settings → Secret iCal address | Read-only |
-| **Work/M365 calendar URL** | Outlook web → Calendar → Share → Get a link → ICS | IT policy permitting |
+At the very end the wizard prints a summary with URLs, the Telegram bot
+handle, and the commands to check health or view logs.
 
 ---
 
 ## Architecture
 
-```
-Host (macOS)
+```text
+Host (macOS, Apple Silicon)
 ├── Ollama ──────────── LLM inference (MLX, gemma4:26b, localhost:11434)
 ├── Tailscale ───────── WireGuard mesh VPN, optional exit node
 ├── restic ──────────── Hourly encrypted backups → external drive
 │
 └── Docker (OrbStack)
     ├── openclaw-gateway ── AI agent (Telegram, email, calendar, search)
-    ├── radicale ─────────── CalDAV server (127.0.0.1:5232, htpasswd/bcrypt, owner_only)
+    ├── radicale ─────────── CalDAV server (127.0.0.1:5232, htpasswd/bcrypt)
     ├── blocky ───────────── DNS firewall (127.0.0.1:53)
-    ├── searxng ──────────── Private search (127.0.0.1:8888, single worker)
+    ├── searxng ──────────── Private metasearch (127.0.0.1:8888)
     ├── egress-firewall ──── iptables per-container egress rules
-    └── dozzle ───────────── Log viewer (127.0.0.1:9999, Tailscale only)
+    └── dozzle ───────────── Log viewer (127.0.0.1:9999, Tailscale-only)
 
 Networks:
-  openclaw-internal (172.27.0.0/24)  — agent ↔ services, no internet
-  openclaw-egress   (172.28.0.0/24)  — filtered internet access
+  openclaw-internal (172.27.0.0/24)  — no internet access
+  openclaw-egress   (172.28.0.0/24)  — filtered internet via blocky DNS
 ```
 
 **Email flow:**
-```
-Outbound: agent → Resend HTTPS API → recipient (DKIM signed by Resend)
-Inbound:  sender → Resend receive pipeline → agent polls (API)
-iCloud/Gmail → auto-forward to your domain → Resend
+
+```text
+Outbound:  agent  → Resend HTTPS API → recipient   (DKIM signed)
+Inbound:   sender → Resend inbound   → poller      → ~/.opendeclawed/inbox/new/
+           (your iCloud/Gmail → auto-forward → your@yourdomain.com)
 ```
 
 **Calendar flow:**
+
+```text
+iCloud / Google / M365 iCal URL → vdirsyncer (read-only pull)
+                                        ↓
+                                   Radicale CalDAV
+                                        ↑
+                                     agent
 ```
-iCloud/Google/Work iCal URL → vdirsyncer (read-only) → Radicale CalDAV ← agent
+
+**Blog flow** (optional):
+
+```text
+public internet → Cloudflare edge → Cloudflare tunnel → Ghost CMS
+                                                          (internal-only)
 ```
+
+The Ghost container has no internet access; the only thing it talks to
+is cloudflared in the same internal network. cloudflared dials Cloudflare
+outbound and accepts zero inbound connections.
 
 ---
 
 ## Tailscale Client Setup
 
-After running the installer with exit node enabled:
+After the installer finishes (with exit node enabled if you chose that):
 
 ### macOS (MacBook)
+
 ```bash
 brew install --cask tailscale
 # Sign in → menu bar icon → Exit Node → [your Mac Mini hostname]
 ```
 
-### iOS / iPadOS (iPhone, iPad)
+### iOS / iPadOS
+
 1. App Store → **Tailscale** → install
 2. Sign in with the same Tailscale account
-3. Tap VPN toggle → **Exit Node** → select your Mac Mini
+3. VPN toggle → **Exit Node** → select your Mac Mini
 
-### SSID auto-toggle (iOS)
-To automatically disable exit node when you're home (Eero handles filtering locally):
-1. Shortcuts app → Automations → + → Personal Automation
-2. Trigger: **Wi-Fi** → connect to [your home SSID]
-3. Action: **Set Exit Node** (Tailscale) → off
-4. Create reverse: on disconnect → Set Exit Node → on
+### iOS SSID auto-toggle
 
-### Eero port forward (for best performance)
-Settings → Network Settings → Reservations & Port Forwarding:
-- **Protocol:** UDP
-- **External port:** 41641
-- **Internal IP:** Mac Mini's LAN IP (give it a DHCP reservation)
-- **Internal port:** 41641
+Automatically disable the exit node when you're home (your home router
+probably already handles filtering):
+
+1. Shortcuts app → **Automations** → + → **Personal Automation**
+2. Trigger: **Wi-Fi** → connect to `[home SSID]`
+3. Action: **Set Exit Node** (Tailscale) → **off**
+4. Create the reverse automation: on disconnect → Set Exit Node → on
+
+### Router port forward (for best performance)
+
+If your router supports it (Eero, UniFi, OPNsense, etc.), forward UDP
+port **41641** to the Mac Mini. Tailscale falls back to DERP relays
+without this, but direct connections are faster.
 
 ---
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for full details. Summary:
+Nine layers of defence-in-depth. Full details in [SECURITY.md](SECURITY.md),
+but the headlines:
 
-- All images pinned with SHA256 digests
-- Ollama bound to `127.0.0.1` only — not accessible from the internet
-- No ClawHub skills — deny-by-default tool policy
-- Prompt injection defences in SOUL.md (email/calendar/web content treated as untrusted data)
-- Secrets in macOS Keychain — nothing in `.env` files at rest
-- Minimum safe OpenClaw version: **v2026.2.26**
-
----
-
-## Commands
-
-```bash
-od-start    # Start Ollama + Docker stack
-od-stop     # Graceful shutdown
-od-health   # Full health check
-od-logs     # Tail all container logs
-od-backup   # Run restic backup now
-
-# Or directly:
-./scripts/start.sh
-./scripts/health-check.sh
-./scripts/backup.sh
-```
+- **SHA256-pinned Docker images**, re-verified on every `scripts/update.sh`.
+- **Ollama bound to `127.0.0.1` only** — never the Tailscale IP unless
+  specialist nodes are enabled.
+- **Every container `read_only`, `no-new-privileges`, `cap_drop: ALL`**,
+  memory-limited.
+- **Blocky DNS firewall** with threat/crypto/ad denylists and a strict
+  egress allowlist per container.
+- **No ClawHub skills** — deny-by-default tool policy after the 2026
+  ClawHavoc supply chain incident.
+- **Prompt-injection defences** in `openclaw/SOUL.md`: trust hierarchy,
+  boundary markers on external content, confirmation gates on destructive
+  actions, plus a ProtectAI DeBERTa classifier pre-filter.
+- **Secrets in `~/.opendeclawed/secrets.env`** (mode 0600, FileVault
+  encrypted at rest). No Keychain, no environment variables in logs.
+- **Pre-commit secret-scanning** (trufflehog + custom patterns for
+  Cloudflare / Resend / Tailscale / Telegram / HuggingFace / AWS / PEM).
+- **Minimum safe OpenClaw version: v2026.2.26** (CVE-2026-32922).
+- **Port 25 is not exposed to the internet.** Inbound mail goes via
+  Resend's MX record, not your home IP.
 
 ---
 
-## Specialist Nodes (Planned)
-
-Connect a Raspberry Pi 5 or other low-power device as a satellite sub-agent. The primary agent delegates research, summarisation, and long-running tasks to it. The specialist uses the Mac Mini's Ollama for inference over Tailscale — no local GPU needed.
+## Common Commands
 
 ```bash
-./install.sh --specialist --target pi@192.168.1.42 --name research
+scripts/start.sh           # Start Ollama + the Docker stack
+scripts/stop.sh            # Graceful shutdown
+scripts/health-check.sh    # Full health verification (all services)
+scripts/backup.sh          # Run a restic backup now
+scripts/restore.sh         # Interactive restic restore
+scripts/update.sh          # Weekly update (git pull + image re-pin + rolling restart)
+scripts/reset.sh --hard    # Wipe state (for a clean re-install)
+
+scripts/trigger-task.sh "summarise today's news"   # Ask the agent something
 ```
 
-See [docs/specialist-nodes.md](docs/specialist-nodes.md) for the full design spec.
+Most of these are also run on a schedule via launchd. See
+`scripts/install-launchd.sh` for the full list (start, health-check,
+backup, update, advisory-check, news-digest, blog-post, wiki-compile,
+calendar-summary, tailscale, resend-inbound).
+
+---
+
+## Specialist Nodes
+
+OpenDeclawed supports a satellite-node architecture: a Raspberry Pi 5
+(8 GB, running Pi OS) or Pi 4 acts as a secondary OpenClaw instance with
+its own small Ollama sidecar (`gemma4:e2b` or `llama3.2:1b`). It handles
+routine tasks locally and escalates anything heavy back to the primary
+Mac Mini via Tailscale.
+
+The specialist does **not** share the Mac Mini's Ollama — it runs its own.
+It also does not run Radicale, Blocky, SearXNG, or the egress firewall.
+It has one job: respond to sessions spawned by the primary.
+
+Provision an SD card from your MacBook:
+
+```bash
+scripts/provision-specialist.sh --name research --target /Volumes/bootfs
+```
+
+Then put the SD card in the Pi, power it on, and the firstrun script
+will join Tailscale, install OpenClaw, and register itself. Full spec:
+[docs/specialist-nodes.md](docs/specialist-nodes.md).
+
+---
+
+## Testing
+
+```bash
+scripts/test-ollama.sh              # Ollama + model sanity
+scripts/test-guard.sh               # Prompt injection classifier
+scripts/test-wiki.sh                # wiki-compile.sh end to end
+scripts/test-stack.sh --teardown    # Full Docker stack up + probes + tear down
+CF_TOKEN=... CF_DOMAIN=... scripts/test-cf-tunnel.sh       # CF REST API
+CF_TOKEN=... CF_DOMAIN=... scripts/test-cf-tunnel-live.sh  # Full tunnel e2e
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full test matrix and
+what's expected before opening a PR.
 
 ---
 
 ## Contributing
 
-PRs welcome. Please read [SECURITY.md](SECURITY.md) before submitting anything that touches networking, credentials, or tool policy. No ClawHub skill PRs accepted.
+PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Short version:
+
+- Read [SECURITY.md](SECURITY.md) before touching networking, credentials,
+  or the prompt-injection defences.
+- Run `pre-commit install` once after cloning so every commit is
+  secret-scanned locally.
+- No ClawHub skill PRs. No cloud LLM providers. No features that require
+  opening new inbound ports.
+- Conventional Commits (`feat:`, `fix:`, `refactor:`, etc.).
 
 ---
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release history. Current version:
+**0.2.0** (2026-04-10) — the architecture pivot that dropped Stalwart
+for Resend+Radicale, moved secrets from Keychain to a file, and rewrote
+the Cloudflare tunnel integration around the REST API.
+
 ## License
 
-MIT
+[MIT](LICENSE).
