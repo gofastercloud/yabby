@@ -101,12 +101,15 @@ if docker info &>/dev/null; then
     fail "No containers found — stack may not be running"
     CONTAINER_FAIL=1
   else
-    # Parse one JSON object per line from compose ps
-    CONTAINER_RESULT="$(echo "$COMPOSE_JSON" | python3 - <<'PYEOF'
-import sys, json
+    # Parse one JSON object per line from compose ps.
+    # NOTE: data is passed via env var, not stdin — the python program body
+    # IS stdin (via the heredoc), so any pipe to python3 would be clobbered
+    # by the heredoc. See shellcheck SC2259.
+    CONTAINER_RESULT="$(COMPOSE_JSON="$COMPOSE_JSON" python3 <<'PYEOF'
+import os, sys, json
 
 any_bad = False
-for line in sys.stdin:
+for line in os.environ.get('COMPOSE_JSON', '').splitlines():
     line = line.strip()
     if not line:
         continue

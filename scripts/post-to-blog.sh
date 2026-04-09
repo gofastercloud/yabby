@@ -131,14 +131,15 @@ except ImportError:
     print('\n'.join(paras))
 PYEOF
 )"
-echo "$CONTENT" | python3 - <<'PYEOF' > /tmp/post-html-$$.txt
-import sys, re
+# Pass markdown via env var — the heredoc IS python's stdin (the program),
+# so piping would be clobbered. See shellcheck SC2259.
+POST_CONTENT="$CONTENT" python3 <<'PYEOF' > /tmp/post-html-$$.txt
+import os, re
+md = os.environ.get('POST_CONTENT', '')
 try:
     import markdown as md_lib
-    md = sys.stdin.read()
     print(md_lib.markdown(md, extensions=['tables', 'fenced_code', 'nl2br']))
 except ImportError:
-    md = sys.stdin.read()
     html = md
     html = re.sub(r'^# (.+)$', r'<h1>\1</h1>', html, flags=re.MULTILINE)
     html = re.sub(r'^## (.+)$', r'<h2>\1</h2>', html, flags=re.MULTILINE)

@@ -167,10 +167,16 @@ print(raw.get('download_url') or '')
 
   if [[ "$WROTE" -eq 0 ]]; then
     # Fallback: build an RFC-822 message from html/text/headers.
-    printf '%s' "$MSG_JSON" | python3 - "$TMP_PATH" <<'PYEOF'
-import sys, json, email.message, email.utils
-out_path = sys.argv[1]
-d = json.load(sys.stdin)
+    # Pass the JSON via a temp file rather than stdin — the heredoc below is
+    # python's stdin (the program body), and MSG_JSON can be multi-MB which
+    # would blow past ARG_MAX if passed via env var. See shellcheck SC2259.
+    MSG_IN="$(mktemp "${TMPDIR:-/tmp}/resend-msg.XXXXXX.json")"
+    printf '%s' "$MSG_JSON" > "$MSG_IN"
+    MSG_IN="$MSG_IN" OUT_PATH="$TMP_PATH" python3 <<'PYEOF'
+import os, json, email.message, email.utils
+with open(os.environ['MSG_IN']) as f:
+    d = json.load(f)
+out_path = os.environ['OUT_PATH']
 msg = email.message.EmailMessage()
 for k, v in (d.get('headers') or {}).items():
     if k.lower() in ('from','to','cc','bcc','subject','date','message-id','reply-to','in-reply-to','references'):
@@ -200,6 +206,7 @@ else:
 with open(out_path, 'wb') as f:
     f.write(bytes(msg))
 PYEOF
+    rm -f "$MSG_IN"
   fi
 
   # Compute size, rename to maildir naming spec: filename:2,
