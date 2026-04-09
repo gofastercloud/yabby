@@ -61,11 +61,13 @@ else
   if [[ -z "$COMPOSE_JSON" ]]; then
     fail "No containers found — specialist stack may not be running"
   else
-    CONTAINER_RESULT="$(printf '%s\n' "$COMPOSE_JSON" | python3 - <<'PYEOF'
-import sys, json
+    # Pass JSON via env var — the heredoc IS stdin (the python program),
+    # so piping would be clobbered. See shellcheck SC2259.
+    CONTAINER_RESULT="$(COMPOSE_JSON="$COMPOSE_JSON" python3 <<'PYEOF'
+import os, sys, json
 
 any_bad = False
-for line in sys.stdin:
+for line in os.environ.get('COMPOSE_JSON', '').splitlines():
     line = line.strip()
     if not line:
         continue

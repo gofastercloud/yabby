@@ -39,19 +39,25 @@ jobs:
       - name: Sync Python deps
         run: uv sync --frozen --no-dev || uv sync
 
+      - name: Install TruffleHog
+        # Required on PATH because the pre-commit `trufflehog` hook uses
+        # language: system and calls the binary directly.
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh \
+            | sh -s -- -b /usr/local/bin
+          trufflehog --version
+
       - name: Install pre-commit
         run: uv run --with pre-commit pre-commit --version
 
       - name: Run pre-commit hooks
         run: uv run --with pre-commit pre-commit run --all-files --show-diff-on-failure
 
-      - name: TruffleHog — secret scan (full history)
-        uses: trufflesecurity/trufflehog@main
-        with:
-          path: ./
-          base: ""
-          head: HEAD
-          extra_args: --only-verified
+      - name: TruffleHog — full-history verified-only scan
+        # Second layer: the pre-commit hook above scans the staged diff;
+        # this re-scans the entire git history on every run for defence in
+        # depth against force-push or merge edge cases.
+        run: trufflehog git file://. --only-verified --no-update --fail
 
   shellcheck:
     name: Shell syntax
