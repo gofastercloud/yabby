@@ -96,48 +96,147 @@ def is_complete(state: dict[str, Any], step: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Keychain helpers (macOS security command)
+# Secrets helpers — ~/.opendeclawed/secrets.env (mode 0600)
 # ---------------------------------------------------------------------------
+#
+# We migrated off macOS Keychain because launchd jobs on a headless Mac Mini
+# cannot unlock it (errSecInteractionNotAllowed). Encryption at rest is
+# delegated to FileVault, which install.sh hard-requires.
+#
+# File format: a bash-sourceable env file. Values are wrapped in single
+# quotes with embedded single quotes escaped POSIX-style ('\''), so the file
+# can be loaded with `set -a; source secrets.env; set +a` from any script.
+#
+# All writes are atomic (.tmp + rename) under umask 077 with explicit chmod
+# 0600 on the temp file to handle the case where the destination already
+# exists with looser perms.
 
-KEYCHAIN_SERVICE = "opendeclawed"
+SECRETS_FILE = CONFIG_DIR / "secrets.env"
+
+
+def _shell_escape(value: str) -> str:
+    """POSIX-safe single-quote escape for use as RHS of KEY=... in a file
+    later sourced by bash. Handles single quotes, multiline, unicode, etc."""
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def _unescape_single_quoted(rhs: str) -> str:
+    """Reverse of _shell_escape for the `'...'` form."""
+    inner = rhs[1:-1]
+    return inner.replace("'\\''", "'")
+
+
+def _read_secrets_file() -> dict[str, str]:
+    """Parse existing secrets.env into a dict. Tolerates missing file,
+    blank lines, and `# comment` lines. Supports single-quoted values
+    (our canonical form) and bare values."""
+    if not SECRETS_FILE.exists():
+        return {}
+    result: dict[str, str] = {}
+    text = SECRETS_FILE.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if "=" not in line:
+            i += 1
+            continue
+        key, _, rhs = line.partition("=")
+        key = key.strip()
+        if not key:
+            i += 1
+            continue
+        # Multi-line single-quoted value: keep slurping lines until we
+        # find the closing single quote (that is not escaped via '\'').
+        if rhs.startswith("'"):
+            # Find the matching close-quote across lines.
+            buf = rhs
+            while True:
+                # A complete single-quoted value ends with a `'` that is
+                # NOT followed/preceded by the `\''` escape sequence. The
+                # simplest correct check: count unescaped quotes. Since
+                # _shell_escape only ever produces `'\''` for embedded
+                # quotes, we can replace those tokens with a placeholder
+                # before counting.
+                placeholder = buf.replace("'\\''", "\x00")
+                # After placeholder substitution, the value is a single
+                # `'...'` block iff there are exactly two quotes and they
+                # bookend the string.
+                if (
+                    len(placeholder) >= 2
+                    and placeholder[0] == "'"
+                    and placeholder[-1] == "'"
+                    and placeholder.count("'") == 2
+                ):
+                    break
+                i += 1
+                if i >= len(lines):
+                    break
+                buf = buf + "\n" + lines[i]
+            if buf.startswith("'") and buf.endswith("'") and len(buf) >= 2:
+                result[key] = _unescape_single_quoted(buf)
+            i += 1
+            continue
+        # Bare value (legacy / hand-edited).
+        result[key] = rhs.strip()
+        i += 1
+    return result
+
+
+def _write_secrets_file(entries: dict[str, str]) -> None:
+    """Atomically rewrite secrets.env from a dict.
+    Creates parent dir, uses umask 077, and ensures mode 0600 on the
+    final file. Atomic via tmp + rename within the same directory."""
+    SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SECRETS_FILE.parent / (SECRETS_FILE.name + ".tmp")
+    old_umask = os.umask(0o077)
+    try:
+        body_lines = [
+            "# OpenDeclawed secrets — managed by scripts/wizard.py",
+            "# File mode MUST remain 0600. FileVault provides at-rest encryption.",
+            "# Source from bash with: set -a; source secrets.env; set +a",
+            "",
+        ]
+        for key in sorted(entries.keys()):
+            body_lines.append(f"{key}={_shell_escape(entries[key])}")
+        tmp.write_text("\n".join(body_lines) + "\n", encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(SECRETS_FILE)
+    finally:
+        os.umask(old_umask)
 
 
 def store_secret(key: str, value: str) -> None:
-    """Store a secret in the macOS Keychain. Never prints value."""
-    subprocess.run(
-        [
-            "security",
-            "add-generic-password",
-            "-U",
-            "-s", KEYCHAIN_SERVICE,
-            "-a", KEYCHAIN_SERVICE,
-            "-l", key,
-            "-w", value,
-        ],
-        check=True,
-        capture_output=True,
-    )
+    """Idempotently write a secret to ~/.opendeclawed/secrets.env."""
+    entries = _read_secrets_file()
+    entries[key] = value
+    _write_secrets_file(entries)
 
 
 def get_secret(key: str) -> str:
-    """Retrieve a secret from the macOS Keychain. Returns empty string on miss."""
-    result = subprocess.run(
-        [
-            "security",
-            "find-generic-password",
-            "-s", KEYCHAIN_SERVICE,
-            "-a", KEYCHAIN_SERVICE,
-            "-l", key,
-            "-w",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    """Read a secret from ~/.opendeclawed/secrets.env. '' if missing."""
+    return _read_secrets_file().get(key, "")
+
+
+def delete_secret(key: str) -> None:
+    """Remove a secret from secrets.env (no-op if absent)."""
+    entries = _read_secrets_file()
+    if key in entries:
+        entries.pop(key)
+        _write_secrets_file(entries)
 
 
 def secret_exists(key: str) -> bool:
-    return bool(get_secret(key))
+    return key in _read_secrets_file()
+
+
+# Compatibility shims: legacy names used in earlier wizard.py versions.
+keychain_set = store_secret
+keychain_get = get_secret
 
 
 # ---------------------------------------------------------------------------
