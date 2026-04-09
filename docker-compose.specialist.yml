@@ -1,7 +1,9 @@
 # OpenDeclawed — Specialist Node stack (single container).
 #
 # This compose file is for the Raspberry Pi 5 specialist node.
-# It runs only openclaw-gateway — no Stalwart, Blocky, SearXNG, or egress-firewall.
+# It runs only openclaw-gateway + a local ollama sidecar — no Radicale, Blocky,
+# SearXNG, or egress-firewall. For services it lacks, the specialist escalates
+# back to the primary Mac Mini over Tailscale.
 #
 # USAGE:
 #   - Provisioned via `scripts/provision-specialist.sh` on the primary Mac Mini.

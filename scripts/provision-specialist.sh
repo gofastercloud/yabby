@@ -147,9 +147,7 @@ SPECIALIST_TZ="${SPECIALIST_TZ:-$DEFAULT_TZ}"
 # ── 4. Generate credentials ───────────────────────────────────────────────────
 printf "\n${BOLD}--- Generating credentials ---${RESET}\n\n"
 
-LF_AGENT_PASSWORD="$(openssl rand -hex 24)"
 OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 32)"
-ok "Generated LF_AGENT_PASSWORD (Stalwart mailbox password)"
 ok "Generated OPENCLAW_GATEWAY_TOKEN"
 
 # ── 5. Write /Volumes/bootfs/ssh (enables SSH on first boot) ─────────────────
@@ -170,8 +168,6 @@ TAILSCALE_AUTH_KEY=${TAILSCALE_AUTH_KEY}
 PRIMARY_TAILSCALE_FQDN=${PRIMARY_TAILSCALE_FQDN}
 TAILSCALE_DNS_SUFFIX=${TAILSCALE_DNS_SUFFIX}
 PRIMARY_USER=${PRIMARY_USER}
-LF_AGENT_USER=${SPECIALIST_NAME}@${PRIMARY_TAILSCALE_FQDN}
-LF_AGENT_PASSWORD=${LF_AGENT_PASSWORD}
 OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
 TZ=${SPECIALIST_TZ}
 EOF
@@ -235,17 +231,14 @@ printf "  Do not leave the SD card unattended or share images of it.\n\n"
 
 printf "${BOLD}Generated credentials (save these now — not stored on Mac):${RESET}\n"
 printf "  Specialist name:         %s\n" "$SPECIALIST_NAME"
-printf "  Stalwart mailbox user:   %s@%s\n" "$SPECIALIST_NAME" "$PRIMARY_TAILSCALE_FQDN"
-printf "  Stalwart mailbox pass:   %s\n" "$LF_AGENT_PASSWORD"
 printf "  OpenClaw gateway token:  %s\n" "$OPENCLAW_GATEWAY_TOKEN"
 printf "\n"
 
 printf "${BOLD}Next steps:${RESET}\n"
-printf "  1. On the primary Mac Mini, create the Stalwart mailbox for this specialist:\n"
-printf "     mailbox user: %s@<your-domain>  password: %s\n" "$SPECIALIST_NAME" "$LF_AGENT_PASSWORD"
-printf "  2. Eject the SD card:  diskutil eject %s\n" "$BOOT_VOLUME"
-printf "  3. Insert the SD card into the Raspberry Pi 5 and power it on.\n"
-printf "  4. Watch the Tailscale admin console for '%s' to appear.\n" "$SPECIALIST_NAME"
-printf "  5. SSH in after it appears:  ssh pi@%s.%s\n" "$SPECIALIST_NAME" "$TAILSCALE_DNS_SUFFIX"
-printf "  6. Check firstrun log if anything looks wrong:  cat /boot/firstrun.log\n"
+printf "  1. Eject the SD card:  diskutil eject %s\n" "$BOOT_VOLUME"
+printf "  2. Insert the SD card into the Raspberry Pi 5 and power it on.\n"
+printf "  3. Watch the Tailscale admin console for '%s' to appear.\n" "$SPECIALIST_NAME"
+printf "  4. SSH in after it appears:  ssh pi@%s.%s\n" "$SPECIALIST_NAME" "$TAILSCALE_DNS_SUFFIX"
+printf "  5. Check firstrun log if anything looks wrong:  cat /boot/firstrun.log\n"
+printf "  6. Register the specialist on the primary:  scripts/register-specialist.sh %s\n" "$SPECIALIST_NAME"
 printf "\n"

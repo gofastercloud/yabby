@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-scripts/guard.py — Prompt injection pre-filter using Meta's PromptGuard-86M.
+scripts/guard.py — Prompt injection pre-filter.
 
 Reads external content from stdin and exits:
   0  — content appears safe
@@ -8,14 +8,14 @@ Reads external content from stdin and exits:
   2  — model unavailable (fail-open: caller should proceed with warning)
 
 Usage:
-  echo "$email_body" | python3 scripts/guard.py
-  echo "$rss_item"   | python3 scripts/guard.py --source "RSS feed: risky.biz"
+  echo "$email_body" | uv run python scripts/guard.py
+  echo "$rss_item"   | uv run python scripts/guard.py --source "RSS feed: risky.biz"
 
-The model (86M BERT-class, ~330MB) is downloaded once to ~/.cache/huggingface/.
-Inference: ~20-40ms on M4 Pro CPU. Safe to call per-email, per-feed-item.
+The model (~370 MB) is downloaded once to ~/.cache/huggingface/.
+Inference: ~30-50 ms CPU on M4 Pro. Safe to call per-email, per-feed-item.
 
 Model: protectai/deberta-v3-base-prompt-injection-v2
-  Apache 2.0, ungated DeBERTa-v3-base (~184M params) fine-tuned by ProtectAI
+  Apache 2.0, ungated DeBERTa-v3-base (~184 M params) fine-tuned by ProtectAI
   for prompt injection detection. Chosen over meta-llama/Prompt-Guard-86M
   because the Meta model is gated on HuggingFace.
   Classes: SAFE, INJECTION (binary).
@@ -40,11 +40,12 @@ INJECTION_LABELS = ("INJECTION", "JAILBREAK")  # labels that trigger quarantine
 
 
 def load_model():
-    """Load PromptGuard from cache or download on first run."""
+    """Load the prompt-injection classifier from cache, or download on first run."""
     try:
         from transformers import pipeline
-        # device=-1 forces CPU — no GPU needed for 86M params.
-        # MPS would work on Apple Silicon but adds startup overhead for this size.
+        # device=-1 forces CPU — no GPU needed for this size.
+        # MPS would work on Apple Silicon but adds startup overhead that dominates
+        # single-shot inference at this model size.
         classifier = pipeline(
             "text-classification",
             model=MODEL_ID,
@@ -55,7 +56,7 @@ def load_model():
         return classifier
     except ImportError:
         print(
-            "transformers library not installed. Run: uv pip install transformers torch",
+            "transformers not installed. Run: uv sync --extra guard",
             file=sys.stderr,
         )
         return None

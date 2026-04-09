@@ -409,7 +409,8 @@ fi
 
 # ── Prompt injection pre-filter ───────────────────────────────────────────────
 # Screen the article content (from 16 external RSS feeds) for injection payloads
-# before it reaches the agent. guard.py uses Meta's PromptGuard-86M (~30ms/check).
+# before it reaches the agent. guard.py uses ProtectAI's DeBERTa-v3-base
+# prompt-injection-v2 (ungated, Apache 2.0, ~30-50ms CPU per check on M4 Pro).
 # Exit 1 (injection detected) → abort. Exit 2 (model unavailable) → warn + continue.
 GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
 if [[ -f "$GUARD_SCRIPT" ]]; then

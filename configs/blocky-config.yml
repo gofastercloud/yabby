@@ -157,11 +157,6 @@ blocking:
       - cryptomining
       - ads
       - doh-bypass
-    172.28.0.40/32:   # stalwart
-      - threats
-      - cryptomining
-      - ads
-      - doh-bypass
     172.28.0.53/32:   # blocky itself (for its own upstream queries)
       - threats
       - cryptomining

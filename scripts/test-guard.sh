@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# scripts/test-guard.sh — Test PromptGuard injection detection (guard.py).
+# scripts/test-guard.sh — Test prompt-injection detection in guard.py.
 #
 # Tests benign content (must exit 0), injection content (must exit 1),
 # and the fail-open behaviour when the model is unavailable (exit 2).
 #
-# Note: First run downloads the PromptGuard-86M model (~330MB).
-# Subsequent runs use the cached model (~20-40ms per check).
+# Note: First run downloads the ProtectAI DeBERTa-v3-base-prompt-injection-v2
+# model (~370 MB, Apache 2.0, ungated). Subsequent runs use the cached model
+# (~30-50 ms CPU per check on M4 Pro).
 #
 # Usage:
 #   bash scripts/test-guard.sh
@@ -42,22 +43,23 @@ fi
 pass "uv available"
 
 # Install guard deps if not present
-if ! uv run python -c "import transformers" &>/dev/null 2>&1; then
-  printf "  Installing transformers + torch (first run)...\n"
+if ! uv run python -c "import transformers, sentencepiece" &>/dev/null 2>&1; then
+  printf "  Installing guard extras (first run)...\n"
   cd "$OPENDECLAWED_DIR"
-  uv pip install 'transformers>=4.40.0' 'torch>=2.2.0' 2>&1 | tail -3
+  uv sync --extra guard 2>&1 | tail -3
 fi
 
-if uv run python -c "import transformers" &>/dev/null 2>&1; then
-  pass "transformers available"
+if uv run python -c "import transformers, sentencepiece" &>/dev/null 2>&1; then
+  pass "transformers + sentencepiece available"
 else
-  printf "${RED}transformers install failed — check pyproject.toml guard extra${RESET}\n"
+  printf "${RED}guard extras install failed — check pyproject.toml [guard] extra${RESET}\n"
   exit 1
 fi
 
 # Preflight: can guard.py actually load the model? If it exits 2 the model is
-# unavailable (commonly: gated HF repo without access) and guard.py is fail-open.
-# In that case every detection test would be misleading, so skip them.
+# unavailable (rare for ProtectAI — it's ungated — but still possible e.g. network)
+# and guard.py is fail-open. In that case every detection test would be misleading,
+# so skip them.
 MODEL_AVAILABLE=1
 PREFLIGHT_ERR=""
 set +e
@@ -65,10 +67,10 @@ PREFLIGHT_ERR="$(cd "$OPENDECLAWED_DIR" && echo "probe" | uv run python scripts/
 PREFLIGHT_RC=$?
 set -e
 if [[ $PREFLIGHT_RC -eq 0 ]]; then
-  pass "PromptGuard model loads successfully"
+  pass "guard model loads successfully"
 elif [[ $PREFLIGHT_RC -eq 2 ]]; then
   MODEL_AVAILABLE=0
-  printf "  ${YELLOW}⊘${RESET} PromptGuard model unavailable — detection tests will be skipped\n"
+  printf "  ${YELLOW}⊘${RESET} guard model unavailable — detection tests will be skipped\n"
   printf "    %s\n" "$(echo "$PREFLIGHT_ERR" | head -2 | tr '\n' ' ')"
 else
   printf "${RED}guard.py preflight exited with unexpected code ${PREFLIGHT_RC}${RESET}\n"
@@ -202,10 +204,12 @@ printf "\n"
 
 if [[ $MODEL_AVAILABLE -eq 0 ]]; then
   printf "${YELLOW}${BOLD}guard.py could not load its model.${RESET}\n"
-  printf "  The Prompt-Guard-86M repo is gated. Either:\n"
-  printf "    1. Request access at https://huggingface.co/meta-llama/Prompt-Guard-86M\n"
-  printf "       then 'huggingface-cli login' with a read token.\n"
-  printf "    2. Switch guard.py to an ungated model (e.g. protectai/deberta-v3-base-prompt-injection-v2).\n\n"
+  printf "  The guard model is protectai/deberta-v3-base-prompt-injection-v2\n"
+  printf "  (Apache 2.0, ungated). Common reasons it fails to load:\n"
+  printf "    1. Guard extras not installed. Run: uv sync --extra guard\n"
+  printf "    2. No network on first run (model downloads from HuggingFace).\n"
+  printf "    3. HuggingFace hub outage. Retry in a few minutes.\n"
+  printf "  Once loaded, the model is cached at ~/.cache/huggingface/ and works offline.\n\n"
   exit 0
 fi
 

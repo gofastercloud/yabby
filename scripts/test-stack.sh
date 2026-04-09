@@ -71,7 +71,8 @@ done
 if [[ ${#MISSING_VARS[@]} -gt 0 ]]; then
   warn "Missing env vars: ${MISSING_VARS[*]}"
   warn "Secrets-dependent containers may not start — that's expected in test mode"
-  warn "Set them via Keychain + start.sh for a full test"
+  warn "Run the wizard first to populate ~/.opendeclawed/secrets.env, then source it:"
+  warn "  set -a; source ~/.opendeclawed/secrets.env; set +a"
 fi
 
 # ── Start stack ───────────────────────────────────────────────────────────────
@@ -177,19 +178,14 @@ else
   warn "SearXNG search API: 0 results for 'openssh cve' — engines may be warming up"
 fi
 
-# Stalwart IMAP
-if nc -z 127.0.0.1 143 2>/dev/null; then
-  pass "Stalwart IMAP: port 143 open"
-else
-  fail "Stalwart IMAP: port 143 not responding"
-fi
-
-# Stalwart CalDAV
-if curl -sf --max-time 5 "http://127.0.0.1:8080/" &>/dev/null; then
-  pass "Stalwart CalDAV: HTTP responding at 127.0.0.1:8080"
-else
-  fail "Stalwart CalDAV: not responding at 127.0.0.1:8080"
-fi
+# Radicale CalDAV — Stalwart was dropped in v0.2 (email moved to Resend).
+# Radicale provides calendar-only on 127.0.0.1:5232. Any 2xx/3xx/401 response
+# proves the server is up and authenticating; 401 is expected without credentials.
+RADICALE_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:5232/" || echo 000)"
+case "$RADICALE_CODE" in
+  2*|3*|401) pass "Radicale CalDAV: responding at 127.0.0.1:5232 (HTTP ${RADICALE_CODE})" ;;
+  *) fail "Radicale CalDAV: not responding at 127.0.0.1:5232 (HTTP ${RADICALE_CODE})" ;;
+esac
 
 # Dozzle
 if curl -sf --max-time 5 "http://127.0.0.1:9999/" &>/dev/null; then
