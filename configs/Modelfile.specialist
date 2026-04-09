@@ -1,0 +1,24 @@
+# Ollama Modelfile — specialist node (RPi5/RPi4)
+#
+# Creates the 'specialist' model on the local Ollama sidecar.
+# Base: gemma4:e2b — Google Gemma 4 efficient 2B model.
+#   ~1.5 GB download, 8-12 tok/s on RPi5 CPU (ARM64).
+#   Confirmed working on Pi5 8GB: https://dev.to/alanwest/gemma-4-runs-on-a-raspberry-pi-i-tested-it-56c5
+#
+# Context: capped at 4096 tokens (not the model's full 128K) due to Pi5 RAM
+# constraints. Treat effective context as 16K-32K max in practice.
+#
+# This model handles routine tasks locally. Complex tasks should be escalated
+# to the primary via the OpenClaw sessions API (PRIMARY_OPENCLAW_URL).
+#
+# Build: ollama create specialist -f /modelfiles/Modelfile.specialist
+#   (container path; host path is configs/Modelfile.specialist)
+# Pull:  ollama pull gemma4:e2b
+
+FROM gemma4:e2b
+
+PARAMETER temperature 0.7
+PARAMETER num_ctx 4096
+PARAMETER num_predict 1024
+
+SYSTEM "You are a specialist sub-agent running on a Raspberry Pi 5. You are efficient, concise, and focused. For tasks requiring deep reasoning, large context (>3K tokens input), or primary-only tools (email, calendar, web search), escalate to the primary agent rather than struggling locally."

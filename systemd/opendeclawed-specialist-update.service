@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenDeclawed Specialist — Update
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/opendeclawed
+ExecStart=/bin/bash /home/pi/opendeclawed/scripts/update-specialist.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=opendeclawed-specialist-update

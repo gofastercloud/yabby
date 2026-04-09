@@ -57,6 +57,8 @@
       "edit",
       "sessions_list",
       "sessions_history",
+      "sessions_spawn",    // Spawn a task session on a registered specialist
+      "sessions_send",     // Send a follow-up message to an active session
       "web_search"
     ],
     "deny": [
@@ -70,6 +72,23 @@
       "exec"
     ]
   },
+
+  // ── Specialist Nodes ──────────────────────────────────────────────────────────
+  // Secondary OpenClaw instances (RPi5/RPi4) that can be delegated tasks.
+  // To register a new specialist: run scripts/register-specialist.sh on this machine,
+  // then paste the generated JSON block here and restart openclaw-gateway.
+  //
+  // Each specialist uses a local small model (llama3.2:3b/1b) for routine tasks
+  // and escalates to this primary gateway for complex work.
+  "specialists": [
+    // Example (paste generated block from register-specialist.sh here):
+    // {
+    //   "name": "rpi5-research",
+    //   "url": "https://${SPECIALIST_RPI5_RESEARCH_FQDN}:18789",
+    //   "token": "${SPECIALIST_RPI5_RESEARCH_TOKEN}",
+    //   "role": "research"
+    // }
+  ],
 
   // ── Heartbeat ────────────────────────────────────────────────────────────────
   "heartbeat": {
