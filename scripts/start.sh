@@ -4,6 +4,16 @@
 # Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
+# Bash 5+ required. macOS system bash 3.2 has a known parser bug with
+# heredocs inside $(...) command substitution and is missing modern features
+# this script and its callees rely on.
+if (( BASH_VERSINFO[0] < 5 )); then
+  printf "ERROR: this script requires bash 5 or newer. You're running: %s\n" "$BASH_VERSION" >&2
+  printf "Install it with: brew install bash\n" >&2
+  printf "And ensure /opt/homebrew/bin is ahead of /bin in PATH.\n" >&2
+  exit 1
+fi
+
 # ── Colour helpers ────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -131,6 +141,13 @@ else
 fi
 
 # ── 7. Docker Compose up ──────────────────────────────────────────────────────
+# openclaw-gateway has a nested-mount situation: ~/.opendeclawed is mounted
+# read-only at /home/node/.opendeclawed, and the openclaw-data named volume is
+# mounted on top at /home/node/.opendeclawed/state. Docker cannot create the
+# state/ directory inside the read-only parent at runtime, so it must already
+# exist on the host before `docker compose up`. Pre-create it here.
+mkdir -p "${HOME}/.opendeclawed/state"
+
 info "Starting Docker sidecar stack..."
 cd "$OPENDECLAWED_DIR"
 docker compose up -d
