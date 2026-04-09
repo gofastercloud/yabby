@@ -62,7 +62,7 @@ Networks:
 | `scripts/install-launchd.sh` | Generates + installs personalised launchd plists |
 | `docker-compose.yml` | 6-container hardened stack, SHA256-pinned images |
 | `Brewfile` | All system dependencies |
-| `pyproject.toml` | Python deps for wizard (Rich, httpx, keyring, jinja2) |
+| `pyproject.toml` | Python deps for wizard (Rich, httpx, jinja2) + `[guard]` extra (transformers, torch, sentencepiece) |
 | `openclaw/openclaw.json` | Agent config: LLM, tools, Telegram, email, calendar |
 | `openclaw/SOUL.md` | Agent identity + prompt injection defences |
 | `openclaw/HEARTBEAT.md` | Proactive check-in schedule |
