@@ -95,16 +95,15 @@
     }
   },
 
-  // ── Email (IMAP via Stalwart) ────────────────────────────────────────────────
-  // Stalwart IMAP on port 143 (CAP_NET_BIND_SERVICE, non-root).
-  // Connection is local Docker network (openclaw-internal) — no TLS needed.
+  // ── Email (Maildir populated by Resend inbound poller) ──────────────────────
+  // scripts/resend-inbound-poll.sh runs via launchd every 5 minutes and
+  // deposits new messages into ~/.opendeclawed/inbox/new as maildir-format
+  // .eml files. No IMAP server, no open ports, no credentials in the stack.
+  // Resend handles all MX + inbound parsing; we just poll the REST API.
   "email": {
-    "imap": {
-      "host": "stalwart",
-      "port": 143,
-      "user": "${LF_AGENT_USER}",
-      "password": "${LF_AGENT_PASSWORD}",
-      "tls": false
+    "maildir": {
+      "path": "/host/inbox",
+      "moveToCur": true
     }
   },
 
