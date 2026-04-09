@@ -1,0 +1,43 @@
+# Dependabot configuration for OpenDeclawed.
+#
+# We keep the Python dependency updates narrow because this project is a
+# systems installer, not a library — every bump touches scripts that talk
+# to real infrastructure, so we'd rather review them than auto-merge.
+
+version: 2
+updates:
+  # Python runtime deps declared in pyproject.toml.
+  # uv.lock is gitignored, so Dependabot should NOT chase lockfile bumps.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    # Only direct deps — transitive bumps are noise since we don't commit uv.lock.
+    allow:
+      - dependency-type: "direct"
+    # Don't bump major versions automatically; they tend to break things.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
+  # GitHub Actions versions (used by .github/workflows/ci.yml).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 2
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "chore(ci)"
+      include: "scope"
