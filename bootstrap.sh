@@ -127,16 +127,25 @@ launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.
 sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdvertisements -bool true 2>/dev/null || true
 ok "Performance: App Nap off, animations off, fast key repeat"
 
+# FileVault is MANDATORY — it provides the at-rest encryption for
+# ~/.opendeclawed/secrets.env. Without it, a powered-off disk leaks every
+# secret the wizard wrote. Refuse to continue if it's not enabled.
 FV_STATUS=$(fdesetup status 2>/dev/null | head -1 || echo "unknown")
-if echo "$FV_STATUS" | grep -qi "on"; then
+if echo "$FV_STATUS" | grep -qi "FileVault is On"; then
   ok "FileVault: enabled"
 else
-  warn "FileVault is NOT enabled."
+  warn "FileVault is NOT enabled. OpenDeclawed requires it for secrets.env at-rest encryption."
   printf "Enable FileVault now? [y/N]: "; read -r FV_ENABLE
-  if [[ "${FV_ENABLE,,}" == "y" ]]; then
-    sudo fdesetup enable -user "$CURRENT_USER" \
-      || warn "Enable manually: System Settings → Privacy & Security → FileVault"
-  fi
+  case "$FV_ENABLE" in
+    y|Y|yes|YES|Yes)
+      sudo fdesetup enable -user "$CURRENT_USER" \
+        || die "FileVault enable failed. Enable manually (System Settings → Privacy & Security → FileVault) and re-run."
+      ok "FileVault: enabling (macOS will complete encryption in the background)"
+      ;;
+    *)
+      die "FileVault is required. Enable it via System Settings → Privacy & Security → FileVault and re-run bootstrap.sh."
+      ;;
+  esac
 fi
 
 # ── Homebrew ──────────────────────────────────────────────────────────────────
@@ -295,17 +304,35 @@ sudo chmod 644 "$SSHD_BOOTSTRAP"
 sudo launchctl kickstart -k system/com.openssh.sshd 2>/dev/null || true
 ok "SSH: enabled, temporary password auth, restricted to $CURRENT_USER"
 
+# ── Screen Sharing (VNC over Tailscale) ───────────────────────────────────────
+section "Screen Sharing"
+
+# Enable Screen Sharing (VNC on port 5900). Accessible via Tailscale only —
+# port 5900 is not forwarded in the router, so this is safe.
+# Connect from macOS: open vnc://<tailscale-fqdn>  (uses macOS user credentials)
+sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
+sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw \
+  --add "/System/Library/CoreServices/ScreensharingAgent.app" 2>/dev/null || true
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw \
+  --unblockapp "/System/Library/CoreServices/ScreensharingAgent.app" 2>/dev/null || true
+
+ok "Screen Sharing: enabled (port 5900, macOS credentials)"
+ok "Connect: open vnc://${TS_FQDN}"
+
 # ── Done ──────────────────────────────────────────────────────────────────────
 section "Bootstrap Complete"
 
 printf "\n${GREEN}${BOLD}Bootstrap complete.${RESET}\n\n"
 
 printf "${BOLD}Summary:${RESET}\n"
-printf "  ✓ Hostname:     %s\n" "$NEW_HOST"
-printf "  ✓ Timezone:     %s\n" "$NEW_TZ"
-printf "  ✓ Tailscale:    %s  (%s)\n" "$TS_FQDN" "$TS_IP"
-printf "  ✓ Dependencies: Homebrew, Tailscale, OrbStack, Ollama, restic, ...\n"
-printf "  ✓ SSH:          enabled (temporary password auth)\n\n"
+printf "  ✓ Hostname:       %s\n" "$NEW_HOST"
+printf "  ✓ Timezone:       %s\n" "$NEW_TZ"
+printf "  ✓ Tailscale:      %s  (%s)\n" "$TS_FQDN" "$TS_IP"
+printf "  ✓ Dependencies:   Homebrew, Tailscale, OrbStack, Ollama, restic, ...\n"
+printf "  ✓ SSH:            enabled (temporary password auth)\n"
+printf "  ✓ Screen Sharing: vnc://%s\n\n" "$TS_FQDN"
 
 printf "${BOLD}${CYAN}Now, on your MacBook:${RESET}\n\n"
 printf "  ${BOLD}curl -fsSL %s/install.sh | bash${RESET}\n\n" "$REPO_URL"

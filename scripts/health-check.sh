@@ -17,29 +17,40 @@ section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
-# Load per-install config if present (may set TAILSCALE_EXIT_NODE, BACKUP_DEST, etc.)
+# Load per-install config — key-by-key only, never source.
+# Sourcing allows arbitrary code execution via config file manipulation (see threat model T2).
 CONFIG_FILE="${HOME}/.opendeclawed/config"
-if [[ -f "$CONFIG_FILE" ]]; then
-  # shellcheck source=/dev/null
-  source "$CONFIG_FILE"
-fi
 
-# ── Keychain helpers ──────────────────────────────────────────────────────────
-keychain_get() {
-  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
+config_get() {
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
+  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
+    | cut -d= -f2- | tr -d "\"'"
 }
 
-SLACK_WEBHOOK="$(keychain_get SLACK_WEBHOOK)"
-TELEGRAM_BOT_TOKEN="$(keychain_get TELEGRAM_BOT_TOKEN)"
-TELEGRAM_CHAT_ID="$(keychain_get TELEGRAM_CHAT_ID)"
-RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
-export RESTIC_PASSWORD
+# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+if [[ -f "$SECRETS_FILE" ]]; then
+  PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
+  [[ "$PERMS" == "600" ]] || { printf "secrets.env permissions %s, expected 600\n" "$PERMS" >&2; exit 1; }
+  set -a; source "$SECRETS_FILE"; set +a
+fi
+# Health check is tolerant of missing secrets — it just skips those checks.
+# RESTIC_PASSWORD exported by `set -a` above if present.
 
-DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/opendeclawed"
-RESTIC_REPOSITORY="${BACKUP_DEST:-$DEFAULT_BACKUP_DEST}"
+RESTIC_REPOSITORY="${BACKUP_DEST:-$(config_get BACKUP_DEST)}"
 export RESTIC_REPOSITORY
 
+OLLAMA_HOST="${OLLAMA_HOST:-$(config_get OLLAMA_HOST)}"
 OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+
+# Optional config overrides — all have safe defaults if not set.
+TAILSCALE_EXIT_NODE="$(config_get TAILSCALE_EXIT_NODE)"
+BACKUP_WARN_HOURS="$(config_get BACKUP_WARN_HOURS)"
+STALWART_IMAP_HOST="$(config_get STALWART_IMAP_HOST)"
+STALWART_IMAP_PORT="$(config_get STALWART_IMAP_PORT)"
+SEARXNG_HOST="$(config_get SEARXNG_HOST)"
+SEARXNG_PORT="$(config_get SEARXNG_PORT)"
+BLOCKY_DNS_HOST="$(config_get BLOCKY_DNS_HOST)"
 
 printf "\n${BOLD}=== OpenDeclawed Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
@@ -240,6 +251,24 @@ else:
   fi
 else
   warn "Restic check skipped (repo not mounted, restic not installed, or no password in Keychain)"
+fi
+
+# ── 10. Wiki knowledge base ──────────────────────────────────────────────────
+section "Wiki Knowledge Base"
+WIKI_DIR="${HOME}/.opendeclawed/wiki"
+if [[ -d "$WIKI_DIR" ]]; then
+  WIKI_PAGE_COUNT="$(find "$WIKI_DIR" -name '*.md' ! -name 'INDEX.md' ! -name 'LINT-*.md' 2>/dev/null | wc -l | tr -d ' ')"
+  WIKI_LAST_COMPILE=""
+  if [[ -f "${WIKI_DIR}/INDEX.md" ]]; then
+    WIKI_LAST_COMPILE="$(grep 'Last compiled:' "${WIKI_DIR}/INDEX.md" 2>/dev/null | head -1 | sed 's/.*Last compiled: //' | cut -d'|' -f1 | tr -d '*' | xargs)"
+  fi
+  if [[ "$WIKI_PAGE_COUNT" -eq 0 ]]; then
+    warn "Wiki exists but has no pages yet — runs Sunday 04:00"
+  else
+    pass "Wiki: ${WIKI_PAGE_COUNT} page(s)${WIKI_LAST_COMPILE:+ | last compiled: ${WIKI_LAST_COMPILE}}"
+  fi
+else
+  warn "Wiki directory not found — will be created at next start"
 fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────

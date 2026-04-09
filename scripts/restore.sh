@@ -12,14 +12,14 @@ warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 prompt(){ printf "${BOLD}%s${RESET} " "$*"; }
 
-# ── Secrets from Keychain ──────────────────────────────────────────────────────
-keychain_get() {
-  security find-generic-password -a "opendeclawed" -l "$1" -w 2>/dev/null || true
-}
+# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+[[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
+PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
+[[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
+set -a; source "$SECRETS_FILE"; set +a
 
-RESTIC_PASSWORD="$(keychain_get RESTIC_PASSWORD)"
-[[ -n "$RESTIC_PASSWORD" ]] || die "RESTIC_PASSWORD not found in Keychain"
-export RESTIC_PASSWORD
+[[ -n "${RESTIC_PASSWORD:-}" ]] || die "RESTIC_PASSWORD not set in ${SECRETS_FILE}"
 
 DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/opendeclawed"
 RESTIC_REPOSITORY="${BACKUP_DEST:-$DEFAULT_BACKUP_DEST}"
