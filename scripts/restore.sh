@@ -65,8 +65,9 @@ case "$CHOICE" in
     # Restore a specific path
     printf "\n${BOLD}Examples:${RESET}\n"
     printf "  /Users/YOU/.openclaw/openclaw.json   — restore just the agent config\n"
-    printf "  /Users/YOU/.openclaw/               — restore entire openclaw dir\n"
-    printf "  docker-volumes/stalwart-data.tar.gz  — restore the stalwart volume archive\n\n"
+    printf "  /Users/YOU/.openclaw/                — restore entire openclaw dir\n"
+    printf "  /Users/YOU/.opendeclawed/radicale/   — restore Radicale CalDAV data\n"
+    printf "  docker-volumes/openclaw-data.tar.gz  — restore the openclaw-data volume archive\n\n"
     prompt "Path to restore (as it appears in the snapshot):"
     read -r RESTORE_PATH
 

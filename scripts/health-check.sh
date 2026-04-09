@@ -140,15 +140,22 @@ PYEOF
   fi
 fi
 
-# ── 4. Stalwart IMAP ──────────────────────────────────────────────────────────
-section "Stalwart IMAP"
-IMAP_HOST="${STALWART_IMAP_HOST:-127.0.0.1}"
-IMAP_PORT="${STALWART_IMAP_PORT:-143}"
-if nc -z "$IMAP_HOST" "$IMAP_PORT" 2>/dev/null; then
-  pass "IMAP port ${IMAP_PORT} open on ${IMAP_HOST}"
-else
-  fail "Stalwart IMAP not responding on ${IMAP_HOST}:${IMAP_PORT}"
-fi
+# ── 4. Radicale CalDAV ────────────────────────────────────────────────────────
+section "Radicale CalDAV"
+RADICALE_HOST="${RADICALE_HOST:-127.0.0.1}"
+RADICALE_PORT="${RADICALE_PORT:-5232}"
+# Discovery root: any HTTP response (200/207/302/401) means Radicale is alive.
+# 401 is the expected response without auth, and proves the server is up.
+RADICALE_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
+  --max-time 5 "http://${RADICALE_HOST}:${RADICALE_PORT}/" 2>/dev/null || echo '000')"
+case "$RADICALE_CODE" in
+  200|207|301|302|401)
+    pass "Radicale CalDAV responding at ${RADICALE_HOST}:${RADICALE_PORT} (HTTP ${RADICALE_CODE})"
+    ;;
+  *)
+    fail "Radicale CalDAV not responding at ${RADICALE_HOST}:${RADICALE_PORT} (HTTP ${RADICALE_CODE})"
+    ;;
+esac
 
 # ── 5. SearXNG ────────────────────────────────────────────────────────────────
 section "SearXNG"

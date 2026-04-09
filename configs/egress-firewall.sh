@@ -47,14 +47,12 @@ EGRESS_SUBNET="${EGRESS_SUBNET:-172.28.0.0/24}"
 GW_IP="${GW_IP:-172.28.0.10}"       # openclaw-gateway
 DOZZLE_IP="${DOZZLE_IP:-}"          # dozzle is internal-only, no egress IP
 SEARXNG_IP="${SEARXNG_IP:-172.28.0.30}"   # searxng
-STALWART_IP="${STALWART_IP:-172.28.0.40}" # stalwart
 BLOCKY_IP="${BLOCKY_IP:-172.28.0.53}"     # blocky
+# Note: radicale lives only on openclaw-internal (172.27.0.50). It has no
+# egress IP and therefore no rules in this file.
 
 # Blocky's internal-network IP — used as the authoritative DNS by all containers.
 BLOCKY_INTERNAL_IP="${BLOCKY_INTERNAL_IP:-172.27.0.53}"
-
-# Outbound SMTP relay port (587 for Resend / any STARTTLS relay; change to 465 for implicit TLS).
-SMTP_RELAY_PORT="${SMTP_RELAY_PORT:-587}"
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -116,9 +114,6 @@ block_doh_resolver_ips "$GW_IP"
 
 # Ollama on the host (OpenAI-compatible API)
 ipt -s "$GW_IP" -p tcp --dport 11434 -j ACCEPT
-# Stalwart IMAP and CalDAV via host loopback (reached through host-gateway)
-ipt -s "$GW_IP" -p tcp --dport 143  -j ACCEPT
-ipt -s "$GW_IP" -p tcp --dport 8080 -j ACCEPT
 # Blocky DNS (TCP path — some resolvers use TCP for large responses)
 ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
 # SearXNG search API
@@ -128,26 +123,7 @@ ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
 # Deny everything else from the gateway
 ipt -s "$GW_IP" -j DROP
 
-# ─── 3. stalwart (MTA) ────────────────────────────────────────────────────────
-# Stalwart needs: port 25 for SMTP receive handshakes, the configured relay port
-# for outbound relay, and HTTPS for relay provider API calls.
-block_rfc1918        "$STALWART_IP"
-block_direct_dns     "$STALWART_IP"
-block_doh_resolver_ips "$STALWART_IP"
-
-# Blocky DNS (both UDP and TCP — MX lookups may exceed UDP payload limits)
-ipt -s "$STALWART_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
-ipt -s "$STALWART_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
-# SMTP receive: port 25 outbound so Stalwart can respond to inbound connections
-ipt -s "$STALWART_IP" -p tcp --dport 25 -j ACCEPT
-# Outbound relay: port 587 (or 465 if SMTP_RELAY_PORT=465). DNS-filtered by Blocky.
-ipt -s "$STALWART_IP" -p tcp --dport "$SMTP_RELAY_PORT" -j ACCEPT
-# HTTPS: relay provider API health checks, webhook callbacks
-ipt -s "$STALWART_IP" -p tcp --dport 443 -j ACCEPT
-# Deny everything else from Stalwart
-ipt -s "$STALWART_IP" -j DROP
-
-# ─── 4. searxng ───────────────────────────────────────────────────────────────
+# ─── 3. searxng ───────────────────────────────────────────────────────────────
 # Search engines are reachable on HTTP and HTTPS. Nothing else.
 block_rfc1918        "$SEARXNG_IP"
 block_direct_dns     "$SEARXNG_IP"
@@ -159,7 +135,7 @@ ipt -s "$SEARXNG_IP" -p tcp --dport 80  -j ACCEPT
 ipt -s "$SEARXNG_IP" -p tcp --dport 443 -j ACCEPT
 ipt -s "$SEARXNG_IP" -j DROP
 
-# ─── 5. blocky ────────────────────────────────────────────────────────────────
+# ─── 4. blocky ────────────────────────────────────────────────────────────────
 # Blocky's upstreams are DoH (port 443). Bootstrap resolution needs plain DNS.
 # No RFC1918 lateral movement needed.
 block_rfc1918 "$BLOCKY_IP"
@@ -171,7 +147,7 @@ ipt -s "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
 ipt -s "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
 ipt -s "$BLOCKY_IP" -j DROP
 
-# ─── 6. Drop unknown egress-network sources; pass everything else ─────────────
+# ─── 5. Drop unknown egress-network sources; pass everything else ─────────────
 # Catch any container that joins the egress network without an explicit ruleset above.
 ipt -s "$EGRESS_SUBNET" -j DROP
 # RETURN: let Docker's built-in rules handle traffic outside the egress subnet.
