@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.calendar-summary</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
+        <string>Send me my calendar summary for today via Telegram. Include: all events with their time, location or join link if present, and any back-to-back conflicts. Flag anything that starts within 2 hours. If the day is clear, say so briefly.</string>
+    </array>
+
+    <!-- Fire at 07:55 local time (Mini should be in Australia/Sydney timezone) -->
+    <!-- 5 minutes before the 08:00 heartbeat window opens -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>7</integer>
+        <key>Minute</key>
+        <integer>55</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${HOME}/Library/Logs/opendeclawed/calendar-summary.log</string>
+    <key>StandardErrorPath</key>
+    <string>${HOME}/Library/Logs/opendeclawed/calendar-summary.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>
