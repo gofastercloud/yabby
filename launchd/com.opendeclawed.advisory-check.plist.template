@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.advisory-check</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/check-advisories.sh</string>
+    </array>
+
+    <!-- Fire every 30 minutes -->
+    <key>StartInterval</key>
+    <integer>1800</integer>
+
+    <key>StandardOutPath</key>
+    <string>${HOME}/Library/Logs/opendeclawed/advisory-check.log</string>
+    <key>StandardErrorPath</key>
+    <string>${HOME}/Library/Logs/opendeclawed/advisory-check.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <!-- Run at load so the first check happens immediately after install -->
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
