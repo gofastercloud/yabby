@@ -10,7 +10,7 @@
 #
 # Requirements:
 #   CF_TOKEN   — CF API token (Zone:Read + Zone:DNS:Edit + Account:Tunnel:Edit)
-#   CF_DOMAIN  — zone name (e.g. bordersquirrel.io)
+#   CF_DOMAIN  — zone name (e.g. example.com)
 #   Docker running (OrbStack)
 #
 # Usage:

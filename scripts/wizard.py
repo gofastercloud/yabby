@@ -67,7 +67,6 @@ CONFIG_DIR = Path.home() / ".opendeclawed"
 STATE_FILE = CONFIG_DIR / "wizard-state.json"
 CONFIG_FILE = CONFIG_DIR / "config"
 ENV_FILE = CONFIG_DIR / ".env"
-LIFE_FIREWALL_ENV = CONFIG_DIR / "life-firewall.env"
 MODELFILE = PROJECT_DIR / "configs" / "Modelfile"
 OPENCLAW_JSON = PROJECT_DIR / "openclaw" / "openclaw.json"
 DOCKER_COMPOSE = PROJECT_DIR / "docker-compose.yml"
@@ -239,11 +238,6 @@ def delete_secret(key: str) -> None:
 
 def secret_exists(key: str) -> bool:
     return key in _read_secrets_file()
-
-
-# Compatibility shims: legacy names used in earlier wizard.py versions.
-keychain_set = store_secret
-keychain_get = get_secret
 
 
 # ---------------------------------------------------------------------------
@@ -1037,14 +1031,14 @@ def step_agent_name(state: dict) -> None:
     console.print(
         "Your OpenClaw agent needs a name. This is the persona it uses "
         "in Telegram messages, email signatures, and the blog.\n"
-        "  Default: derived from your domain (e.g. bordersquirrel.io → BorderSquirrel)\n"
+        "  Default: derived from your domain (e.g. example.com → BorderSquirrel)\n"
     )
 
     domain = state["data"].get("domain", "")
     # Derive a default: take the part before the TLD, capitalise each word
     default_name = "Declawed"
     if domain:
-        base = domain.split(".")[0]  # e.g. "bordersquirrel"
+        base = domain.split(".")[0]  # e.g. "example"
         default_name = base.replace("-", " ").title().replace(" ", "")  # "BorderSquirrel"
 
     name = Prompt.ask("Agent name", default=default_name).strip()
@@ -1748,19 +1742,21 @@ def step_start_stack(state: dict) -> None:
     # scripts/start.sh also does this.
     remote_run("mkdir -p ~/.opendeclawed/state")
 
-    # Install PromptGuard-86M on Mini for injection pre-filtering
-    console.print("[cyan]Installing prompt injection guard (PromptGuard-86M)...[/cyan]")
-    console.print("[dim]Meta's 86M BERT model for injection detection (~330MB, one-time download)[/dim]")
+    # Install prompt-injection guard deps on the Mini.
+    # Uses ProtectAI's DeBERTa-v3-base-prompt-injection-v2 (Apache 2.0, ungated,
+    # ~370 MB model download on first invocation). sentencepiece + protobuf are
+    # required by DeBERTa-v3's SentencePiece tokenizer.
+    console.print("[cyan]Installing prompt injection guard (ProtectAI DeBERTa-v3)...[/cyan]")
     guard_rc = remote_run(
         f"cd {install_dir} && "
-        f"uv pip install 'transformers>=4.40.0' 'torch>=2.2.0' 2>&1 | tail -5"
+        f"uv sync --extra guard 2>&1 | tail -5"
     ).returncode
     if guard_rc == 0:
-        console.print("[green]PromptGuard dependencies installed.[/green]")
-        console.print("[dim]Model will download (~330MB) on first guard.py invocation.[/dim]")
+        console.print("[green]Guard dependencies installed.[/green]")
+        console.print("[dim]Model will download (~370 MB) on first guard.py invocation.[/dim]")
     else:
         console.print("[yellow]Guard install failed — injection screening will warn and fail-open.[/yellow]")
-        console.print("[dim]Retry manually: uv pip install transformers torch[/dim]")
+        console.print("[dim]Retry manually: uv sync --extra guard[/dim]")
 
     # Install launchd agents on Mini
     console.print("[cyan]Installing launchd agents on Mini...[/cyan]")
@@ -2465,7 +2461,8 @@ def step_specialist_write_config(state: dict) -> None:
 
     # ~/.opendeclawed/openclaw.json — mounted read-only into the gateway container.
     # Uses the local Ollama sidecar (http://ollama:11434/v1).
-    # No Stalwart / SearXNG — specialist nodes don't run those services.
+    # No Radicale / SearXNG / Resend — specialist nodes don't run those services;
+    # they escalate to the primary Mac Mini over Tailscale when they need them.
     # Sandbox disabled: no docker-in-docker on RPi hardware.
     openclaw_json = textwrap.dedent("""\
         {
