@@ -25,10 +25,40 @@ import sys
 import textwrap
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+
+# ---------------------------------------------------------------------------
+# Small text helpers
+# ---------------------------------------------------------------------------
+
+def slugify_email(name: str) -> str:
+    """Derive an email-safe local-part from a human agent name.
+
+    - ASCII-folds Unicode (``Déclau`` → ``declau``)
+    - Lower-cases
+    - Collapses runs of non-alphanumeric characters to a single underscore
+    - Trims leading/trailing underscores
+    - Falls back to ``assistant`` if the result would be empty
+
+    Examples:
+        Declawed          → declawed
+        Border Squirrel   → border_squirrel
+        C-3PO             → c_3po
+        Jean-Luc Picard   → jean_luc_picard
+        Bob 2.0           → bob_2_0
+        Déclau            → declau
+    """
+    s = unicodedata.normalize("NFKD", name or "")
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.lower()
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    s = s.strip("_")
+    return s or "assistant"
 
 # ---------------------------------------------------------------------------
 # Dependency guard — give a useful error before Rich is loaded
@@ -998,15 +1028,26 @@ def step_ollama_model(state: dict) -> None:
 
 
 def step_domain_email(state: dict) -> None:
-    """Step 4: Domain + email setup."""
+    """Step 4: Domain + email setup.
+
+    Runs AFTER step_agent_name so the assistant email default can be
+    derived from the agent name (slugify_email lower/snake/ascii-fold).
+    """
     console.rule("[bold]Step 4: Domain & Email[/bold]")
 
     saved_domain = state["data"].get("domain", "")
     domain = prompt("What domain will your assistant use? (e.g. example.com)", default=saved_domain)
     domain = domain.strip().lower().lstrip("@")
 
-    saved_assistant_email = state["data"].get("assistant_email", f"assistant@{domain}")
-    assistant_email = prompt("Assistant email address", default=saved_assistant_email)
+    # Derive the assistant email local-part from the agent name if the user
+    # hasn't already saved a custom value.
+    agent_name = state["data"].get("agent_name", "Declawed")
+    default_local = slugify_email(agent_name)
+    saved_assistant_email = state["data"].get("assistant_email", f"{default_local}@{domain}")
+    assistant_email = prompt(
+        f"Assistant email address (default derived from agent name '{agent_name}')",
+        default=saved_assistant_email,
+    )
 
     saved_owner_email = state["data"].get("owner_email", f"me@{domain}")
     owner_email = prompt("Your email address (where the assistant sends summaries)", default=saved_owner_email)
@@ -1026,21 +1067,21 @@ def step_domain_email(state: dict) -> None:
 
 
 def step_agent_name(state: dict) -> None:
-    """Step 19 — Agent Name: ask for the bot/agent persona name."""
+    """Step 19 — Agent Name: ask for the bot/agent persona name.
+
+    Runs BEFORE step_domain_email (despite its high ID, which is historical).
+    The name chosen here seeds the email local-part default in the next step
+    via slugify_email — e.g. "Border Squirrel" → border_squirrel@example.com.
+    """
     console.rule("[bold]Step 19 — Agent Name[/bold]")
     console.print(
         "Your OpenClaw agent needs a name. This is the persona it uses "
-        "in Telegram messages, email signatures, and the blog.\n"
-        "  Default: derived from your domain (e.g. example.com → BorderSquirrel)\n"
+        "in Telegram messages, email signatures, and the blog. It will "
+        "also seed the assistant's email address in the next step, e.g. "
+        "'Border Squirrel' → border_squirrel@your-domain.com.\n"
     )
 
-    domain = state["data"].get("domain", "")
-    # Derive a default: take the part before the TLD, capitalise each word
-    default_name = "Declawed"
-    if domain:
-        base = domain.split(".")[0]  # e.g. "example"
-        default_name = base.replace("-", " ").title().replace(" ", "")  # "BorderSquirrel"
-
+    default_name = state["data"].get("agent_name", "Declawed")
     name = Prompt.ask("Agent name", default=default_name).strip()
     if not name:
         name = default_name
@@ -1050,6 +1091,7 @@ def step_agent_name(state: dict) -> None:
     state["data"]["agent_name"] = name
     append_env("AGENT_NAME", name)
     console.print(f"  [green]Agent name set: {name}[/green]")
+    console.print(f"  [dim]Email local-part will default to: {slugify_email(name)}[/dim]")
     mark_complete(state, 19)
 
 
@@ -2344,8 +2386,13 @@ STEPS = [
     (1,  "System Check",             step_system_check),
     (2,  "Install Directory",        step_install_dir),
     (3,  "Ollama + Model",           step_ollama_model),
-    (4,  "Domain & Email",           step_domain_email),
+    # Agent name comes BEFORE domain+email so the email local-part can be
+    # slugified from the name the user just picked (e.g. "Border Squirrel"
+    # → border_squirrel@example.com). Both steps keep their original IDs
+    # (19 / 4) — the ID is just a state key, the list order decides when
+    # each step runs.
     (19, "Agent Name",               step_agent_name),
+    (4,  "Domain & Email",           step_domain_email),
     (5,  "DNS Setup",                step_cloudflare_dns),
     (6,  "Resend SMTP",              step_resend),
     (7,  "Telegram",                 step_telegram),
