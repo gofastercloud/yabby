@@ -64,9 +64,7 @@ export RESTIC_PASSWORD
 
 # Config file paths: Keychain overrides → config file fallback → hard default
 OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-$(keychain_get OPENCLAW_ENV_FILE)}"
-LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-$(keychain_get LIFE_FIREWALL_ENV)}"
 export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.openclaw/.env}"
-export LIFE_FIREWALL_ENV="${LIFE_FIREWALL_ENV:-${HOME}/.openclaw/life-firewall.env}"
 
 ok "Secrets loaded from Keychain"
 
@@ -205,6 +203,5 @@ if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then
   printf "  Dozzle (TS)     https://%s:9999  (via tailscale serve)\n" "$TAILSCALE_IP"
 fi
 printf "  SearXNG         http://127.0.0.1:8888\n"
-printf "  Stalwart IMAP   127.0.0.1:143\n"
-printf "  Stalwart CalDAV http://127.0.0.1:8080\n"
+printf "  Radicale CalDAV http://127.0.0.1:5232\n"
 printf "\n${GREEN}${BOLD}OpenDeclawed started successfully.${RESET}\n\n"

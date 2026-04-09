@@ -18,7 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/your-username/opendeclawed/main/ins
 |-----------|-------------|
 | **OpenClaw** (local agent) | AI assistant accessible via Telegram; reads email, checks calendar, searches the web, sends you proactive summaries |
 | **Ollama + Gemma 4** | Local LLM inference via MLX on Apple Silicon — no API keys, no cloud |
-| **Stalwart** (mail server) | Self-hosted MTA: receives mail for your domain, exposes IMAP + CalDAV to the agent |
+| **Resend** (email API) | Outbound + inbound email via Resend's HTTPS API — no local MTA, no port 25 inbound |
+| **Radicale** (CalDAV) | Local CalDAV server for the agent's calendar — plain `.ics` files on disk |
 | **Blocky** (DNS firewall) | Blocks malware, ads, crypto, DoH bypass; strict egress allowlist |
 | **SearXNG** (private search) | Self-hosted metasearch engine; agent searches Google/DDG/Brave privately |
 | **Tailscale** | Access OpenClaw and logs from your MacBook/iPhone/iPad anywhere; optional exit node |
@@ -31,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/your-username/opendeclawed/main/ins
 - **Mac with Apple Silicon** (M2 or later recommended), 16GB+ RAM
 - **macOS 14 (Sonoma) or later**
 - **A domain name** you control (any DNS provider; Cloudflare auto-configured)
-- **A static IP** or reliable connection for receiving email (port 25 inbound)
+- **A Resend account** for inbound + outbound email (free tier is plenty)
 - **Telegram account** (for talking to your agent)
 - External drive for backups (optional but recommended)
 
@@ -103,7 +104,7 @@ Host (macOS)
 │
 └── Docker (OrbStack)
     ├── openclaw-gateway ── AI agent (Telegram, email, calendar, search)
-    ├── stalwart ─────────── Self-hosted MTA (SMTP:25 inbound, IMAP:143, CalDAV:8080)
+    ├── radicale ─────────── CalDAV server (127.0.0.1:5232, htpasswd/bcrypt, owner_only)
     ├── blocky ───────────── DNS firewall (127.0.0.1:53)
     ├── searxng ──────────── Private search (127.0.0.1:8888, single worker)
     ├── egress-firewall ──── iptables per-container egress rules
@@ -116,14 +117,14 @@ Networks:
 
 **Email flow:**
 ```
-Internet → Cloudflare MX → port 25 → Stalwart IMAP ← agent reads
-                                      Stalwart SMTP → Resend relay → recipient
-iCloud/Gmail → auto-forward ──────────────────────────────────────────────────────┘
+Outbound: agent → Resend HTTPS API → recipient (DKIM signed by Resend)
+Inbound:  sender → Resend receive pipeline → agent polls (API)
+iCloud/Gmail → auto-forward to your domain → Resend
 ```
 
 **Calendar flow:**
 ```
-iCloud/Google/Work iCal URL → vdirsyncer (read-only) → Stalwart CalDAV ← agent
+iCloud/Google/Work iCal URL → vdirsyncer (read-only) → Radicale CalDAV ← agent
 ```
 
 ---

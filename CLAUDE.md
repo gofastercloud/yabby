@@ -2,7 +2,7 @@
 
 ## What This Is
 
-OpenDeclawed is a **fully open-source, one-command installer** for a hardened local AI agent stack on Apple Silicon Macs. It deploys [OpenClaw](https://github.com/openclaw/openclaw) with a self-hosted mail server, private web search, DNS firewall, Tailscale remote access, and hourly encrypted backups — all configured via a guided wizard with zero hardcoded values.
+OpenDeclawed is a **fully open-source, one-command installer** for a hardened local AI agent stack on Apple Silicon Macs. It deploys [OpenClaw](https://github.com/openclaw/openclaw) with Resend-backed email, a local CalDAV server (Radicale), private web search, DNS firewall, Tailscale remote access, and hourly encrypted backups — all configured via a guided wizard with zero hardcoded values.
 
 Target hardware: Apple Silicon Mac Mini (M2+), 16GB+ RAM, macOS 14+.
 
@@ -16,7 +16,7 @@ Host (macOS)
 │
 └── OrbStack / Docker Compose (6 containers)
     ├── openclaw-gateway    — AI agent: Telegram, email triage, calendar, search
-    ├── stalwart            — Self-hosted MTA: SMTP/25 inbound, IMAP/143, CalDAV/8080
+    ├── radicale            — CalDAV server (htpasswd/bcrypt, owner_only rights)
     ├── blocky              — DNS firewall: threat/ad denylists, strict allowlist
     ├── searxng             — Private metasearch: JSON API (single worker)
     ├── egress-firewall     — iptables DOCKER-USER: per-container egress rules
@@ -29,11 +29,11 @@ Networks:
 
 ## Key Design Decisions
 
-**Self-hosted email (not a bridge):** Stalwart is the actual MTA. Cloudflare MX → static IP → Stalwart. No fetchmail, no external IMAP credentials in the stack. iCloud/Gmail auto-forward to the domain.
+**Email via Resend (no local MTA):** Outbound mail is sent through the Resend HTTPS API; inbound mail is also handled by Resend's receive pipeline. There is no Stalwart, no IMAP, no SMTP relay container. This eliminates ~400MB of MTA surface area and the need for an internet-reachable port 25.
 
-**Resend for outbound:** Most residential IPs are on Spamhaus PBL even with static IPs. Resend (free, 3k/month) handles SMTP relay and DKIM signing. Configurable — direct sending if preferred.
+**Radicale for CalDAV, not Stalwart:** Stalwart's MTA/IMAP roles are gone — Resend handles inbound+outbound. Radicale provides CalDAV only, backed by plain `.ics` files on disk under `~/.opendeclawed/radicale/data/` (trivial to `restic` backup). Auth is htpasswd/bcrypt with `rights = owner_only`.
 
-**Read-only calendar via iCal URLs:** No CalDAV sync credentials. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Stalwart CalDAV. No OAuth.
+**Read-only calendar via iCal URLs:** No CalDAV sync credentials for upstream providers. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Radicale. No OAuth.
 
 **Tailscale replaces Caddy:** Dozzle bound to 127.0.0.1, exposed via `tailscale serve`. No auth layer needed — Tailscale is the auth layer.
 
@@ -66,7 +66,8 @@ Networks:
 | `configs/blocky-config.yml` | DNS firewall rules |
 | `configs/searxng-settings.yml` | SearXNG search engine config |
 | `configs/egress-firewall.sh` | iptables per-container egress rules |
-| `life-firewall/` | Stalwart MTA container (Dockerfile, entrypoint, supervisord) |
+| `configs/radicale-config` | Radicale CalDAV server config (copied to ~/.opendeclawed/radicale/config/) |
+| `configs/radicale-users.example` | Documents the htpasswd file format Radicale expects |
 | `dotfiles/` | Shell environment (.zshrc, .tmux.conf, nvim) |
 | `macos/defaults.sh` | macOS system defaults for server use |
 | `launchd/*.plist.template` | Service plist templates (personalised at install time) |
@@ -79,7 +80,7 @@ Networks:
 - **No ClawHub skills:** Deny in tool policy, document prominently
 - **OLLAMA_HOST=127.0.0.1:11434:** Never 0.0.0.0
 - **SHA256 image digests:** All images pinned; `scripts/install-launchd.sh` re-pins at deploy
-- **Port 25 only externally exposed:** All other ports localhost-bound
+- **No externally exposed container ports:** Resend handles inbound mail; everything else is loopback or Tailscale-only
 - See SECURITY.md for full CVE history and hardening checklist
 
 ## Development Notes
