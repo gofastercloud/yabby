@@ -46,8 +46,8 @@ discipline rather than a single command.
 
 5. **Deliver** — based on step 1:
    - **chat**: just reply in the active channel
-   - **email**: pipe the summary into `send-email.sh "Research: <topic>"`
-   - **blog draft**: pipe the summary into `post-blog.sh "<draft title>"` (no `--publish` unless explicitly approved)
+   - **email**: pipe the summary into `{baseDir}/../send-email/scripts/send-email.sh "Research: <topic>"`
+   - **blog draft**: pipe the summary into `{baseDir}/../post-blog/scripts/post-blog.sh "<draft title>"` (no `--publish` unless explicitly approved)
 
 6. **Confirm delivery** — tell the user what you did and where to find it ("emailed to you" / "saved as a Ghost draft at <url>").
 
@@ -59,7 +59,7 @@ discipline rather than a single command.
 1. web_search("ECMAScript records and tuples proposal status 2026")
 2. web_search("ES records proposal stage tc39")
 3. Read top 3 results, write a 300-word synthesis with inline citations
-4. echo "<synthesis>" | send-email.sh "Research: ECMAScript records proposal"
+4. echo "<synthesis>" | {baseDir}/../send-email/scripts/send-email.sh "Research: ECMAScript records proposal"
 5. Reply: "Sent. Summary cites tc39.es, v8.dev, and 2ality.com."
 ```
 
@@ -69,7 +69,7 @@ discipline rather than a single command.
 1. web_search("AI announcements week of 2026-04-07")
 2. web_search("major AI model releases April 2026")
 3. Pick 4-6 stories worth covering, draft 600-800 words with section headings
-4. echo "<post>" | post-blog.sh "This Week in AI: <date range>"
+4. echo "<post>" | {baseDir}/../post-blog/scripts/post-blog.sh "This Week in AI: <date range>"
 5. Reply: "Saved as a Ghost draft. Review at <url> before publishing."
 ```
 

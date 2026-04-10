@@ -34,15 +34,15 @@ Read upcoming events from Radicale (the local CalDAV server). Read-only.
 
 ## How
 
-Wrapper script: `/home/node/.openclaw/agent-tools/bin/list-calendar.sh`
+Wrapper script: `{baseDir}/scripts/list-calendar.sh`
 
 ```bash
 # Default: next 7 days
-/home/node/.openclaw/agent-tools/bin/list-calendar.sh
+{baseDir}/scripts/list-calendar.sh
 
 # Custom window (next 1 day, 14 days, 30 days)
-/home/node/.openclaw/agent-tools/bin/list-calendar.sh 1
-/home/node/.openclaw/agent-tools/bin/list-calendar.sh 30
+{baseDir}/scripts/list-calendar.sh 1
+{baseDir}/scripts/list-calendar.sh 30
 ```
 
 Output is one line per event:

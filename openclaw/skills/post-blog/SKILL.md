@@ -33,16 +33,16 @@ Create a new post on the Ghost CMS at the configured GHOST_URL.
 
 ## How
 
-The wrapper script is at `/home/node/.openclaw/agent-tools/bin/post-blog.sh`. Body is markdown-ish (paragraph breaks become `<p>`, single newlines become `<br>`).
+The wrapper script is at `{baseDir}/scripts/post-blog.sh`. Body is markdown-ish (paragraph breaks become `<p>`, single newlines become `<br>`).
 
 ```bash
 # Save as DRAFT (the safe default — user reviews before publishing)
 echo "First paragraph.
 
-Second paragraph." | /home/node/.openclaw/agent-tools/bin/post-blog.sh "My draft title"
+Second paragraph." | {baseDir}/scripts/post-blog.sh "My draft title"
 
 # Publish IMMEDIATELY (only when the user explicitly approved)
-echo "..." | /home/node/.openclaw/agent-tools/bin/post-blog.sh "Title" --publish
+echo "..." | {baseDir}/scripts/post-blog.sh "Title" --publish
 ```
 
 The script prints `ok status=draft url=<ghost-url>` on success.
