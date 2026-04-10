@@ -396,9 +396,8 @@ write_plist "com.opendeclawed.blog-post" "<?xml version=\"1.0\" encoding=\"UTF-8
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
-        <string>--wait</string>
-        <string>Write and publish a blog post based on today's security news. Use the feed cache at ~/.opendeclawed/feed-cache/ for context and supplement with web research. Target: 800-1200 words, technical security audience. After writing, publish to the Ghost blog using scripts/post-to-blog.sh. Confirm via Telegram when published.</string>
+        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
+        <string>Write and publish a blog post based on today's security news. Use the feed cache at ~/.opendeclawed/feed-cache/ for context and supplement with web research. Target: 800-1200 words, technical security audience. After writing, publish to the Ghost blog using the post-blog skill. Confirm via Telegram when published.</string>
     </array>
     <key>StartCalendarInterval</key>
     <dict>

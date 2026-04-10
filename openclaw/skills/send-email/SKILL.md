@@ -45,7 +45,7 @@ Multiple lines are fine." | {baseDir}/scripts/send-email.sh "Subject line here"
 cat /tmp/digest.txt | {baseDir}/scripts/send-email.sh "Daily digest"
 ```
 
-The script prints `ok id=<resend-id> to=dave@one40db.com subject="..."` on success. Non-zero exit means the send failed; the stderr explains why.
+The script prints `ok id=<resend-id> to=<owner-email> subject="..."` on success (the recipient is pinned at install time from `${OWNER_EMAIL}` and cannot be overridden at runtime). Non-zero exit means the send failed; the stderr explains why.
 
 ## Security Notes
 

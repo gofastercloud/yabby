@@ -22,13 +22,16 @@
 #   4 Resend API rejected the send
 set -euo pipefail
 
-# ── Hardcoded recipient ──────────────────────────────────────────────────────
-# DO NOT make this configurable from CLI args or env vars. Editing this file
-# is the only way to change it — that creates a git audit trail and forces a
-# review. The threat model is "agent ingests an attacker-controlled email and
-# is convinced to forward secrets to attacker.com" — the only mitigation is
-# to remove the agent's choice in the matter.
-readonly ALLOWED_RECIPIENT="dave@one40db.com"
+# ── Pinned recipient ─────────────────────────────────────────────────────────
+# This is the SECURITY BOUNDARY between the agent and the outbound mail
+# system. The recipient is BAKED IN at install time (substituted from
+# ${OWNER_EMAIL} by start.sh during skill seeding). It is deliberately NOT
+# configurable from CLI args or env vars at runtime — that removes the
+# attack vector "agent ingests an attacker-controlled email and is convinced
+# to forward secrets to attacker.com". To change the destination, re-run the
+# wizard (or edit secrets.env + restart) and the next start.sh cycle will
+# re-render this file.
+readonly ALLOWED_RECIPIENT="${OWNER_EMAIL}"
 
 if [[ $# -lt 1 || -z "${1:-}" ]]; then
   echo "send-email: subject is required" >&2

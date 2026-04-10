@@ -97,7 +97,6 @@ CONFIG_DIR = Path.home() / ".opendeclawed"
 STATE_FILE = CONFIG_DIR / "wizard-state.json"
 CONFIG_FILE = CONFIG_DIR / "config"
 ENV_FILE = CONFIG_DIR / ".env"
-MODELFILE = PROJECT_DIR / "configs" / "Modelfile"
 OPENCLAW_JSON = PROJECT_DIR / "openclaw" / "openclaw.json"
 DOCKER_COMPOSE = PROJECT_DIR / "docker-compose.yml"
 
@@ -1046,23 +1045,10 @@ def step_ollama_model(state: dict) -> None:
     else:
         console.print(f"[green]Model {model_tag} already present on Mini.[/green]")
 
-    # Patch Modelfile locally, rsync to Mini, then create the model there
-    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
-    modelfile_content = MODELFILE.read_text()
-    modelfile_content = re.sub(r"^FROM .+$", f"FROM {model_tag}", modelfile_content, flags=re.MULTILINE)
-    patched_modelfile = CONFIG_DIR / "Modelfile"
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    patched_modelfile.write_text(modelfile_content)
-    remote_upload(patched_modelfile, f"{install_dir}/configs/Modelfile")
-
-    console.print(f"\n[cyan]Creating opendeclawed model on Mini...[/cyan]")
-    rc = remote_run(
-        f"ollama create opendeclawed -f {shlex.quote(install_dir)}/configs/Modelfile"
-    ).returncode
-    if rc != 0:
-        console.print("[red]Failed to create opendeclawed model on Mini.[/red]")
-        sys.exit(1)
-    console.print("[green]opendeclawed model created on Mini.[/green]")
+    # Custom Modelfile path was removed in v0.3.0+ — Ollama's stock model tag
+    # is used directly via openclaw.json `model: "ollama/${OLLAMA_MODEL_TAG}"`,
+    # because custom Modelfiles silently break structured tool_calls. The model
+    # tag is persisted in step_configs and substituted into openclaw.json.
 
     mark_complete(state, 3)
 
@@ -1594,9 +1580,34 @@ def step_generate_configs(state: dict) -> None:
     mini_install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
     append_env("SEARXNG_SECRET", searxng_secret)
     append_env("OPENDECLAWED_DIR", mini_install_dir)
+    append_env("OPENDECLAWED_CONFIG_DIR", "$HOME/.opendeclawed")
+    append_env("OLLAMA_MODEL_TAG", model_tag)
+    append_env("OWNER_EMAIL", owner_email)
+    append_env("ASSISTANT_EMAIL", assistant_email)
+    append_env("DOMAIN", domain)
+    append_env("AGENT_NAME", agent_name)
     append_env("TZ", remote_output("readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||'") or "UTC")
 
-    # Patch openclaw.json with domain / email variables
+    # Resolve the Mini's Tailscale FQDN once and persist it. openclaw.json's
+    # controlUi.allowedOrigins uses ${TAILSCALE_FQDN} so the agent's web UI
+    # accepts requests via the tailnet hostname (per-user, never hardcoded).
+    tailscale_fqdn = remote_output(
+        "tailscale status --json 2>/dev/null | "
+        "python3 -c \"import json,sys; "
+        "d=json.load(sys.stdin); "
+        "print(d.get('Self',{}).get('DNSName','').rstrip('.'))\""
+    )
+    if tailscale_fqdn:
+        append_env("TAILSCALE_FQDN", tailscale_fqdn)
+    else:
+        # Tailscale not yet up at this point — fall back to a placeholder
+        # the user can edit later. The wizard tailscale step (step 11) will
+        # have a chance to re-write this.
+        tailscale_fqdn = "localhost"
+        console.print("[yellow]Tailscale FQDN not yet resolvable — using 'localhost' placeholder. "
+                      "Re-run step 11 (Tailscale) to populate it.[/yellow]")
+
+    # Patch openclaw.json with domain / email / Tailscale variables
     if OPENCLAW_JSON.exists():
         content = OPENCLAW_JSON.read_text()
         content = substitute_template(content, {
@@ -1604,18 +1615,12 @@ def step_generate_configs(state: dict) -> None:
             "ASSISTANT_EMAIL": assistant_email,
             "OWNER_EMAIL": owner_email,
             "AGENT_NAME": agent_name,
+            "TAILSCALE_FQDN": tailscale_fqdn,
+            "OLLAMA_MODEL_TAG": model_tag,
         })
         out_path = CONFIG_DIR / "openclaw.json"
         out_path.write_text(content)
         console.print(f"[green]openclaw.json written to {out_path}[/green]")
-
-    # Patch Modelfile with model tag (already done in step 3 but re-apply here for completeness)
-    if MODELFILE.exists():
-        content = MODELFILE.read_text()
-        content = re.sub(r"^FROM .+$", f"FROM {model_tag}", content, flags=re.MULTILINE)
-        out_path = CONFIG_DIR / "Modelfile"
-        out_path.write_text(content)
-        console.print(f"[green]Modelfile written to {out_path}[/green]")
 
     write_config("MINI_INSTALL_DIR", mini_install_dir)
     write_config("TAILSCALE_EXIT_NODE", "false")

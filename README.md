@@ -22,7 +22,7 @@ providers. No hardcoded domain, IP, or identity anywhere.
 curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
 ```
 
-> **Status: early beta (v0.2.0).** The stack has been tested end-to-end on a
+> **Status: early beta (v0.3.0).** The stack has been tested end-to-end on a
 > fresh install — every component has an automated test and the full blog
 > tunnel roundtrip is verified. A live send/receive email loop still needs a
 > human-in-the-loop verification step on first install. Expect to file an
@@ -293,7 +293,11 @@ scripts/restore.sh         # Interactive restic restore
 scripts/update.sh          # Weekly update (git pull + image re-pin + rolling restart)
 scripts/reset.sh --hard    # Wipe state (for a clean re-install)
 
-scripts/trigger-task.sh "summarise today's news"   # Ask the agent something
+scripts/agent-exec.sh "summarise today's news"     # Ask the agent something
+                                                   # (was trigger-task.sh; that
+                                                   # script was removed in 0.3.0
+                                                   # after OpenClaw 2026.4 dropped
+                                                   # the /api/sessions endpoint)
 ```
 
 Most of these are also run on a schedule via launchd. See
@@ -365,9 +369,13 @@ PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Short version:
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for release history. Current version:
-**0.2.0** (2026-04-10) — the architecture pivot that dropped Stalwart
-for Resend+Radicale, moved secrets from Keychain to a file, and rewrote
-the Cloudflare tunnel integration around the REST API.
+**0.3.0** (2026-04-10) — dogfood release: dropped the custom Modelfile in
+favour of stock `gemma4:26b` with native tool calling, added agent skills
+(send-email, post-blog, calendar, research) seeded from the workspace,
+shipped the Resend inbound poller and email-prioritize / RSS-summarize
+launchd jobs, added the Ghost + Cloudflare Tunnel blog stack, the
+SearXNG MCP bridge for agent web search, and a stack of dogfood-driven
+hardening fixes.
 
 ## License
 
