@@ -171,15 +171,24 @@
       // gateway logs "Delivering to Telegram requires target <chatId>" on
       // every heartbeat/alert and the message is silently dropped.
       "defaultTo": "${TELEGRAM_USER_ID}",
-      // Tap a thumbs-up on the user's message when the agent starts a turn.
-      // reactionLevel="ack" appears to be a no-op in 2026.4.9; "minimal" is
-      // the lowest level that actually fires the setMessageReaction API call.
-      // reactionNotifications=own makes the bot see its own reactions echoed
-      // back so it knows the ack landed.
+      // Provider-level reaction config (these are the per-channel options).
+      // See messages.ackReactionScope below for the actual scope gate.
       "ackReaction": "👍",
       "reactionLevel": "minimal",
       "reactionNotifications": "own"
     }
+  },
+
+  // ── Messages ─────────────────────────────────────────────────────────────
+  // Top-level reaction policy. The runtime reads `messages.ackReactionScope`
+  // (NOT a per-channel field) to decide whether to fire a reaction at all.
+  // Default is "group-mentions" which never matches a DM, which is why our
+  // earlier per-channel ackReaction config silently did nothing. Setting to
+  // "all" means: react to every message in every chat type (DMs included).
+  "messages": {
+    "ackReaction": "👍",
+    "ackReactionScope": "all",
+    "removeAckAfterReply": true
   },
 
   // ── Memory ───────────────────────────────────────────────────────────────
