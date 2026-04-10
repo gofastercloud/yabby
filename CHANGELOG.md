@@ -16,65 +16,322 @@ where `0.MINOR.PATCH` bumps indicate:
 
 ## [Unreleased]
 
-### Fixed — clean-rebuild backports (post-dogfood audit)
+Post-0.3.0 work dominated by the **mlx-vlm cutover** (Ollama retired as
+the native inference backend, replaced by `mlx_vlm.server` 0.4.4 serving
+Gemma 4 26B-A4B with TurboQuant 3-bit KV compression) and a large
+**forensic-audit cleanup arc** that landed 18 post-audit fixes across 9
+parallel Opus agent teams. See `tests/skill-bench/RECOMMENDATION-2026-04-10.md`
+for the full migration story and `docs/performance.md` for the measured
+baseline.
 
-- **start.sh now seeds the project's `SOUL.md`, `HEARTBEAT.md`, `AGENTS.md`,
-  and `TOOLS.md` into the workspace** on every start. Previously only
-  `TOOLS.md` (and only when missing) was copied, so the agent ran on stock
-  OpenClaw onboarding prose with the project's identity / heartbeat /
-  prompt-injection defences silently absent. `SOUL.md` and `HEARTBEAT.md`
-  also moved from `openclaw/` to `openclaw/workspace/` for consistency.
-- **start.sh re-renders skill `*.sh` files with `envsubst`** so
-  `${OWNER_EMAIL}` and friends are baked into the deployed copies. The
-  `send-email` skill's `ALLOWED_RECIPIENT` is now `${OWNER_EMAIL}` instead
-  of being hardcoded to a specific address — the security boundary is
-  preserved (still pinned at install time, no runtime override) but the
-  pin is now per-user.
-- **start.sh + stop.sh include `docker-compose.blog.yml` conditionally**
-  when `GHOST_URL` is present in `secrets.env`. Without this, every
-  stop/start cycle (including the launchd `start` plist) left Ghost and
-  cloudflared dead and the `post-blog` skill silently broken.
-- **start.sh dropped the dead "create opendeclawed model from Modelfile"
-  block.** v0.3.0 already removed the Modelfile from `openclaw.json` but
-  start.sh still wasted ~17 GB on every fresh install on a custom model
-  whose `TEMPLATE` block actively breaks tool calling. start.sh now just
-  verifies that the configured `OLLAMA_MODEL_TAG` is present.
-- **`configs/Modelfile` deleted.** Same reason. `wizard.py` step 3 lost
-  its Modelfile-rsync-and-create block; step 10 lost the redundant
-  Modelfile patching. The `MODELFILE` constant is gone.
-- **`scripts/trigger-task.sh` deleted.** It POSTs to `/api/sessions`,
-  which OpenClaw 2026.4 removed. `scripts/agent-exec.sh` is the canonical
-  dispatcher. The blog-post launchd plist (the last remaining caller) was
-  migrated to agent-exec.sh; calendar-summary was already on it.
-- **`launchd/*.plist.template` (10 files) deleted.** Dead code —
-  `scripts/install-launchd.sh` writes all 14 plists inline via the
+### Added
+
+- **`mlx_vlm.server` as the native inference backend** (commit `70c5015`).
+  Gemma 4 26B-A4B via `mlx-community/gemma-4-26b-a4b-it-4bit`, launched
+  with `--kv-bits 3 --kv-quant-scheme turboquant`. Measured on M4 Pro
+  24 GB: peak wired RAM ~18.7 GB at 21k-token prompts, prompt prefill
+  ~220 tok/s, decode ~76 tok/s warm, cold load ~8 s. Compared to the
+  pre-migration Ollama Metal baseline: ~1.5× faster decode, ~17× faster
+  cold start. New env vars: `MLX_MODEL_ID`, `MLX_HOST`, `MLX_PORT`,
+  `MLX_KV_BITS` (default 3), `MLX_KV_SCHEME` (default `turboquant`),
+  `MLX_PREFILL_STEP_SIZE` (default 4096 — tuned ~1.5× prefill speedup vs
+  mlx-vlm's default 512).
+- **`scripts/apply-mlx-patches.sh`** — idempotent applier for two
+  upstream bugs we patch locally in the uv-tool-installed mlx-lm /
+  mlx-vlm package copies. Runs from `install.sh` after
+  `uv tool install mlx-vlm`. PR-ready drafts in `docs/upstream-prs/`;
+  both bugs are now tracked upstream (`ml-explore/mlx-lm#1142` opened
+  by us, `Blaizzy/mlx-vlm#974` opened independently one day before our
+  session — we left a supportive comment with our reproduction).
+- **`scripts/skill-bench.sh`** — backend-agnostic benchmark harness
+  (`a8866ee`). Snapshots `~/.opendeclawed/openclaw.json`, patches
+  `agents.defaults.model` / num_ctx / max_kv_size, recreates the gateway,
+  runs every task in `tests/skill-bench-tasks.json`, records pass/fail,
+  latency, tokens, and replies. Four grade modes: `contains`, `regex`,
+  `exit-code`, `side-effect`. Used for the three-way Gemma 4 vs
+  Qwen3-14B vs Qwen3-30B-A3B-2507 selection bake-off.
+- **`scripts/mlx-bench.sh`** — direct-to-mlx bench harness (`a61908e`)
+  bypassing the OpenClaw gateway, for pure model behaviour measurements.
+- **`tests/skill-bench/RECOMMENDATION-2026-04-10.md`** — canonical write-up
+  of the mlx-vlm migration: what was tested, what won, why, and the
+  debugging that got us there. `tests/skill-bench/*.json` contains the
+  raw bench results for Gemma 4, Qwen3-14B, and Qwen3-30B-A3B-2507
+  (direct-to-mlx and gateway-routed).
+- **`docs/performance.md`** — full rewrite (`a6a3ad3`) of the measured
+  baseline: lede, comparison tables vs the Ollama baseline, TurboQuant
+  sizing math for 8k/16k/32k/65k contexts, migration story, reproduction
+  commands, future optimisation levers, historical note.
+- **`docs/upstream-prs/`** — PR-ready artefacts for both mlx-lm +
+  mlx-vlm bugs. ISSUE.md, PR.md, patch.diff per bug, plus a README
+  status table with `gh`/`git` commands. Status now "tracked upstream"
+  for both.
+- **`docs/tests/e2e-test-plan.md`** (`443f63e`) — 13-section runbook
+  covering 30 tests across ~45-90 min: infrastructure smoke, gateway
+  smoke, agent-invoked skills, email in/out, RSS advisory pipeline,
+  news digest, blog posting, calendar, scheduled jobs, failure modes,
+  teardown, and a plan for extending `scripts/test-skills.sh`.
+- **`scripts/notify-on-failure.sh`** (`807ebf5` H3) — generic wrapper
+  that sends a Telegram alert with the last 1500 bytes of output when
+  a wrapped command exits non-zero. Used to wrap the `advisory-check`
+  launchd plist. Safe no-op if `TELEGRAM_BOT_TOKEN` is missing.
+- **`launchd/com.opendeclawed.iogpu-cap.plist.template`** (`807ebf5` M4)
+  — opt-in system LaunchDaemon that runs `sysctl iogpu.wired_limit_mb=20480`
+  at boot. Not installed automatically (root-level daemon, different
+  install semantics). Plist includes plutil-clean header documenting
+  manual `launchctl bootstrap system` install and `bootout` uninstall.
+- **`com.opendeclawed.mlx-vlm` launchd agent** — supervised mlx-vlm.server
+  (`a6a3ad3`). `RunAtLoad=true`, `KeepAlive={SuccessfulExit:false}`,
+  `ProcessType=Interactive` (GPU scheduler bias), SoftResourceLimit
+  `NOFILE=4096` (default 256 is not enough for mmap'd weight shards),
+  `HF_HOME` pinned to `~/.cache/huggingface`. TurboQuant flags baked into
+  `ProgramArguments` so they're load-bearing at service level, not just
+  at the user launch line.
+- **`com.opendeclawed.mlx-vlm-restart` launchd agent** — daily 04:00
+  `launchctl kickstart -k` of the mlx-vlm service as insurance against
+  cumulative memory drift. ~8s reload, no scheduled agents at that hour.
+- **`session.maintenance` in `openclaw.json`** (`807ebf5` M5):
+  `mode=enforce`, `pruneAfter=14d`, `maxEntries=200`, `rotateBytes=5mb`,
+  `maxDiskBytes=500mb`, `resetArchiveRetention=7d`. Root fix for the
+  565 KB / 1249-line JSONL session runaway from the dogfood install.
+- **Native `openclaw cron` replaces launchd for 6 LLM-invoking jobs**
+  (`807ebf5` H5). `scripts/wizard.py` gained `_register_cron()` +
+  `step_register_cron_jobs()` (step 21). Registers news-digest (daily
+  10:00), blog-post (daily 10:30), email-prioritize (every 15 min),
+  rss-summarize (daily 07:45), calendar-summary (daily 07:55),
+  wiki-compile (Sun 04:00) via `openclaw cron add --session isolated
+  --light-context`. Each run gets a fresh transcript, preventing
+  session-history accumulation. Removed ~236 lines from
+  `scripts/install-launchd.sh`.
+
+### Changed
+
+- **Inference backend: Ollama → mlx-vlm** (`70c5015`). `install.sh` now
+  runs `uv tool install mlx-vlm` then `scripts/apply-mlx-patches.sh`.
+  `Brewfile` drops `brew "ollama"`. `scripts/start.sh`, `stop.sh`, and
+  `health-check.sh` rewritten to manage `mlx_vlm.server` on
+  `127.0.0.1:11435` (probe `/v1/models`, not `/api/version`).
+  `configs/egress-firewall.sh` gateway allow rule 11434 → 11435.
+  `scripts/ollama-tune-brew.sh` deleted.
+- **`openclaw.json` provider switch** (`70c5015`):
+  `models.providers.ollama` → `models.providers.mlx-lm`; `baseUrl` now
+  `http://host.docker.internal:11435/v1`; model id `${OLLAMA_MODEL_TAG}`
+  → `${MLX_MODEL_ID}`; `agents.defaults.model` prefix `ollama/` →
+  `mlx-lm/`; `reasoning: false` → `true` (Gemma 4's thought channel is
+  useful and mlx-vlm separates it from final content);
+  `llm.idleTimeoutSeconds: 300 → 0` (idle was firing before mlx-vlm's
+  30-50s prefill finished; total timeout still applies);
+  `timeoutSeconds: 600 → 900`. New `agents.defaults.compaction`:
+  `maxHistoryShare 0.3`, `keepRecentTokens 4000`, `reserveTokens 12000`,
+  `reserveTokensFloor 0`, `notifyUser false`, `identifierPolicy strict`,
+  `memoryFlush` enabled with `softThresholdTokens 4000`. Caps session
+  history growth — root cause of the 55k-token prompts seen during
+  gateway testing.
+- **`openclaw.json` `tools.allow` restored** (`a6a3ad3`) after a
+  prompt-size audit: `group:runtime`, `group:fs`, `web_search`,
+  `web_fetch`. `group:sessions` dropped (single-agent solo deploy);
+  `x_search` excluded (no Twitter API key, no skill uses it).
+  The 55k-token prompt that originally panicked the cutover was not
+  tool-def inlining — it was unbounded session history, now fixed by
+  `compaction` + `session.maintenance`. ~65-line budget-math comment
+  lives above `tools.allow` in the file.
+- **`openclaw.json` bootstrap budget** (`0587d5a`):
+  `bootstrapMaxChars 4000 → 16384`, `bootstrapTotalMaxChars 12000 → 32768`.
+  The prior caps were silently truncating `SOUL.md` (~13.5k chars) and
+  `AGENTS.md` (~7.8k chars) to ~3.7k each — gutting prompt-injection
+  defences and the agent-handover protocol. Verified via
+  skill-bench long-context-recall.
+- **`openclaw.json` `heartbeat`** (`807ebf5` M1): added
+  `lightContext: true` + `isolatedSession: true`. Heartbeat prefill
+  drops from ~20k tokens to ~1-2k tokens — the model no longer
+  re-prefills the workspace bootstrap every 30 minutes.
+- **`scripts/wizard.py` mlx model selection** (`70c5015`):
+  `step_ollama_model` → `step_mlx_model` presents a table of candidate
+  HF repo ids (Gemma 4 default, Qwen3-14B and Qwen3-30B-A3B-2507 as
+  alternatives). Writes
+  `~/.opendeclawed/agents/assistant/agent/auth-profiles.json` with a
+  dummy key for the `mlx-lm` provider (the gateway requires profile
+  presence for any provider name except the hardcoded `ollama` bypass;
+  mlx-vlm itself ignores the key).
+- **`scripts/update.sh`** (`807ebf5` C1): replaced the Ollama-era
+  `ollama pull` + `ollama create -f configs/Modelfile` block with
+  `uv tool upgrade mlx-vlm && bash apply-mlx-patches.sh &&
+  launchctl kickstart ...com.opendeclawed.mlx-vlm`.
+- **`scripts/wiki-compile.sh`** (`807ebf5` C2) — all three Ollama
+  `/api/generate` call sites ported to mlx-vlm's OpenAI-compat
+  `/v1/chat/completions`. Response extraction via
+  `jq -r '.choices[0].message.content'`. Now sources `MLX_*` vars from
+  `secrets.env` to match the rest of the stack.
+- **`scripts/start.sh` defers to launchd when available** (`a6a3ad3`):
+  if `launchctl list` shows `com.opendeclawed.mlx-vlm`, start.sh just
+  kickstarts the service. Falls back to nohup-launch only on first
+  wizard run before launchd plists are installed.
+- **Native SearXNG search provider replaces `mcp-searxng` bridge**
+  (`807ebf5` H6). `docker-compose.yml` drops the `mcp-searxng` service.
+  `openclaw.json` empties `mcp.servers`, adds
+  `tools.web.search.provider: "searxng"` and the stock `searxng`
+  plugin entry with the internal base URL. `research/SKILL.md` and
+  `workspace/TOOLS.md` updated: `searxng__searxng_web_search` →
+  `web_search`, `searxng__web_url_read` → `web_fetch` (7 replacements).
+- **`clean-rebuild backports from post-dogfood audit` (`a2c9f7c`):**
+  `start.sh` now seeds `SOUL.md`/`HEARTBEAT.md`/`AGENTS.md`/`TOOLS.md`
+  into the workspace on every start; re-renders skill `*.sh` files
+  with `envsubst` so `${OWNER_EMAIL}` and friends are baked in
+  (`send-email` `ALLOWED_RECIPIENT` now `${OWNER_EMAIL}`, still pinned
+  at install time); `start.sh` + `stop.sh` conditionally include
+  `docker-compose.blog.yml` when `GHOST_URL` is set;
+  `openclaw.json controlUi.allowedOrigins` uses `${TAILSCALE_FQDN}`
+  instead of hardcoding a specific user's tailnet FQDN; `docker-compose.yml`
+  radicale image SHA256-pinned; `wizard.py step_configs` persists
+  `OPENDECLAWED_CONFIG_DIR`, `OWNER_EMAIL`, `ASSISTANT_EMAIL`, `DOMAIN`,
+  `AGENT_NAME`, `TAILSCALE_FQDN` to `~/.opendeclawed/.env`.
+- **Concurrency locks on scheduled scripts** (`807ebf5` H2):
+  `email-prioritize.sh`, `rss-summarize.sh`, `news-digest.sh` all
+  gained the mkdir-based lock pattern from `resend-inbound-poll.sh`,
+  with `kill -0`-based stale detection and EXIT/INT/TERM traps.
+- **`rss-summarize.sh` calls the rendered workspace copy of
+  `send-email.sh`** (`807ebf5` H4), not the unrendered repo template
+  that still contained literal `${OWNER_EMAIL}`.
+- **`.pre-commit-config.yaml` secret scanner hardened** (`807ebf5` C4):
+  removed `docs/` from `ignore_paths`, anchored the regex to `^(...)$`,
+  null-delimited the staged-files loop, added 8 missing token patterns
+  (GitHub PATs incl. fine-grained, OpenAI `sk-proj-`/`sk-svcacct-`/
+  `sk-ant-`, Slack `xox[baprs]-` and webhook URLs, Stripe live keys).
+
+### Removed
+
+- **Ollama** as the Mac Mini inference backend (`70c5015`). Brewfile
+  entry, `ollama-tune-brew.sh`, `OLLAMA_*` env vars, the start.sh
+  Ollama section, and all references across wizard.py, start.sh,
+  stop.sh, health-check.sh, update.sh, and wiki-compile.sh.
+  (The specialist-nodes path still uses Ollama on separate RPi/Mac
+  hardware — intentionally out of scope.)
+- **`configs/Modelfile`** (`a2c9f7c`) — custom Ollama Modelfile
+  template. v0.3.0 already stopped using it; the file is now gone.
+  `wizard.py` step 3's Modelfile-rsync-and-create block and step 10's
+  Modelfile-patching block are both removed.
+- **`scripts/trigger-task.sh`** (`a2c9f7c`) — POSTs to `/api/sessions`
+  which OpenClaw 2026.4 removed. `scripts/agent-exec.sh` is the
+  canonical dispatcher; the blog-post launchd plist migrated over.
+- **`launchd/*.plist.template`** (10 files, `a2c9f7c`) — dead code.
+  `scripts/install-launchd.sh` writes all plists inline via its
   `write_plist` helper. The templates had been drifting out of sync.
-- **`openclaw.json` `controlUi.allowedOrigins`** no longer hardcodes a
-  specific user's tailnet FQDN. Replaced with `${TAILSCALE_FQDN}`,
-  resolved from `tailscale status --json` in `wizard.py step_configs`
-  and persisted to `~/.opendeclawed/.env`. Violated "Generic by design"
-  and broke `controlUi` for any other user.
-- **`docker-compose.yml` `radicale` image** pinned by SHA256 digest
-  instead of `:latest`. Closes the only un-pinned image in the stack.
-- **`wizard.py step_configs` persists missing env vars** to
-  `~/.opendeclawed/.env`: `OPENDECLAWED_CONFIG_DIR`, `OLLAMA_MODEL_TAG`,
-  `OWNER_EMAIL`, `ASSISTANT_EMAIL`, `DOMAIN`, `AGENT_NAME`,
-  `TAILSCALE_FQDN`. Required by `start.sh`'s envsubst pass and by the
-  wizard's own `openclaw.json` template substitution.
-- **Docs**: README version bumped 0.2.0 → 0.3.0; README `trigger-task.sh`
-  example replaced with `agent-exec.sh`; CLAUDE.md container count
-  updated (6 → 7 main + 2 optional blog); `configs/Modelfile` and
-  `docker-compose.blog.yml` entries added/struck-through in the file map.
+- **`mcp-searxng` service** (`807ebf5` H6) — replaced by the native
+  SearXNG provider in `openclaw.json`.
+- **6 LLM-invoking launchd plists** (`807ebf5` H5) — replaced by
+  `openclaw cron` entries (see Added). ~236 lines from
+  `install-launchd.sh`.
+
+### Fixed
+
+- **`install.sh` supply-chain: `curl | sh` → `brew install uv`**
+  (`4812def`). The bootstrap was running
+  `curl -LsSf https://astral.sh/uv/install.sh | sh` with no checksum /
+  signature verification — compromised astral.sh or MITM would get RCE
+  on the install host. Switched to `brew install uv` (Homebrew formula
+  pins the source SHA256). Brewfile declaration stays.
+- **`wizard.py remote_run` shell-injection hardening** (`e40729f`).
+  Four call sites fixed: `tmux_run_job()` now `shlex.quote`s `window` /
+  `log_file` / `exit_file`; `step_calendars` MKCALENDAR path-validates
+  `radicale_user` and calendar `name` against `[A-Za-z0-9_-]+` before
+  URL construction; `step_blog` hostname-validates `blog_domain` and
+  runs it through `shlex.quote` for the sed expression and echo;
+  `step_harden_ssh` AllowUsers refuses `current_user` values outside
+  `[A-Za-z0-9._-]+` rather than blindly trusting `id -un`. None were
+  exploitable today but all were fragile.
+- **`update.sh` / `update-specialist.sh` T2 source-config regression**
+  (`807ebf5` C1). Replaced the
+  `[[ -f $CONFIG_FILE ]] && source $CONFIG_FILE` pattern (which would
+  execute any shell code in `~/.opendeclawed/config` via the
+  bind-mount) with the grep-based `config_get` helper.
+- **`health-check.sh` alert path dies on unset `SLACK_WEBHOOK`**
+  (`807ebf5` C3). Under `set -euo pipefail` the alert block crashed
+  with `SLACK_WEBHOOK: unbound variable` BEFORE the Telegram fallback
+  could run. Defaulted `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN`,
+  `TELEGRAM_CHAT_ID`, and `RESTIC_PASSWORD` to empty inside the alert
+  block while keeping fail-fast for the main checks.
+- **`wizard.py` auth-profile path shlex-quoted `~`** (`807ebf5` H1).
+  Single-quoted `~` suppresses tilde expansion; added `_remote_home()`
+  (resolves remote `$HOME` once per session) and
+  `_resolve_remote_path()`. `remote_write_file` now resolves before
+  quoting. All 4 `remote_write_file` sites audited; only the vdirsyncer
+  config write had a `~`-prefix path.
+- **`wizard.py` `append_env` writes `$HOME` literally** (`807ebf5` M6).
+  Now `os.path.expanduser(os.path.expandvars(str(value)))` before
+  writing; values with whitespace / `#` / quote chars get properly
+  quoted for `.env` parsers.
+- **`compaction.reserveTokens` silently floored at 20000** (`807ebf5`
+  C5). Set `reserveTokensFloor: 0` explicitly so our 12000 setting
+  actually sticks. Verified `maxHistoryShare` and `tools.exec.security
+  "full"` are real schema fields (the `sandbox explain` output doesn't
+  show them because sandbox and `tools.exec` are independent subsystems
+  — documented inline).
+- **mlx-vlm fictional version string `0.9.0` → `0.4.4`** (`e89254f`,
+  partial `807ebf5`). Upstream Blaizzy/mlx-vlm has no 0.9.0 release;
+  `uv` was silently resolving the fake pin to the real 0.4.4. `807ebf5`
+  dropped the pin from `install.sh`; `e89254f` swept every remaining
+  reference across `CLAUDE.md`, `.env.example`, `Brewfile`, `start.sh`,
+  `apply-mlx-patches.sh`, `wizard.py`, `docs/performance.md`,
+  `docs/upstream-prs/`, and `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
+  User-facing install messages drop the pin entirely; measured/tested
+  artefacts pin to concrete `0.4.4`.
+- **`agents.list[0].model` cutover miss** (`a6a3ad3`) —
+  `ollama/${OLLAMA_MODEL_TAG}` → `mlx-lm/${MLX_MODEL_ID}`.
+
+### Security
+
+- **Pre-commit secret scanner now covers `docs/`** (`807ebf5` C4) with
+  anchored regex, null-delimited file loop, and 8 additional token
+  patterns (see Changed).
+- **`update.sh` / `update-specialist.sh` no longer source
+  user-writable config files** (`807ebf5` C1) — threat model T2. Uses
+  the grep-based `config_get` helper.
+- **`health-check.sh` alert path hardened** against unset-variable
+  crashes (`807ebf5` C3) so genuine failures actually reach the
+  operator via Telegram.
+- **Shell-injection hardening across `wizard.py remote_run`**
+  (`e40729f`) — see Fixed.
+- **Supply-chain: `uv` installed via `brew`** (`4812def`) instead of
+  unverified `curl | sh`.
+- **Two upstream mlx bugs tracked publicly** (`458e83e`):
+  `ml-explore/mlx-lm#1142` (opened by us, fixes #1125) and
+  `Blaizzy/mlx-vlm#974` (opened independently; our local patch #2 will
+  retire when their stricter `_streamable_prefix` fix merges — it
+  handles three chunk-boundary edge cases ours silently misses).
 
 ### Known follow-ups (deferred)
 
-- `wizard.py` `remote_run()` passes shell-string arguments to ssh; most
-  call sites use `shlex.quote()` but a full audit is outstanding. Not
-  immediately exploitable (wizard inputs are tightly validated) but
-  worth a focused pass.
-- `install.sh` still uses `curl ... | sh` to install `uv` without
-  checksum verification. Replace with a pinned release tarball + sha256
-  check, or require `brew install uv` as a precondition.
+- **Upstream PR retirement:** watch `ml-explore/mlx-lm#1142` and
+  `Blaizzy/mlx-vlm#974`; drop the corresponding patches from
+  `scripts/apply-mlx-patches.sh` once merged.
+- **`specialist-firstrun.sh.template:26`** has the same T2
+  source-config regression pattern as `update.sh` (C1). Flagged during
+  the `807ebf5` audit but not touched — specialist-nodes still use
+  Ollama, was out of scope for the Mini cleanup. Fix it when the
+  specialist-nodes path comes back into scope.
+- **Telegram cron `--to user:${TELEGRAM_USER_ID}` format** is
+  tentative. Verify on first fire of a scheduled `openclaw cron` job
+  and adjust if delivery 404s.
+- **Revisit `Qwen3-30B-A3B-Instruct-2507`** once `mlx_lm.server` gets
+  `--kv-bits` on its argparse (currently only `mlx_lm.generate` has
+  it). The A3B MoE has ~4× better GQA ratio than Gemma 4 and would
+  fit more comfortably if KV quant were available. Still ruled out
+  today because its fp16 KV blew the wired-mem ceiling on this
+  hardware.
+- **`docs/prompt-cache/` eloe/mlx-vlm fork 14-day age gate revisit
+  ~2026-04-24.** Team I identified `eloe/mlx-vlm
+  feature/combined-bastion` as the only fork exposing
+  `prompt_cache_key` on the HTTP server, but at 5 days old with 0
+  external reviewers / 1 contributor it fails our supply-chain gate.
+  Draft `switch-fork.sh` / `gateway-patch.sh` / `verify-prompt-cache.sh`
+  are ready; re-evaluate trust once the repo crosses 14 days.
+- **Hard rebuild (wizard Option B) pending.** The `807ebf5` cleanup
+  arc was applied in-place; a clean wipe + re-wizard run on the real
+  Mini is still outstanding.
+- **`docs/tests/e2e-test-plan.md` has never been executed.** 30 tests,
+  ~45-90 min. Run it end-to-end and file the gaps.
+- **`docs/performance.md` + `docs/prompt-cache/` iogpu references**
+  are still pre-`iogpu-cap.plist.template` in places; sweep for
+  consistency next time those docs are touched.
 
 ## [0.3.0] — 2026-04-10
 
