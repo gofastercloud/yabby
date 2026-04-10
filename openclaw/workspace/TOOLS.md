@@ -6,8 +6,12 @@ tells you what's actually wired up here.
 
 ## Your Skills (workspace-local)
 
-These are the skills that live in this workspace and work RIGHT NOW.
-They are your skills. Use them.
+Three of these are backed by bash scripts you invoke via `exec`. The
+fourth (`research`) is a WORKFLOW — not a script — that chains the other
+skills + tools together. **Do not look for a `research.sh` script. It
+does not exist and never will.**
+
+### Script-backed skills
 
 - **send-email** — send plain-text email to the owner via Resend.
   Invoke: `bash /home/node/.openclaw/workspace/skills/send-email/scripts/send-email.sh "<subject>"` (body on stdin).
@@ -18,9 +22,19 @@ They are your skills. Use them.
 - **calendar** — list upcoming events from the local Radicale CalDAV.
   Invoke: `bash /home/node/.openclaw/workspace/skills/calendar/scripts/list-calendar.sh [days]`.
   Defaults to next 7 days.
-- **research** — multi-step web search + summarisation workflow that
-  chains `web_search` → write summary → optional `send-email` or
-  `post-blog`. See `skills/research/SKILL.md` for the full flow.
+
+### Workflow-only skill
+
+- **research** — WORKFLOW, NOT A SCRIPT. There is no `research.sh`.
+  When the user asks you to research something, you do it yourself:
+    1. Call the `searxng__searxng_web_search` tool (and `web_url_read` for
+       full pages) to gather sources.
+    2. Read and synthesise the findings into a summary in your own voice.
+    3. Deliver the summary via the requested channel: reply directly in
+       chat, OR pipe the summary into `send-email.sh` if the user asked
+       for an email, OR pipe into `post-blog.sh` if they asked for a
+       blog draft.
+  See `skills/research/SKILL.md` for the full workflow recipe.
 
 ## Your Services
 
