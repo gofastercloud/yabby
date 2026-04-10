@@ -263,12 +263,20 @@ if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
   info "Blog stack enabled (GHOST_URL set) — including docker-compose.blog.yml"
 fi
 
-# --remove-orphans ensures containers / networks from a previous run that
-# have since been removed from the compose file (e.g. mcp-searxng in H6) get
-# cleaned up instead of being left as dangling orphans on every restart. This
-# also resolves "container name already in use" conflicts when a prior run
-# crashed mid-create and left partial state behind — those dead containers
-# get swept out before the fresh create.
+# Pre-down: sweep any stale containers / networks from a prior crashed run
+# BEFORE trying `up -d`. Without this, a crashed wizard run leaves half-
+# created containers (`Created` but not `Started`) behind, and the next
+# `up -d` fails with "container name already in use" because docker refuses
+# to silently replace a named container that already exists for the same
+# service. `--remove-orphans` doesn't help here — it only removes containers
+# for services NOT in the compose file, not stale containers for services
+# that ARE. `down` is idempotent on a healthy running stack (brief bounce)
+# and a no-op on a truly clean host. We skip --volumes to keep Ghost's
+# blog data and any other named volumes intact.
+info "Sweeping any stale containers / networks from prior runs..."
+docker compose "${COMPOSE_ARGS[@]}" down --remove-orphans 2>&1 \
+  | grep -vE "^time=|^$" || true
+
 docker compose "${COMPOSE_ARGS[@]}" up -d --remove-orphans
 ok "docker compose up -d complete"
 
