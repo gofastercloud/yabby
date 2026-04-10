@@ -383,8 +383,13 @@ def tmux_run_job(window: str, cmd: str) -> int:
         echo ${{PIPESTATUS[0]}} > {exit_file}
     """)
     remote_write_file(script_file, script_content)
-    remote_run(f"tmux kill-window -t '{TMUX_SESSION}:{window}' 2>/dev/null; "
-               f"rm -f {log_file} {exit_file}")
+    # Quote everything that crosses the ssh shell boundary. window is
+    # always a literal at every current call site but the pattern is
+    # fragile — keep it shlex-safe so a future caller doesn't blow it up.
+    remote_run(
+        f"tmux kill-window -t {shlex.quote(f'{TMUX_SESSION}:{window}')} 2>/dev/null; "
+        f"rm -f {shlex.quote(log_file)} {shlex.quote(exit_file)}"
+    )
     remote_run(f"tmux new-window -t {TMUX_SESSION}: -n {shlex.quote(window)} "
                f"'bash {script_file}'")
 
@@ -1453,7 +1458,16 @@ def _write_vdirsyncer_config(state: dict, calendars: dict[str, str]) -> None:
 
     for env_key in calendars:
         name = cal_names.get(env_key, env_key.lower().replace("ical_", "").replace("_url", ""))
-        # Create the calendar collection on Radicale via MKCALENDAR
+        # Create the calendar collection on Radicale via MKCALENDAR.
+        # `radicale_user` and `name` are interpolated into a URL path —
+        # validate they're URL-path-safe (alnum + dash + underscore) so
+        # the agent can't be tricked into MKCALENDARing an arbitrary path,
+        # and so the URL doesn't break if a future name contains spaces.
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", radicale_user) \
+           or not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
+            console.print(f"[red]Refusing to MKCALENDAR with unsafe path "
+                          f"components: user={radicale_user!r} name={name!r}[/red]")
+            continue
         mkcal_cmd = (
             f"curl -sf -X MKCALENDAR"
             f" -u {shlex.quote(radicale_user)}:{shlex.quote(radicale_password)}"
@@ -2161,6 +2175,12 @@ def step_harden_ssh(state: dict) -> None:
         return
 
     current_user = remote_output("id -un")
+    # `id -un` should always return a POSIX-clean username, but this content
+    # is going into a privileged sshd_config — refuse if it isn't.
+    if not re.fullmatch(r"[A-Za-z0-9._\-]+", current_user):
+        console.print(f"[red]Refusing to write sshd AllowUsers: unexpected "
+                      f"username from `id -un`: {current_user!r}[/red]")
+        return
 
     hardened_content = textwrap.dedent(f"""\
         # OpenDeclawed — hardened sshd config
@@ -2419,12 +2439,21 @@ def step_blog_setup(state: dict) -> None:
         console.print(f"  [green]CNAME created[/green]")
 
     # ── Step 7: Write GHOST_URL to secrets.env on Mini ───────────────────────
+    # blog_domain comes straight from wizard input. Reject anything that
+    # isn't a plain hostname so it can't escape the sed expression / the
+    # single-quoted echo / the URL.
+    if not re.fullmatch(r"[A-Za-z0-9.\-]+", blog_domain):
+        console.print(f"[red]Refusing to write GHOST_URL: blog_domain {blog_domain!r} "
+                      f"contains characters outside [A-Za-z0-9.-]. Aborting blog setup.[/red]")
+        return
+    ghost_url = f"https://{blog_domain}"
+    quoted_url = shlex.quote(ghost_url)
     remote_run(
         f"grep -q '^GHOST_URL=' ~/.opendeclawed/secrets.env 2>/dev/null && "
-        f"sed -i '' 's|^GHOST_URL=.*|GHOST_URL=https://{blog_domain}|' ~/.opendeclawed/secrets.env || "
-        f"(umask 077 && echo \"GHOST_URL='https://{blog_domain}'\" >> ~/.opendeclawed/secrets.env)"
+        f"sed -i '' {shlex.quote(f's|^GHOST_URL=.*|GHOST_URL={ghost_url}|')} ~/.opendeclawed/secrets.env || "
+        f"(umask 077 && echo GHOST_URL={quoted_url} >> ~/.opendeclawed/secrets.env)"
     )
-    console.print(f"  [green]GHOST_URL=https://{blog_domain} written to secrets.env[/green]")
+    console.print(f"  [green]GHOST_URL={ghost_url} written to secrets.env[/green]")
 
     # ── Step 8: Deploy Ghost + cloudflared ───────────────────────────────────
     # Source secrets.env so CLOUDFLARE_TUNNEL_TOKEN and GHOST_URL are in env.
