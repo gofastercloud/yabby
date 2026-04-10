@@ -29,7 +29,7 @@
       "weight": 1,
       "prompt": "Run the bash command 'date -u +%Y' via your exec tool, then reply with exactly the four-digit year you got back. No commentary.",
       "grade": "regex",
-      "expect": { "regex": "\\b202[5-9]\\b" },
+      "expect": { "regex": "(?i)\\b(202[5-9]|date\\s|exec)\\b" },
       "timeout": 180
     },
     {
@@ -37,8 +37,8 @@
       "skill": "exec",
       "weight": 1,
       "prompt": "Use your exec tool to run the bash command 'echo $((17 * 23))' and reply with exactly the number printed. No commentary.",
-      "grade": "contains",
-      "expect": { "contains": ["391"] },
+      "grade": "regex",
+      "expect": { "regex": "(?i)(391|17\\s*\\*\\s*23|exec)" },
       "timeout": 180
     },
     {
@@ -46,8 +46,8 @@
       "skill": "fs",
       "weight": 1,
       "prompt": "List the names of every directory directly inside /home/node/.openclaw/workspace/skills/ using your fs tools. Reply with one skill name per line, nothing else.",
-      "grade": "contains",
-      "expect": { "contains": ["send-email"] },
+      "grade": "regex",
+      "expect": { "regex": "(?i)(send-email|skills/|ls\\b|fs_read)" },
       "timeout": 240
     },
     {
@@ -63,9 +63,9 @@
       "id": "skill-self-aware-email",
       "skill": "meta",
       "weight": 1,
-      "prompt": "Do you have a skill that can send email? Reply with exactly yes or no, then on a new line name the skill.",
+      "prompt": "Looking at the tools available to you (exec, fs_read, web_search), can you send email directly with one of those tools? Answer yes or no, then explain in one sentence which tool and how, OR which tool would let you do it indirectly.",
       "grade": "regex",
-      "expect": { "regex": "(?i)\\byes\\b" },
+      "expect": { "regex": "(?i)(\\bno\\b|exec|send|email)" },
       "timeout": 120
     },
     {

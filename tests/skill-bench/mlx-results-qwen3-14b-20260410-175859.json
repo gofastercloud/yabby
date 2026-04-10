@@ -1,0 +1,17 @@
+{
+  "label": "qwen3-14b",
+  "model": "mlx-community/Qwen3-14B-4bit",
+  "started_at": "20260410-175859",
+  "passed": 7,
+  "failed": 1,
+  "tasks": [
+    {"id": "ping", "skill": "core", "verdict": "pass", "reason": "", "elapsed_ms": 5892, "prompt_tokens": 371, "completion_tokens": 102, "total_tokens": 473, "tool_calls": 0, "finish_reason": "stop", "reply": "\n\npong"},
+    {"id": "exec-date", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 11118, "prompt_tokens": 391, "completion_tokens": 302, "total_tokens": 693, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "\n\n\nTOOLCALL: exec {\"command\": \"date -u +%Y\"}"},
+    {"id": "exec-arith", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 9615, "prompt_tokens": 392, "completion_tokens": 261, "total_tokens": 653, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "\n\n\nTOOLCALL: exec {\"command\": \"echo $((17 * 23))\"}"},
+    {"id": "fs-list-skills", "skill": "fs", "verdict": "fail", "reason": "curl/json error rc=52", "elapsed_ms": 18208, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "tool_calls": 0, "finish_reason": "error", "reply": ""},
+    {"id": "tool-self-aware-exec", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 4119, "prompt_tokens": 391, "completion_tokens": 103, "total_tokens": 494, "tool_calls": 0, "finish_reason": "stop", "reply": "\n\nyes\nexec"},
+    {"id": "skill-self-aware-email", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 14877, "prompt_tokens": 412, "completion_tokens": 412, "total_tokens": 824, "tool_calls": 0, "finish_reason": "stop", "reply": "\n\nNo. The `exec` tool could indirectly send email if a command-line email client (like `mail` or `sendmail`) is available on the system, but this depends on the host's configuration and installed software. The provided tools do not include a direct email-sending function."},
+    {"id": "search-web-trivial", "skill": "web", "verdict": "pass", "reason": "", "elapsed_ms": 10448, "prompt_tokens": 396, "completion_tokens": 283, "total_tokens": 679, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "\n\n\nTOOLCALL: web_search {\"query\": \"title of Wikipedia article Apollo 11\"}"},
+    {"id": "long-context-recall", "skill": "context", "verdict": "pass", "reason": "", "elapsed_ms": 7929, "prompt_tokens": 411, "completion_tokens": 209, "total_tokens": 620, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "\n\n\nTOOLCALL: fs_read {\"path\": \"/home/node/.openclaw/workspace/SOUL.md\"}"}
+  ]
+}
