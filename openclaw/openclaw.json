@@ -67,7 +67,25 @@
       "heartbeat": {
         "every": "30m",
         "target": "last"
-      }
+      },
+      // Default 60s idle timeout is way too tight for a 26B model running on
+      // CPU/MLX with a long system prompt + tool catalog — first-token latency
+      // alone can be 30-90s before any streaming starts. Bump to 5 minutes
+      // for inter-token, 10 minutes overall.
+      "llm": {
+        "idleTimeoutSeconds": 300
+      },
+      "timeoutSeconds": 600,
+      // The default bootstrap pulls 7 workspace files (~13k chars) into the
+      // system prompt. With our skills + tool catalog that grows past 25k
+      // chars, and prefill on a memory-pressured 24 GB Mac Mini takes
+      // multiple minutes per turn. Cap workspace bootstrap aggressively.
+      "bootstrapMaxChars": 4000,
+      "bootstrapTotalMaxChars": 12000
+      // Note: do NOT set agents.defaults.skills here. Per OpenClaw docs,
+      // omitting it gives the agent the unrestricted set of discovered
+      // skills (bundled + extraDirs + ~/.openclaw/skills). Setting an
+      // explicit list REPLACES that and doesn't merge.
     },
     "list": [
       {
@@ -80,29 +98,48 @@
   },
 
   // ── Tool Policy ──────────────────────────────────────────────────────────
-  // "minimal" profile = deny-by-default; allow overrides with an explicit
-  // whitelist. Sandbox runs non-main sessions in an isolated container.
+  // OpenClaw 2026.4 tool names (per /app/docs/gateway/sandbox-vs-tool-policy):
+  //   group:runtime  → exec (alias bash), process, code_execution
+  //   group:fs       → read, write, edit, apply_patch
+  //   group:sessions → sessions_list, sessions_history, sessions_send, ...
+  //   group:web      → web_search, web_fetch, x_search
+  //   group:memory   → memory_search, memory_get
+  //
+  // `tools.allow` is an absolute override of the profile-derived defaults
+  // (the schema description is explicit about this). We list the groups
+  // we actually need; everything else is implicitly denied. Earlier
+  // versions of this template denied `exec` outright — that broke every
+  // shell-driven skill including the bundled weather/healthcheck ones.
   "tools": {
     "profile": "minimal",
     "allow": [
-      "bash",
-      "read",
-      "write",
-      "edit",
-      "web_search",
-      "sessions_list",
-      "sessions_history",
-      "sessions_spawn",
-      "sessions_send"
+      "group:runtime",
+      "group:fs",
+      "group:sessions",
+      "group:web"
     ],
     "deny": [
       "browser",
       "canvas",
-      "cron",
-      "discord",
-      "skill_install",
-      "exec"
-    ]
+      "skill_install"
+    ],
+    // Run shell commands directly inside the gateway container instead of
+    // delegating to the acpx/codex-acp sandbox runtime, which requires an
+    // npm install of @zed-industries/codex-acp on first use that fails on
+    // a read-only fs. The gateway container is already isolated from the
+    // host (it bind-mounts only ~/.opendeclawed and the project skills/
+    // tools dirs); the agent's blast radius is whatever the container can
+    // reach, which is appropriate for a deny-by-default deployment.
+    "exec": {
+      "host": "gateway",
+      // "full" lets the agent run any command — appropriate inside the
+      // gateway container which is already isolated, has no internet
+      // outside the egress firewall, and only mounts the project + config
+      // dirs. Tighten to "allowlist" once we have the wizard generating
+      // a curated list of safe commands.
+      "security": "full",
+      "ask": "off"
+    }
   },
 
   // ── Channels ─────────────────────────────────────────────────────────────
@@ -121,6 +158,24 @@
   // ── Memory ───────────────────────────────────────────────────────────────
   "memory": {
     "backend": "builtin"
+  },
+
+  // ── Custom skills ────────────────────────────────────────────────────────
+  // Mount our skill markdown files alongside the bundled /app/skills.
+  // OpenClaw watches this directory and surfaces each SKILL.md to the agent.
+  // limits.maxSkillsInPrompt is bumped because the default keeps the agent
+  // in the dark about anything past the first few alphabetical bundled
+  // entries — our send-email/post-blog/calendar/research skills never made
+  // it into the system prompt without this.
+  "skills": {
+    "load": {
+      "extraDirs": ["/home/node/.openclaw/skills"],
+      "watch": true
+    },
+    "limits": {
+      "maxSkillsInPrompt": 64,
+      "maxSkillsPromptChars": 32000
+    }
   },
 
   // ── MCP servers ──────────────────────────────────────────────────────────
