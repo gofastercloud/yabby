@@ -1028,7 +1028,7 @@ def step_install_dir(state: dict) -> None:
 def step_mlx_model(state: dict) -> None:
     """Step 3: mlx-vlm + model.
 
-    Migrated from Ollama in v0.4.0 (2026-04-10). mlx_vlm.server 0.9.0+
+    Migrated from Ollama in v0.4.0 (2026-04-10). mlx_vlm.server 0.4.4+
     exposes --kv-bits / --kv-quant-scheme turboquant which the text-only
     mlx_lm.server in v0.31.2 does not — and TurboQuant KV compression is
     what keeps Gemma 4 26B-A4B under the 24 GB wired-memory ceiling at
@@ -1041,7 +1041,7 @@ def step_mlx_model(state: dict) -> None:
     # earlier in the wizard flow).
     if not remote_ok("which mlx_vlm.server"):
         console.print("[red]mlx_vlm.server not found on Mini. "
-                      "Run: uv tool install mlx-vlm==0.9.0[/red]")
+                      "Run: uv tool install mlx-vlm[/red]")
         sys.exit(1)
     console.print("[green]mlx_vlm.server found on Mini[/green]")
 

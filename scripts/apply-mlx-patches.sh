@@ -177,7 +177,7 @@ done
 
 if [[ ${#mlx_lm_targets[@]} -eq 0 ]] && [[ ${#mlx_vlm_targets[@]} -eq 0 ]]; then
   warn "No mlx-lm or mlx-vlm installs found under ~/.local/share/uv/tools/"
-  warn "Install them first: uv tool install mlx-vlm==0.9.0"
+  warn "Install them first: uv tool install mlx-vlm"
   exit 0
 fi
 

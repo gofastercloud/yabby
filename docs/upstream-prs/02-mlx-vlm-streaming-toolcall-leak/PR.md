@@ -20,7 +20,7 @@ trusting `content` and dropping `tool_calls`.
 runs the full generation, splits `output_text` via
 `process_tool_calls(..., remaining_text=...)`, and returns
 `message.content = remaining_text` (the pre-marker prose) plus
-`message.tool_calls = parsed_calls`. The streaming path in 0.9.0 instead
+`message.tool_calls = parsed_calls`. The streaming path in 0.4.4 instead
 forwards **every** chunk of `output_text` to the client as `delta.content`
 and then tacks on parsed `tool_calls` in the terminal chunk. The two paths
 disagree on the wire format for the same inputs.
@@ -38,7 +38,7 @@ tool" even though the model had, in fact, called a tool.
 
 ## Changes
 
-- `mlx_vlm/server.py`, `stream_generator` coroutine (~L1134–L1195 in 0.9.0):
+- `mlx_vlm/server.py`, `stream_generator` coroutine (~L1134–L1195 in 0.4.4):
   - Before the main `for chunk in token_iterator:` loop, resolve
     `tc_start = tool_module.tool_call_start` (or `None` when no tool
     parser is active) and initialise `suppress_content = False`.

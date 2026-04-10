@@ -170,7 +170,7 @@ mkdir -p "$(dirname "$MLX_LOG")"
 
 info "Checking mlx-vlm.server..."
 if ! command -v mlx_vlm.server &>/dev/null; then
-  die "mlx_vlm.server not on PATH. Run: uv tool install mlx-vlm==0.9.0"
+  die "mlx_vlm.server not on PATH. Run: uv tool install mlx-vlm"
 fi
 
 if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then

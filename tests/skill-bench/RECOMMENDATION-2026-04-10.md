@@ -2,12 +2,12 @@
 
 **Date:** 2026-04-10
 **Hardware:** M4 Pro Mac Mini, 24 GB unified RAM
-**Inference target:** `mlx_vlm.server` 0.9.0 on port 11435 with `--kv-bits 3 --kv-quant-scheme turboquant`
+**Inference target:** `mlx_vlm.server` 0.4.4 on port 11435 with `--kv-bits 3 --kv-quant-scheme turboquant`
 **Previous baseline:** Ollama 0.20.4 + `gemma4:26b` (Q4_K_M, q4_0 KV cache, ~17 GB resident)
 
 ## TL;DR
 
-**Shipped: Gemma 4 26B-A4B** (`mlx-community/gemma-4-26b-a4b-it-4bit`) via `mlx_vlm.server` 0.9.0
+**Shipped: Gemma 4 26B-A4B** (`mlx-community/gemma-4-26b-a4b-it-4bit`) via `mlx_vlm.server` 0.4.4
 with TurboQuant KV cache compression. Gateway integration working end-to-end —
 a full agent turn (`Run 'echo MIGRATION_OK' via exec`) executes cleanly through
 OpenClaw → mlx-vlm → Gemma 4 → tool call → exec → follow-up → final text in
@@ -15,7 +15,7 @@ OpenClaw → mlx-vlm → Gemma 4 → tool call → exec → follow-up → final 
 
 The critical finding that unlocked this: `mlx_lm.server` in v0.31.2 does **not**
 expose `--kv-bits` / `--kv-quant-scheme` flags, but its sibling `mlx_vlm.server`
-0.9.0 **does** — with TurboQuant, which is the only KV cache compression scheme
+0.4.4 **does** — with TurboQuant, which is the only KV cache compression scheme
 that keeps the model under the 24 GB memory ceiling while we run a 36k-token
 agent prompt. Without TurboQuant, Gemma 4's fp16 KV at 21k+ tokens OOMs Metal
 before prefill completes. With it, peak RAM is ~18.7 GB and the stack fits.
@@ -112,7 +112,7 @@ the dominant cost, not the model backend.
 
 ### Live deployed state (as of commit)
 
-- **mlx-vlm.server 0.9.0** running via `uv tool install mlx-vlm` on
+- **mlx-vlm.server 0.4.4** running via `uv tool install mlx-vlm` on
   `127.0.0.1:11435` with flags:
   ```
   --model mlx-community/gemma-4-26b-a4b-it-4bit
