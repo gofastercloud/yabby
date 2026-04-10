@@ -144,14 +144,30 @@ export OLLAMA_HOST
 
 if ! curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
   info "Ollama not running — starting..."
+  # KV cache at q4_0: measured ~9% faster than q8_0 on gemma4:26b Q4_K_M
+  # and frees VRAM for longer contexts. See docs/performance.md.
   OLLAMA_HOST="${OLLAMA_HOST}" \
   OLLAMA_FLASH_ATTENTION=1 \
-  OLLAMA_KV_CACHE_TYPE=q8_0 \
+  OLLAMA_KV_CACHE_TYPE=q4_0 \
   OLLAMA_KEEP_ALIVE=-1 \
   OLLAMA_NUM_PARALLEL=1 \
   OLLAMA_MAX_LOADED_MODELS=1 \
     ollama serve &>/dev/null &
   disown
+else
+  # Ollama is already running (likely via `brew services`). The Homebrew
+  # formula ships its own launchd plist which hard-codes KV cache = q8_0,
+  # overriding anything we put in ~/.opendeclawed/.env. If the live process
+  # isn't on our desired settings, warn so the user runs `scripts/ollama-tune-brew.sh`.
+  RUNNING_PID="$(pgrep -f 'ollama serve' | head -1 || true)"
+  if [[ -n "${RUNNING_PID}" ]] && command -v ps &>/dev/null; then
+    RUNNING_KV="$(ps eww "${RUNNING_PID}" 2>/dev/null | tr ' ' '\n' \
+                  | awk -F= '/^OLLAMA_KV_CACHE_TYPE=/ {print $2}')"
+    if [[ -n "${RUNNING_KV}" ]] && [[ "${RUNNING_KV}" != "q4_0" ]]; then
+      warn "Ollama is running with OLLAMA_KV_CACHE_TYPE=${RUNNING_KV} (want q4_0)."
+      warn "Run: bash ${OPENDECLAWED_DIR}/scripts/ollama-tune-brew.sh"
+    fi
+  fi
 fi
 
 # ── 4. Wait for Ollama health ─────────────────────────────────────────────────
