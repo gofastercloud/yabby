@@ -1,0 +1,34 @@
+{
+  "_comment": "OpenDeclawed wizard seed file — placeholder template. Copy to ~/.opendeclawed/seed.json, chmod 600, and fill in real values before running `uv run scripts/wizard.py --seed ...`. See docs/seed-file.md for the full schema.",
+  "version": 1,
+  "config": {
+    "DOMAIN": "example.com",
+    "OWNER_EMAIL": "you@example.com",
+    "ASSISTANT_EMAIL": "assistant@example.com",
+    "AGENT_NAME": "Declawed",
+    "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
+    "BACKUP_DEST": "/Volumes/EXTNVMESSD1/backups/opendeclawed"
+  },
+  "external_required": {
+    "RESEND_API_KEY": "re_EXAMPLE_REPLACE_ME",
+    "CLOUDFLARE_TOKEN": "cfat_EXAMPLE_REPLACE_ME",
+    "CLOUDFLARE_TUNNEL_TOKEN": "eyJEXAMPLE.REPLACE.ME",
+    "TAILSCALE_API_KEY": "tskey-api-EXAMPLE-REPLACE-ME",
+    "TELEGRAM_BOT_TOKEN": "123456789:AAAaaaEXAMPLE_REPLACE_ME",
+    "TELEGRAM_USER_ID": "12345678"
+  },
+  "external_optional": {
+    "ICAL_ICLOUD": null,
+    "ICAL_GOOGLE": null,
+    "ICAL_M365": null,
+    "GHOST_URL": null
+  },
+  "internal_generated": {
+    "OPENCLAW_GATEWAY_TOKEN": null,
+    "SEARXNG_SECRET": null,
+    "RADICALE_PASSWORD": null,
+    "RADICALE_HEALTH_PASSWORD": null,
+    "RESTIC_PASSWORD": null,
+    "GHOST_ADMIN_API_KEY": null
+  }
+}
