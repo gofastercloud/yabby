@@ -27,8 +27,9 @@ if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -
   mv "$LOG_FILE" "${LOG_FILE}.1"
 fi
 
-# Tee all subsequent output to log file
-exec > >(tee -a "$LOG_FILE") 2>&1
+# NOTE: No tee here — launchd already redirects stdout/stderr to $LOG_FILE
+# via StandardOutPath/StandardErrorPath in the plist. Adding tee would
+# double-write every line.
 
 printf "\n${BOLD}=== Advisory Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
@@ -92,9 +93,10 @@ additions_file = sys.argv[3]
 first_run      = sys.argv[4] == "1"
 
 FEEDS = {
-    "ASD ACSC Alerts":    "https://www.cyber.gov.au/rss/alerts",
-    "ASD ACSC Advisories":"https://www.cyber.gov.au/rss/advisories",
-    "ASD ACSC Threats":   "https://www.cyber.gov.au/rss/threats",
+    # ASD ACSC feeds removed 2026-04-10: cyber.gov.au consistently times out
+    # from non-AU IPs (geo-blocking or aggressive rate limiting). Produces
+    # nothing but noisy timeout warnings every 30 minutes.
+    # Was: "ASD ACSC Alerts/Advisories/Threats" → https://www.cyber.gov.au/rss/{alerts,advisories,threats}
     "CISA Bulletins":     "https://www.cisa.gov/cybersecurity-advisories/bulletins.xml",
     "MS-ISAC Advisories": "https://www.cisecurity.org/feed/advisories",
     "Have I Been Pwned":  "https://haveibeenpwned.com/feed/breaches/",
