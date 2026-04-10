@@ -1,0 +1,390 @@
+#!/usr/bin/env bash
+# scripts/ghost-setup.sh — Headless Ghost CMS owner + API-key provisioning.
+#
+# Runs on the Mini after docker-compose.blog.yml has brought Ghost up. Creates
+# the owner account via the setup endpoint, logs in to mint an admin session
+# cookie, creates an "opendeclawed" custom integration, and writes the owner
+# password + Admin API key into ~/.opendeclawed/secrets.env.
+#
+# All HTTP to Ghost goes through `docker exec opendeclawed-ghost-1 node ...`
+# against http://127.0.0.1:2368 inside the container. That bypasses the
+# Cloudflare Tunnel entirely so this works even if the tunnel is flaky, and
+# avoids TLS for the loopback hop. X-Forwarded-Proto: https is set so
+# express-session (trust proxy enabled) issues its Secure/SameSite=None
+# cookie — without that header, programmatic login gives you a 201 with no
+# Set-Cookie because the cookie config requires HTTPS.
+#
+# Usage:
+#   scripts/ghost-setup.sh            # idempotent provisioning
+#   scripts/ghost-setup.sh --verify   # only verify current state, no changes
+#
+# Requirements:
+#   - docker-compose.blog.yml has `security__staffDeviceVerification: "false"`
+#     in the Ghost service env. Without that, POST /ghost/api/admin/session
+#     returns 500 "Failed to send email" because Ghost tries to send a new-
+#     device notification with no SMTP configured.
+#   - Environment variables AGENT_NAME, DOMAIN, GHOST_URL must be loadable
+#     from ~/.opendeclawed/.env + ~/.opendeclawed/secrets.env.
+#
+# Exit codes:
+#   0  success (setup performed OR already set up and verified)
+#   1  preconditions missing
+#   2  Ghost container not running / not reachable
+#   3  Ghost setup endpoint failed
+#   4  Login failed (wrong stored password, or device-verification not disabled)
+#   5  Integration create/lookup failed
+#   6  secrets.env write failed
+#   7  post-provision verification failed
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
+CONTAINER="${GHOST_CONTAINER:-opendeclawed-ghost-1}"
+
+CONF_DIR="${HOME}/.opendeclawed"
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${CONF_DIR}/secrets.env}"
+ENV_FILE="${CONF_DIR}/.env"
+LOG_FILE="${CONF_DIR}/logs/ghost-setup.log"
+
+VERIFY_ONLY=0
+if [[ "${1:-}" == "--verify" ]]; then
+  VERIFY_ONLY=1
+fi
+
+mkdir -p "$(dirname "$LOG_FILE")"
+umask 077
+touch "$LOG_FILE"
+chmod 600 "$LOG_FILE" || true
+
+log() {
+  printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG_FILE" >&2
+}
+
+die() {
+  local code="$1"; shift
+  log "FATAL: $*"
+  exit "$code"
+}
+
+# ── 0. Preconditions ─────────────────────────────────────────────────────────
+[[ -f "$ENV_FILE" ]] || die 1 "${ENV_FILE} not found — run wizard first."
+[[ -f "$SECRETS_FILE" ]] || die 1 "${SECRETS_FILE} not found — run wizard first."
+
+# shellcheck disable=SC1090
+set -a; source "$ENV_FILE"; source "$SECRETS_FILE"; set +a
+
+: "${AGENT_NAME:?AGENT_NAME not set in .env}"
+: "${DOMAIN:?DOMAIN not set in .env}"
+: "${GHOST_URL:?GHOST_URL not set in secrets.env — step_blog_setup must run first}"
+
+OWNER_EMAIL="${AGENT_NAME}@${DOMAIN}"
+BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME}}"
+
+log "Owner email: ${OWNER_EMAIL}"
+log "Blog title:  ${BLOG_TITLE}"
+log "Ghost URL:   ${GHOST_URL}"
+
+# ── 1. Container reachable? ──────────────────────────────────────────────────
+if ! docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
+  die 2 "Container ${CONTAINER} is not running. Start the blog stack first."
+fi
+
+ghost_exec_node() {
+  # Run a node script inside the ghost container. Script is passed on stdin.
+  # Secrets are injected via -e so they never land on any command line.
+  docker exec -i \
+    -e GHOST_OWNER_NAME="$AGENT_NAME" \
+    -e GHOST_OWNER_EMAIL="$OWNER_EMAIL" \
+    -e GHOST_OWNER_PASSWORD="${GHOST_OWNER_PASSWORD:-}" \
+    -e GHOST_BLOG_TITLE="$BLOG_TITLE" \
+    -e GHOST_URL="$GHOST_URL" \
+    "$CONTAINER" node -e "$(cat)"
+}
+
+# ── 2. Probe current setup state ─────────────────────────────────────────────
+SETUP_STATUS="$(docker exec "$CONTAINER" wget -qO- http://127.0.0.1:2368/ghost/api/admin/authentication/setup 2>/dev/null || true)"
+log "Setup endpoint returned: ${SETUP_STATUS}"
+
+case "$SETUP_STATUS" in
+  *'"status":false'*) SETUP_DONE=0 ;;
+  *'"status":true'*)  SETUP_DONE=1 ;;
+  *) die 3 "Unexpected response from setup endpoint: ${SETUP_STATUS}" ;;
+esac
+
+# ── 3. Idempotent shortcut: if already set up AND we already have a working
+#      Admin API key, verify it and exit.
+if [[ "$SETUP_DONE" == "1" && -n "${GHOST_ADMIN_API_KEY:-}" ]]; then
+  log "Ghost is already set up and GHOST_ADMIN_API_KEY is present — verifying..."
+  if KEY="$GHOST_ADMIN_API_KEY" python3 - <<'PY' >>"$LOG_FILE" 2>&1
+import os, sys, time, hmac, hashlib, base64, json, urllib.request, urllib.error
+key = os.environ["KEY"]
+if ":" not in key:
+    sys.exit("malformed GHOST_ADMIN_API_KEY")
+kid, secret_hex = key.split(":", 1)
+secret = bytes.fromhex(secret_hex)
+def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+now = int(time.time())
+header  = b64u(json.dumps({"alg":"HS256","typ":"JWT","kid":kid},separators=(",",":")).encode())
+payload = b64u(json.dumps({"iat":now,"exp":now+300,"aud":"/admin/"},separators=(",",":")).encode())
+sig = b64u(hmac.new(secret, f"{header}.{payload}".encode(), hashlib.sha256).digest())
+token = f"{header}.{payload}.{sig}"
+url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/site/"
+# Cloudflare's Browser Integrity Check 403s Python-urllib/x.y — use a plain UA.
+req = urllib.request.Request(url, headers={
+    "Authorization": f"Ghost {token}",
+    "Accept-Version": "v5.0",
+    "User-Agent": "opendeclawed-ghost-setup/1.0",
+})
+try:
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.loads(r.read())
+        print("site:", data.get("site", {}).get("title"))
+except urllib.error.HTTPError as e:
+    sys.exit(f"HTTP {e.code}: {e.read().decode()[:200]}")
+PY
+  then
+    log "Existing GHOST_ADMIN_API_KEY verified against ${GHOST_URL}/ghost/api/admin/site/"
+    log "Nothing to do."
+    exit 0
+  else
+    log "Existing GHOST_ADMIN_API_KEY did not verify — will recreate integration."
+  fi
+fi
+
+if [[ "$VERIFY_ONLY" == "1" ]]; then
+  die 7 "--verify: current state does not satisfy preconditions"
+fi
+
+# ── 4. Generate / recover owner password ─────────────────────────────────────
+if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
+  if [[ "$SETUP_DONE" == "1" ]]; then
+    die 4 "Ghost is already set up but GHOST_OWNER_PASSWORD is not in secrets.env. Cannot recover the owner session without the password. Options: (a) reset the Ghost DB (docker volume rm opendeclawed_ghost-data), or (b) manually paste GHOST_OWNER_PASSWORD='<pw>' into ${SECRETS_FILE} and re-run."
+  fi
+  GHOST_OWNER_PASSWORD="$(openssl rand -base64 24 | tr -d '\n=/+' | cut -c1-28)Aa1!"
+  export GHOST_OWNER_PASSWORD
+  log "Generated new owner password (${#GHOST_OWNER_PASSWORD} chars, not logged)."
+fi
+
+# ── 5. Run setup if needed ───────────────────────────────────────────────────
+if [[ "$SETUP_DONE" == "0" ]]; then
+  log "Running Ghost setup endpoint..."
+  SETUP_OUT="$(ghost_exec_node <<'NODE'
+const http = require("http");
+const body = JSON.stringify({setup: [{
+  name: process.env.GHOST_OWNER_NAME,
+  email: process.env.GHOST_OWNER_EMAIL,
+  password: process.env.GHOST_OWNER_PASSWORD,
+  blogTitle: process.env.GHOST_BLOG_TITLE,
+}]});
+const req = http.request({
+  host: "127.0.0.1", port: 2368,
+  path: "/ghost/api/admin/authentication/setup",
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Content-Length": Buffer.byteLength(body),
+    "Accept-Version": "v5.0",
+  },
+}, res => {
+  let d = "";
+  res.on("data", c => d += c);
+  res.on("end", () => {
+    // Don't print the body — it contains owner metadata. Status only.
+    console.log(JSON.stringify({status: res.statusCode, ok: res.statusCode === 201}));
+  });
+});
+req.on("error", e => { console.log(JSON.stringify({error: e.message})); process.exit(2); });
+req.write(body);
+req.end();
+NODE
+  )" || die 3 "ghost_exec_node failed during setup"
+  log "Setup result: ${SETUP_OUT}"
+  echo "$SETUP_OUT" | grep -q '"ok":true' || die 3 "Setup endpoint did not return 201"
+else
+  log "Ghost already set up — skipping setup call, will log in with stored owner password."
+fi
+
+# ── 6. Log in to get session cookie, create/lookup integration, return key ──
+INTG_OUT="$(ghost_exec_node <<'NODE'
+const http = require("http");
+function req(path, method, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const h = Object.assign({
+      "Accept-Version": "v5.0",
+      "Content-Type": "application/json",
+      "Origin": process.env.GHOST_URL,
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "127.0.0.1",
+    }, headers || {});
+    if (data) h["Content-Length"] = Buffer.byteLength(data);
+    const r = http.request({host: "127.0.0.1", port: 2368, path, method, headers: h}, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: d}));
+    });
+    r.on("error", reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+(async () => {
+  // 1) Session
+  const session = await req("/ghost/api/admin/session", "POST", {
+    username: process.env.GHOST_OWNER_EMAIL,
+    password: process.env.GHOST_OWNER_PASSWORD,
+  });
+  if (session.status !== 201 && session.status !== 200) {
+    console.log(JSON.stringify({stage: "session", status: session.status, body: session.body.slice(0, 300)}));
+    process.exit(4);
+  }
+  const sc = session.headers["set-cookie"];
+  if (!sc || !sc.length) {
+    console.log(JSON.stringify({stage: "session-no-cookie", status: session.status, note: "No Set-Cookie — check security__staffDeviceVerification and X-Forwarded-Proto"}));
+    process.exit(4);
+  }
+  const cookie = sc.map(c => c.split(";")[0]).join("; ");
+
+  // 2) Look for an existing "opendeclawed" integration (idempotency)
+  const list = await req("/ghost/api/admin/integrations/?include=api_keys", "GET", null, {Cookie: cookie});
+  if (list.status !== 200) {
+    console.log(JSON.stringify({stage: "list", status: list.status, body: list.body.slice(0, 300)}));
+    process.exit(5);
+  }
+  let integrations = [];
+  try { integrations = JSON.parse(list.body).integrations || []; } catch (e) {}
+  let existing = integrations.find(i => i.slug === "opendeclawed" || i.name === "opendeclawed");
+
+  let integration;
+  if (existing) {
+    integration = existing;
+  } else {
+    const create = await req("/ghost/api/admin/integrations/?include=api_keys", "POST", {
+      integrations: [{
+        name: "opendeclawed",
+        description: "OpenDeclawed agent — headless blog publishing",
+        type: "custom",
+      }],
+    }, {Cookie: cookie});
+    if (create.status !== 201) {
+      console.log(JSON.stringify({stage: "create", status: create.status, body: create.body.slice(0, 500)}));
+      process.exit(5);
+    }
+    integration = JSON.parse(create.body).integrations[0];
+  }
+
+  const admin = (integration.api_keys || []).find(k => k.type === "admin");
+  if (!admin || !admin.secret || !admin.secret.includes(":")) {
+    console.log(JSON.stringify({stage: "key-shape", integration: integration.id}));
+    process.exit(5);
+  }
+
+  // Emit ONLY the machine-parsed shape on a single line prefixed with KEY=
+  // so the caller can grep it out without exposing it elsewhere.
+  process.stdout.write("KEY=" + admin.secret + "\n");
+})().catch(e => {
+  console.log(JSON.stringify({stage: "exception", error: e.message}));
+  process.exit(5);
+});
+NODE
+)" || die 5 "Integration provisioning failed — check ${LOG_FILE}"
+
+# Extract key. Never echo it.
+GHOST_ADMIN_API_KEY="$(printf '%s\n' "$INTG_OUT" | awk -F= '/^KEY=/{print substr($0, index($0, "=")+1); exit}')"
+if [[ -z "$GHOST_ADMIN_API_KEY" || "$GHOST_ADMIN_API_KEY" != *:* ]]; then
+  # Log the non-KEY portion so the operator can see errors without leaking the key.
+  printf '%s\n' "$INTG_OUT" | grep -v '^KEY=' >>"$LOG_FILE" || true
+  die 5 "Failed to extract Admin API key from integration response — see ${LOG_FILE}"
+fi
+log "Admin API key obtained (length=${#GHOST_ADMIN_API_KEY})."
+
+# ── 7. Atomically upsert secrets.env ─────────────────────────────────────────
+log "Writing GHOST_OWNER_PASSWORD and GHOST_ADMIN_API_KEY to ${SECRETS_FILE}..."
+GHOST_OWNER_PASSWORD="$GHOST_OWNER_PASSWORD" \
+  GHOST_ADMIN_API_KEY="$GHOST_ADMIN_API_KEY" \
+  SECRETS_FILE="$SECRETS_FILE" \
+  python3 - <<'PY' || die 6 "secrets.env write failed"
+import os, re, tempfile, stat
+path = os.environ["SECRETS_FILE"]
+updates = {
+    "GHOST_OWNER_PASSWORD": os.environ["GHOST_OWNER_PASSWORD"],
+    "GHOST_ADMIN_API_KEY":  os.environ["GHOST_ADMIN_API_KEY"],
+}
+
+def sq(s: str) -> str:
+    # POSIX single-quoted escape: close-quote, escaped-quote, reopen.
+    return "'" + s.replace("'", "'\\''") + "'"
+
+os.umask(0o077)
+with open(path, "r", encoding="utf-8") as f:
+    original = f.read()
+
+lines = original.splitlines()
+seen = {k: False for k in updates}
+out = []
+key_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
+for line in lines:
+    m = key_re.match(line)
+    if m and m.group(1) in updates:
+        k = m.group(1)
+        out.append(f"{k}={sq(updates[k])}")
+        seen[k] = True
+    else:
+        out.append(line)
+for k, v in updates.items():
+    if not seen[k]:
+        out.append(f"{k}={sq(v)}")
+
+new_body = "\n".join(out)
+if not new_body.endswith("\n"):
+    new_body += "\n"
+
+d = os.path.dirname(path) or "."
+fd, tmp = tempfile.mkstemp(prefix=".secrets.env.", dir=d)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(new_body)
+    os.chmod(tmp, 0o600)
+    # Preserve ownership implicitly (same euid), then atomic rename.
+    os.replace(tmp, path)
+except Exception:
+    try: os.unlink(tmp)
+    except FileNotFoundError: pass
+    raise
+
+# Final mode check
+st = os.stat(path)
+if stat.S_IMODE(st.st_mode) != 0o600:
+    os.chmod(path, 0o600)
+PY
+log "secrets.env updated."
+
+# ── 8. Post-write verification: re-source and hit /admin/site/ ──────────────
+# shellcheck disable=SC1090
+set -a; source "$SECRETS_FILE"; set +a
+KEY="$GHOST_ADMIN_API_KEY" GHOST_URL="$GHOST_URL" python3 - <<'PY' >>"$LOG_FILE" 2>&1 || die 7 "Post-provision verification against ${GHOST_URL}/ghost/api/admin/site/ failed — see ${LOG_FILE}"
+import os, time, hmac, hashlib, base64, json, urllib.request
+key = os.environ["KEY"]
+kid, secret_hex = key.split(":", 1)
+secret = bytes.fromhex(secret_hex)
+def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+now = int(time.time())
+header  = b64u(json.dumps({"alg":"HS256","typ":"JWT","kid":kid},separators=(",",":")).encode())
+payload = b64u(json.dumps({"iat":now,"exp":now+300,"aud":"/admin/"},separators=(",",":")).encode())
+sig = b64u(hmac.new(secret, f"{header}.{payload}".encode(), hashlib.sha256).digest())
+token = f"{header}.{payload}.{sig}"
+url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/site/"
+# Cloudflare BIC 403s default Python UA — set an explicit one.
+req = urllib.request.Request(url, headers={
+    "Authorization": f"Ghost {token}",
+    "Accept-Version": "v5.0",
+    "User-Agent": "opendeclawed-ghost-setup/1.0",
+})
+with urllib.request.urlopen(req, timeout=15) as r:
+    data = json.loads(r.read())
+    print("ok site=" + data.get("site",{}).get("title",""))
+PY
+log "Post-provision verification against ${GHOST_URL} OK."
+log "Done."
