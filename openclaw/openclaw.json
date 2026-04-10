@@ -7,41 +7,55 @@
 //   OPENCLAW_GATEWAY_TOKEN  — gateway bearer token (openssl rand -hex 32)
 //   TELEGRAM_BOT_TOKEN      — Telegram bot token from @BotFather
 //   TELEGRAM_USER_ID        — your numeric Telegram user ID (from @userinfobot)
-//   OLLAMA_MODEL_TAG        — Ollama model tag. Default: gemma4:26b.
-//                              The wizard substitutes this based on available
-//                              RAM (gemma4:e2b for 8 GB, gemma4:12b for 16 GB,
-//                              gemma4:26b for 24 GB+).
+//   MLX_MODEL_ID            — HuggingFace repo for the MLX checkpoint. Default:
+//                              mlx-community/gemma-4-26b-a4b-it-4bit. Pulled
+//                              automatically by mlx_vlm.server on first start.
+//   TAILSCALE_FQDN          — Tailnet hostname for Control UI CORS allowlist.
 //
 // Reference: docker exec openclaw-gateway node dist/index.js config schema
 {
   // ── LLM Provider ─────────────────────────────────────────────────────────
-  // Ollama runs natively on the Mac host; container reaches it via
-  // host.docker.internal. We use the stock Ollama model tag (gemma4:26b)
-  // rather than a custom Modelfile derivative — Ollama's built-in Gemma 4
-  // chat template handles tool calling natively and correctly. A custom
-  // TEMPLATE overrides Ollama's and silently breaks structured tool_calls
-  // responses (the model returns raw text instead of parsed function calls).
+  // mlx_vlm.server runs natively on the Mac host (NOT in a container); the
+  // gateway container reaches it via host.docker.internal:11435. mlx-vlm is
+  // the sibling of mlx-lm that exposes --kv-bits / --kv-quant-scheme turboquant
+  // on its server CLI, which the text-only mlx-lm server does not. TurboQuant
+  // 3-bit KV compression is what keeps Gemma 4 26B-A4B under the 24 GB
+  // wired-memory ceiling at our ~20k token agent prompts. Without it, fp16
+  // KV cache OOMs Metal during prefill.
   //
-  // api: "openai-completions" — the Ollama OpenAI-compat endpoint at /v1
-  // handles tool schemas, function calling, and streaming properly for
-  // Gemma 4. The native "ollama" API works too but OpenClaw's tool calling
-  // integration is better tested against the OpenAI-compat path.
+  // api: "openai-completions" — mlx-vlm exposes an OpenAI-compatible endpoint
+  // at /v1/chat/completions and /v1/models. Tool calling works correctly
+  // once the upstream Gemma 4 parser bugs are patched via
+  // scripts/apply-mlx-patches.sh.
+  //
+  // The provider is named "mlx-lm" (not "mlx-vlm") because OpenClaw's
+  // agent-runner has a hardcoded case for provider === "openai" that uses
+  // the OpenAI Python SDK, and every other provider name falls back to the
+  // OpenAI-compat HTTP path. "mlx-lm" is a stable name we can commit to
+  // across future mlx-{lm,vlm} server migrations.
+  //
+  // Auth: the gateway enforces auth-profiles.json presence for any provider
+  // name except "ollama" (hardcoded bypass). mlx-vlm.server itself ignores
+  // the key. The wizard writes a dummy profile at:
+  //   ~/.opendeclawed/agents/assistant/agent/auth-profiles.json
   "models": {
     "mode": "merge",
     "providers": {
-      "ollama": {
-        "baseUrl": "http://host.docker.internal:11434/v1",
+      "mlx-lm": {
+        "baseUrl": "http://host.docker.internal:11435/v1",
         "api": "openai-completions",
         "auth": "api-key",
         "models": [
           {
-            "id": "${OLLAMA_MODEL_TAG}",
-            "name": "OpenDeclawed (local)",
+            "id": "${MLX_MODEL_ID}",
+            "name": "Gemma 4 26B-A4B (MLX via mlx-vlm)",
             "api": "openai-completions",
-            // reasoning: false is critical — Gemma 4's reasoning mode
-            // causes formatting issues with OpenClaw's expected tool-call
-            // format. Tool calling works correctly with reasoning off.
-            "reasoning": false
+            // Gemma 4 emits a <|channel>thought ... reasoning block before
+            // the final answer. mlx-vlm exposes this via the `reasoning`
+            // field in the response, and the tool parser runs on the final
+            // content only. Leave reasoning: true so Gemma 4's thought
+            // traces don't end up interleaved with tool_calls.
+            "reasoning": true
           }
         ]
       }
@@ -72,24 +86,37 @@
   },
 
   // ── Default Agent ────────────────────────────────────────────────────────
-  // One agent ("assistant") pinned to the local Ollama model with a proactive
+  // One agent ("assistant") pinned to the local MLX model with a proactive
   // heartbeat. Workspace is under the shared bind-mounted config dir.
   "agents": {
     "defaults": {
-      "model": "ollama/${OLLAMA_MODEL_TAG}",
+      "model": "mlx-lm/${MLX_MODEL_ID}",
       "workspace": "/home/node/.openclaw/workspace",
       "heartbeat": {
         "every": "30m",
         "target": "last"
       },
-      // Default 60s idle timeout is way too tight for a 26B model running on
-      // CPU/MLX with a long system prompt + tool catalog — first-token latency
-      // alone can be 30-90s before any streaming starts. Bump to 5 minutes
-      // for inter-token, 10 minutes overall.
+      // idleTimeoutSeconds=0 disables the LLM idle timeout. We need this
+      // because mlx-vlm prefill on a ~20k token system prompt takes 30-50s
+      // on M4 Pro, and the gateway's default HTTP client timeout (~60s)
+      // fires before the first token arrives. Setting idle to 0 means the
+      // gateway waits for the total `timeoutSeconds` instead, which is
+      // enough. See tests/skill-bench/RECOMMENDATION-2026-04-10.md.
       "llm": {
-        "idleTimeoutSeconds": 300
+        "idleTimeoutSeconds": 0
       },
-      "timeoutSeconds": 600,
+      "timeoutSeconds": 900,
+      // Compaction keeps session history from unbounded growth. Without
+      // this, the agent's JSONL session file (under agents/<id>/sessions/)
+      // grows with every turn and eventually inflates the gateway's
+      // outgoing prompt past the model's context ceiling. Cap history at
+      // 30% of context with the most recent 4k tokens always preserved
+      // verbatim.
+      "compaction": {
+        "maxHistoryShare": 0.3,
+        "keepRecentTokens": 4000,
+        "reserveTokens": 8000
+      },
       // Workspace bootstrap budget. The earlier 4000/12000 cap was set
       // when the only concern was prefill latency on a memory-pressured
       // 24 GB Mini, but it truncated the project's hand-crafted SOUL.md

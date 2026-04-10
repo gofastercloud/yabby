@@ -22,7 +22,7 @@ LOG_DIR="${HOME}/Library/Logs/opendeclawed"
 
 # Detect the shell PATH that includes Homebrew (needed for launchd which has minimal PATH)
 BREW_PREFIX="$(brew --prefix 2>/dev/null || echo '/opt/homebrew')"
-LAUNCHD_PATH="${BREW_PREFIX}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+LAUNCHD_PATH="${HOME}/.local/bin:${BREW_PREFIX}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 printf "\n${BOLD}=== OpenDeclawed — launchd Agent Installer ===${RESET}\n\n"
 
@@ -68,7 +68,7 @@ write_plist "com.opendeclawed.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
     <key>KeepAlive</key>
     <false/>
 
-    <!-- Homebrew PATH so ollama, docker, tailscale are found -->
+    <!-- Homebrew + uv tool PATH so mlx_vlm.server, docker, tailscale are found -->
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>

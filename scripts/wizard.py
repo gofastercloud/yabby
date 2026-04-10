@@ -699,23 +699,10 @@ def detect_model(ram_gib: int) -> str:
     return "gemma4:26b"
 
 
-def ollama_list_models() -> list[str]:
-    result = subprocess.run(["ollama", "list"], capture_output=True, text=True)
-    if result.returncode != 0:
-        return []
-    lines = result.stdout.strip().splitlines()
-    # First line is header
-    return [line.split()[0] for line in lines[1:] if line.strip()]
-
-
-def ollama_model_exists(tag: str) -> bool:
-    models = ollama_list_models()
-    return any(tag in m for m in models)
-
-
-def ollama_running() -> bool:
+def mlx_server_running(port: int = 11435) -> bool:
+    """Check whether mlx_vlm.server is responding on the given port."""
     result = subprocess.run(
-        ["curl", "-sf", "http://127.0.0.1:11434/api/version"],
+        ["curl", "-sf", f"http://127.0.0.1:{port}/v1/models"],
         capture_output=True,
     )
     return result.returncode == 0
@@ -993,67 +980,106 @@ def step_install_dir(state: dict) -> None:
     mark_complete(state, 2)
 
 
-def step_ollama_model(state: dict) -> None:
-    """Step 3: Ollama + model."""
-    console.rule("[bold]Step 3: Ollama + Model[/bold]")
+def step_mlx_model(state: dict) -> None:
+    """Step 3: mlx-vlm + model.
 
-    if not remote_ok("which ollama"):
-        console.print("[red]Ollama not found on Mini. Ensure bootstrap.sh ran successfully.[/red]")
+    Migrated from Ollama in v0.4.0 (2026-04-10). mlx_vlm.server 0.9.0+
+    exposes --kv-bits / --kv-quant-scheme turboquant which the text-only
+    mlx_lm.server in v0.31.2 does not — and TurboQuant KV compression is
+    what keeps Gemma 4 26B-A4B under the 24 GB wired-memory ceiling at
+    our ~20k token agent prompts. See
+    tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
+    """
+    console.rule("[bold]Step 3: mlx-vlm + Model[/bold]")
+
+    # Verify mlx_vlm.server is on PATH (install.sh runs `uv tool install mlx-vlm`
+    # earlier in the wizard flow).
+    if not remote_ok("which mlx_vlm.server"):
+        console.print("[red]mlx_vlm.server not found on Mini. "
+                      "Run: uv tool install mlx-vlm==0.9.0[/red]")
         sys.exit(1)
-    console.print(f"[green]Ollama found on Mini: {remote_output('ollama --version')}[/green]")
+    console.print("[green]mlx_vlm.server found on Mini[/green]")
 
+    # The model is a HuggingFace repo id, not an Ollama tag. We pin Gemma 4
+    # 26B-A4B as the default — it's the model that was benchmarked and
+    # validated end-to-end. Offer an escape hatch for users who want to try
+    # something else, but mark the alternatives as "untested on this stack".
+    default_model_id = "mlx-community/gemma-4-26b-a4b-it-4bit"
     ram_gib = state["data"].get("ram_gib", 0)
-    recommended = detect_model(ram_gib)
 
-    # Print RAM-to-model table
-    table = Table(title="Model Selection Guide")
-    table.add_column("RAM", style="cyan")
-    table.add_column("Recommended Model", style="bold")
-    table.add_column("Description")
-    table.add_column("VRAM")
-    for lo, hi, tag, desc, vram in MODEL_TABLE:
-        highlight = tag == recommended
-        style = "bold green" if highlight else ""
-        marker = " ◄ you" if highlight else ""
-        table.add_row(
-            f"{lo}–{hi} GiB",
-            tag + marker,
-            desc,
-            vram,
-            style=style,
-        )
+    table = Table(title="Model Selection (MLX)")
+    table.add_column("Model ID", style="cyan")
+    table.add_column("Weights", style="bold")
+    table.add_column("RAM (with TurboQuant)")
+    table.add_column("Notes")
+    table.add_row(
+        "mlx-community/gemma-4-26b-a4b-it-4bit",
+        "15 GB",
+        "~18.7 GB peak",
+        "◄ default, benched end-to-end",
+        style="bold green",
+    )
+    table.add_row(
+        "mlx-community/Qwen3-14B-4bit",
+        "8.3 GB",
+        "~13 GB peak",
+        "Apache 2.0 fallback, ~4x slower",
+    )
+    table.add_row(
+        "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+        "17.2 GB",
+        "~21 GB peak",
+        "OOMs on 24 GB unless context capped at ~16k",
+    )
     console.print(table)
 
-    if recommended == "gemma4:31b":
+    if ram_gib < 24:
         console.print(
-            "[yellow]Warning: OLLAMA_FLASH_ATTENTION=1 is UNSAFE with gemma4:31b. "
-            "The wizard will disable it for this model.[/yellow]"
+            "[yellow]Warning: this Mini has <24 GB RAM. The default model may not fit. "
+            "Consider Qwen3-14B as a smaller alternative.[/yellow]"
         )
 
-    model_tag = prompt("Model tag to use", default=recommended)
-    state["data"]["model_tag"] = model_tag
+    model_id = prompt("MLX model id (HuggingFace repo)", default=default_model_id)
+    state["data"]["mlx_model_id"] = model_id
+    # Keep the old state key name for backwards compat with downstream steps
+    # that still reference state['data']['model_tag'].
+    state["data"]["model_tag"] = model_id
 
-    # Check installed models on Mini
-    existing_raw = remote_output("ollama list 2>/dev/null | tail -n +2 | awk '{print $1}'")
-    existing = [m.strip() for m in existing_raw.splitlines() if m.strip()]
-    console.print(f"\nInstalled models on Mini: {', '.join(existing) if existing else 'none'}")
+    # mlx_vlm.server will pull the model from HuggingFace on first start if
+    # it's not already cached. We don't pre-pull here — the cache directory
+    # is per-user (~/.cache/huggingface/hub) and downloading it twice is
+    # wasteful. start.sh on the Mini handles the first-start download.
+    console.print(
+        "[dim]mlx_vlm.server will download the model from HuggingFace on first "
+        "start if it's not already cached. This may take several minutes.[/dim]"
+    )
 
-    model_already_pulled = any(model_tag in m for m in existing)
-    if not model_already_pulled:
-        if confirm(f"Pull {model_tag} on Mini now? (may take a long time — runs in tmux)", default=True):
-            console.print(f"\n[cyan]Pulling {model_tag} on Mini...[/cyan]")
-            rc = tmux_run_job("ollama-pull", f"ollama pull {shlex.quote(model_tag)}")
-            if rc != 0:
-                console.print(f"[red]Failed to pull {model_tag} (exit {rc}). Check internet on Mini.[/red]")
-                sys.exit(1)
-            console.print(f"[green]Model {model_tag} pulled.[/green]")
-    else:
-        console.print(f"[green]Model {model_tag} already present on Mini.[/green]")
-
-    # Custom Modelfile path was removed in v0.3.0+ — Ollama's stock model tag
-    # is used directly via openclaw.json `model: "ollama/${OLLAMA_MODEL_TAG}"`,
-    # because custom Modelfiles silently break structured tool_calls. The model
-    # tag is persisted in step_configs and substituted into openclaw.json.
+    # Write the OpenClaw auth-profiles.json on the Mini so the gateway can
+    # route requests to the mlx-lm provider without failing on missing auth.
+    # mlx_vlm.server itself ignores the key; the gateway just requires the
+    # profile file to exist for any provider name except "ollama".
+    console.print(
+        "[cyan]Writing OpenClaw auth-profiles.json for mlx-lm provider...[/cyan]"
+    )
+    auth_profile = {
+        "version": 1,
+        "profiles": {
+            "mlx-lm:default": {
+                "type": "api_key",
+                "provider": "mlx-lm",
+                "key": "not-needed-by-mlx-vlm-server",
+            }
+        },
+    }
+    remote_run("mkdir -p ~/.opendeclawed/agents/assistant/agent", check=True)
+    auth_profile_path = "~/.opendeclawed/agents/assistant/agent/auth-profiles.json"
+    remote_write_file(
+        auth_profile_path,
+        json.dumps(auth_profile, indent=2),
+    )
+    # Lock down perms — it has a dummy key but set 0600 anyway for hygiene.
+    remote_run(f"chmod 600 {auth_profile_path}")
+    console.print(f"[green]auth-profiles.json written to Mini:{auth_profile_path}[/green]")
 
     mark_complete(state, 3)
 
@@ -1595,7 +1621,7 @@ def step_generate_configs(state: dict) -> None:
     append_env("SEARXNG_SECRET", searxng_secret)
     append_env("OPENDECLAWED_DIR", mini_install_dir)
     append_env("OPENDECLAWED_CONFIG_DIR", "$HOME/.opendeclawed")
-    append_env("OLLAMA_MODEL_TAG", model_tag)
+    append_env("MLX_MODEL_ID", model_tag)
     append_env("OWNER_EMAIL", owner_email)
     append_env("ASSISTANT_EMAIL", assistant_email)
     append_env("DOMAIN", domain)
@@ -1630,7 +1656,7 @@ def step_generate_configs(state: dict) -> None:
             "OWNER_EMAIL": owner_email,
             "AGENT_NAME": agent_name,
             "TAILSCALE_FQDN": tailscale_fqdn,
-            "OLLAMA_MODEL_TAG": model_tag,
+            "MLX_MODEL_ID": model_tag,
         })
         out_path = CONFIG_DIR / "openclaw.json"
         out_path.write_text(content)
@@ -2576,7 +2602,7 @@ STEPS = [
     (0,  "Welcome",                  step_welcome),
     (1,  "System Check",             step_system_check),
     (2,  "Install Directory",        step_install_dir),
-    (3,  "Ollama + Model",           step_ollama_model),
+    (3,  "mlx-vlm + Model",          step_mlx_model),
     # Agent name comes BEFORE domain+email so the email local-part can be
     # slugified from the name the user just picked (e.g. "Border Squirrel"
     # → border_squirrel@example.com). Both steps keep their original IDs

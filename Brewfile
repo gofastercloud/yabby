@@ -5,7 +5,12 @@
 cask "orbstack"                     # Docker runtime for macOS
 
 # ── AI / LLM ─────────────────────────────────────────────────
-brew "ollama"                       # Local LLM serving (MLX on Apple Silicon)
+# Inference backend: mlx-vlm.server (sibling of mlx-lm, adds --kv-bits /
+# --kv-quant-scheme turboquant flags the text-only server is missing).
+# Installed via `uv tool install mlx-vlm==0.9.0` in install.sh — NOT via
+# brew. Gemma 4 26B-A4B is the chosen model; pulled by the wizard during
+# setup. See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full
+# story of the ollama -> mlx-vlm migration.
 
 # ── Network & remote access ──────────────────────────────────
 brew "tailscale"                    # Mesh VPN + exit node (formula = CLI daemon, headless-friendly)

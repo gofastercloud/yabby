@@ -129,6 +129,36 @@ fi
 command -v uv &>/dev/null || die "uv not on PATH after install"
 ok "uv: $(uv --version)"
 
+# mlx-vlm — the inference backend. We use mlx-vlm (not mlx-lm) because the
+# text-only mlx_lm.server in v0.31.2 does NOT expose --kv-bits / --kv-quant-scheme
+# flags, and without TurboQuant KV cache compression Gemma 4 26B-A4B's fp16
+# KV cache overflows the 24 GB wired-memory ceiling on our ~20k token agent
+# prompts. mlx_vlm.server 0.9.0+ has --kv-bits 3 --kv-quant-scheme turboquant
+# which compresses KV ~5x and keeps peak RAM at ~18.7 GB.
+# See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full write-up.
+if ! command -v mlx_vlm.server &>/dev/null; then
+  info "Installing mlx-vlm via uv tool install..."
+  uv tool install "mlx-vlm==0.9.0" \
+    || die "uv tool install mlx-vlm failed"
+fi
+command -v mlx_vlm.server &>/dev/null || die "mlx_vlm.server not on PATH after install"
+ok "mlx-vlm installed"
+
+# Apply local patches to mlx-lm and mlx-vlm that fix two upstream bugs:
+#   1. mlx_lm/tool_parsers/gemma4.py raises ValueError on empty matches
+#      instead of returning []. This propagates out of the HTTP handler
+#      and drops the connection, manifesting as gateway timeouts.
+#   2. mlx_vlm/server.py streaming path leaks raw <|tool_call>...<tool_call|>
+#      markup as content deltas before emitting structured tool_calls at
+#      the end. OpenAI-compatible clients (OpenClaw's gateway) end up with
+#      both the raw text and parsed calls, and trust the wrong one.
+# Both are applied by scripts/apply-mlx-patches.sh (idempotent).
+if [[ -f "${PROJECT_DIR:-$(pwd)}/scripts/apply-mlx-patches.sh" ]]; then
+  info "Applying local mlx-lm + mlx-vlm patches..."
+  bash "${PROJECT_DIR:-$(pwd)}/scripts/apply-mlx-patches.sh" \
+    || warn "mlx patch application had issues — check output above"
+fi
+
 # ── Mini connection details ───────────────────────────────────────────────────
 section "Mac Mini Details"
 

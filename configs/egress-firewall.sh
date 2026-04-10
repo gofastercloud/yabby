@@ -125,8 +125,10 @@ block_rfc1918        "$GW_IP"
 block_direct_dns     "$GW_IP"
 block_doh_resolver_ips "$GW_IP"
 
-# Ollama on the host (OpenAI-compatible API)
-ipt -s "$GW_IP" -p tcp --dport 11434 -j ACCEPT
+# mlx_vlm.server on the host (OpenAI-compatible API at /v1/chat/completions).
+# Migrated from Ollama (port 11434) to mlx-vlm (port 11435) in v0.4.0.
+# See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
+ipt -s "$GW_IP" -p tcp --dport 11435 -j ACCEPT
 # Gateway→Blocky DNS and Gateway→SearXNG are handled in section 2 above
 # (before block_rfc1918, which would DROP them since 172.28.x falls in 172.16/12).
 # Outbound HTTPS for configured external APIs (Slack, Telegram, etc.)
