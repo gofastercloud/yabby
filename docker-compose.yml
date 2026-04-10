@@ -49,6 +49,11 @@ services:
       # (we use 1024 heap inside a 1280 MB container to leave headroom
       # for V8 native memory + other allocations).
       NODE_OPTIONS: "--max-old-space-size=1024"
+      # The bind mount maps ~/.opendeclawed → /home/node/.openclaw inside the
+      # container, so the agent-tools wrapper scripts (send-email/post-blog/
+      # list-calendar) need the in-container path to secrets.env. They check
+      # this env var before falling back to $HOME/.opendeclawed/secrets.env.
+      OPENDECLAWED_SECRETS_FILE: "/home/node/.openclaw/secrets.env"
     extra_hosts:
       # Resolves host.docker.internal to the Docker host bridge IP so the agent
       # can reach Ollama running natively on the host.
@@ -67,6 +72,11 @@ services:
       # level (umask 077, owner-only) and by upstream OpenClaw validating
       # every write against the schema.
       - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
+      # Custom skills (markdown agent docs) and the wrapper scripts they
+      # invoke (send-email, post-blog, list-calendar). Mounted read-only —
+      # the agent can run them but cannot rewrite the security boundaries.
+      - ./openclaw/skills:/home/node/.openclaw/skills:ro
+      - ./openclaw/agent-tools:/home/node/.openclaw/agent-tools:ro
       # The openclaw-data named volume is no longer used — state lives
       # directly under ~/.opendeclawed/ (bind-mounted above), which means
       # it's automatically included in the restic backup job without
@@ -75,6 +85,14 @@ services:
     tmpfs:
       - /tmp:size=256m,mode=1777
       - /home/node/.cache:size=128m
+      # The embedded ACPX runtime tries to npm-install @zed-industries/codex-acp
+      # at startup so it can host the agent's exec/bash tool. Without a writable
+      # /home/node/.npm + /home/node/.local it crashes with ENOENT and the
+      # group:runtime tools (exec, process, code_execution) end up unbacked,
+      # which leaves the agent able to read its skill markdown but unable to
+      # actually run any of the shell scripts those skills describe.
+      - /home/node/.npm:size=128m,mode=1777
+      - /home/node/.local:size=64m,mode=1777
     ports:
       # Gateway API — loopback only. Expose externally via `tailscale serve 18789`.
       - "127.0.0.1:18789:18789"

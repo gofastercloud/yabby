@@ -21,4 +21,42 @@ PARAMETER num_ctx 8192
 # wiki-compile.sh overrides this to 4096 per-call for batch wiki generation.
 PARAMETER num_predict 2048
 
+# Stop tokens — the chat template uses <end_of_turn> as the role boundary, so
+# Ollama needs to know to stop generating there. Without this the model will
+# happily continue past <end_of_turn> and produce hallucinated next-turn text.
+PARAMETER stop "<end_of_turn>"
+PARAMETER stop "<start_of_turn>"
+
+# Gemma chat template — neither the base gemma4:26b nor the upstream
+# gemma4 family ship a TEMPLATE block in their Modelfile, so Ollama
+# defaults to the no-op `{{ .Prompt }}` template. That meant every
+# OpenClaw structured chat request (system + user messages) was being
+# pasted into the model raw and the model returned empty replies with
+# done_reason=length. This template is the standard Gemma format
+# (system prepended to the first user turn since Gemma has no native
+# system role) and unblocks tool calling, skill use, and the entire
+# agent surface.
+TEMPLATE """{{- if or .System .Tools }}<start_of_turn>user
+{{- if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+You have access to the following tools. Reply with a tool call when needed:
+{{ .Tools }}
+{{- end }}
+{{- end }}
+{{- range $i, $msg := .Messages }}
+{{- if eq $msg.Role "user" }}{{ if not (and $.System (eq $i 0)) }}<start_of_turn>user
+{{ end }}{{ $msg.Content }}<end_of_turn>
+{{ else if eq $msg.Role "assistant" }}<start_of_turn>model
+{{ $msg.Content }}<end_of_turn>
+{{ else if eq $msg.Role "tool" }}<start_of_turn>user
+<tool_response>
+{{ $msg.Content }}
+</tool_response><end_of_turn>
+{{ end }}
+{{- end }}<start_of_turn>model
+"""
+
 SYSTEM "You are a local AI agent running on an Apple Silicon Mac Mini. You are capable, private, and direct."
