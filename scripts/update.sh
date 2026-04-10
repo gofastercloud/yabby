@@ -19,6 +19,51 @@ ok()    { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
 warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
+# check_upstream_mlx_prs — drift-prevention for our local mlx patches.
+#
+# We carry two local patches in scripts/apply-mlx-patches.sh for upstream bugs
+# that now have open PRs. When either merges and ships in a release, the local
+# patch becomes redundant and will eventually fail to apply against drifted
+# upstream code. This function queries each PR's state via `gh` and warns if
+# it has merged, so the user knows to bump the mlx-vlm pin and retire the
+# corresponding patch.
+#
+# Informational only — never fails the update run, never hard-depends on gh.
+check_upstream_mlx_prs() {
+  if ! command -v gh &>/dev/null; then
+    info "Skipping upstream PR drift check (gh not available)"
+    return 0
+  fi
+  # Probe auth/network cheaply. `gh auth status` exits non-zero on either
+  # unauthenticated or no-network; both map to the same skip path.
+  if ! gh auth status &>/dev/null; then
+    info "Skipping upstream PR drift check (gh not authenticated or offline)"
+    return 0
+  fi
+
+  # Two tracked PRs: bug_id|repo|number|description
+  local prs=(
+    "1|ml-explore/mlx-lm|1142|mlx-lm gemma4 tool parser (empty match ValueError)"
+    "2|Blaizzy/mlx-vlm|974|mlx-vlm streaming tool-call markup leak"
+  )
+
+  local entry bug_id repo num desc json state merged_at
+  for entry in "${prs[@]}"; do
+    IFS='|' read -r bug_id repo num desc <<<"$entry"
+    if ! json="$(gh pr view "$num" --repo "$repo" --json state,mergedAt 2>/dev/null)"; then
+      warn "Upstream PR ${repo}#${num} returned 404 — may have been closed, manual check required (bug #${bug_id}: ${desc})"
+      continue
+    fi
+    state="$(printf '%s' "$json" | grep -o '"state":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    merged_at="$(printf '%s' "$json" | grep -o '"mergedAt":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    if [[ "$state" == "MERGED" ]]; then
+      local merged_day="${merged_at%%T*}"
+      warn "Upstream fix for ${desc} has merged (${repo}#${num}, merged ${merged_day:-unknown}). Bump mlx-vlm pin in install.sh and retire the bug #${bug_id} patch in scripts/apply-mlx-patches.sh"
+    fi
+  done
+  return 0
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
@@ -141,6 +186,10 @@ if command -v uv &>/dev/null; then
   else
     warn "uv tool upgrade mlx-vlm failed — continuing with existing version"
   fi
+
+  # Drift check: warn if either upstream PR has merged and our local patches
+  # may now be redundant. Never fails the update run.
+  check_upstream_mlx_prs
 
   PATCH_SCRIPT="${SCRIPT_DIR}/apply-mlx-patches.sh"
   if [[ -x "$PATCH_SCRIPT" || -f "$PATCH_SCRIPT" ]]; then
