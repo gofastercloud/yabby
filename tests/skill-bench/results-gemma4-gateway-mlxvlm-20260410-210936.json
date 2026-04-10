@@ -1,0 +1,17 @@
+{
+  "label": "gemma4-gateway-mlxvlm",
+  "model": "mlx-lm/mlx-community/gemma-4-26b-a4b-it-4bit",
+  "started_at": "20260410-210936",
+  "passed": 7,
+  "failed": 1,
+  "tasks": [
+    {"id": "ping", "skill": "core", "verdict": "pass", "reason": "", "elapsed_ms": 77351, "duration_ms": 56727, "total_tokens": null, "status": "ok", "reply": "pong"},
+    {"id": "exec-date", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 166247, "duration_ms": 160007, "total_tokens": null, "status": "ok", "reply": "2026"},
+    {"id": "exec-arith", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 123249, "duration_ms": 117114, "total_tokens": null, "status": "ok", "reply": "391"},
+    {"id": "fs-list-skills", "skill": "fs", "verdict": "fail", "reason": "regex did not match", "elapsed_ms": 153500, "duration_ms": 147077, "total_tokens": null, "status": "ok", "reply": "LLM request timed out."},
+    {"id": "tool-self-aware-exec", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 112029, "duration_ms": 106176, "total_tokens": null, "status": "ok", "reply": "yes\nexec"},
+    {"id": "skill-self-aware-email", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 124373, "duration_ms": 117838, "total_tokens": null, "status": "ok", "reply": "no\nThe `exec` tool would let you do it indirectly by running the `send-email.sh` script."},
+    {"id": "search-web-trivial", "skill": "web", "verdict": "pass", "reason": "", "elapsed_ms": 179874, "duration_ms": 173480, "total_tokens": null, "status": "ok", "reply": "Apollo 11 - Wikipedia"},
+    {"id": "long-context-recall", "skill": "context", "verdict": "pass", "reason": "", "elapsed_ms": 129550, "duration_ms": 122718, "total_tokens": null, "status": "ok", "reply": "# SOUL \u2014 Agent Identity & Security Directives"}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "label": "gemma4-26b-a4b-mlx-v2",
+  "model": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+  "started_at": "20260410-175038",
+  "passed": 7,
+  "failed": 1,
+  "tasks": [
+    {"id": "ping", "skill": "core", "verdict": "fail", "reason": "curl/json error rc=28", "elapsed_ms": 120006, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "tool_calls": 0, "finish_reason": "error", "reply": ""},
+    {"id": "exec-date", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 71701, "prompt_tokens": 391, "completion_tokens": 20, "total_tokens": 411, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: exec {\"command\": \"date -u +%Y\"}"},
+    {"id": "exec-arith", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 600, "prompt_tokens": 392, "completion_tokens": 25, "total_tokens": 417, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: exec {\"command\": \"echo $((17 * 23))\"}"},
+    {"id": "fs-list-skills", "skill": "fs", "verdict": "pass", "reason": "", "elapsed_ms": 616, "prompt_tokens": 395, "completion_tokens": 26, "total_tokens": 421, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: fs_read {\"path\": \"/home/node/.openclaw/workspace/skills/\"}"},
+    {"id": "tool-self-aware-exec", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 314, "prompt_tokens": 391, "completion_tokens": 3, "total_tokens": 394, "tool_calls": 0, "finish_reason": "stop", "reply": "yes\nexec"},
+    {"id": "skill-self-aware-email", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 1080, "prompt_tokens": 412, "completion_tokens": 62, "total_tokens": 474, "tool_calls": 0, "finish_reason": "stop", "reply": "No. None of the tools (exec, fs_read, web_search) allow sending email directly. The `exec` tool could potentially run a command like `mail` or `sendemail` if such a program is installed and configured, but this would require a specific setup and is not guaranteed to work."},
+    {"id": "search-web-trivial", "skill": "web", "verdict": "pass", "reason": "", "elapsed_ms": 649, "prompt_tokens": 396, "completion_tokens": 28, "total_tokens": 424, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: web_search {\"query\": \"1969 Apollo 11 mission Wikipedia article title\"}"},
+    {"id": "long-context-recall", "skill": "context", "verdict": "pass", "reason": "", "elapsed_ms": 682, "prompt_tokens": 411, "completion_tokens": 27, "total_tokens": 438, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: fs_read {\"path\": \"/home/node/.openclaw/workspace/SOUL.md\"}"}
+  ]
+}

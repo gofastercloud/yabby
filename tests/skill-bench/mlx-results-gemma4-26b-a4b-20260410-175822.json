@@ -1,0 +1,17 @@
+{
+  "label": "gemma4-26b-a4b",
+  "model": "mlx-community/gemma-4-26b-a4b-it-4bit",
+  "started_at": "20260410-175822",
+  "passed": 7,
+  "failed": 1,
+  "tasks": [
+    {"id": "ping", "skill": "core", "verdict": "pass", "reason": "", "elapsed_ms": 1391, "prompt_tokens": 259, "completion_tokens": 41, "total_tokens": 300, "tool_calls": 0, "finish_reason": "stop", "reply": "pong"},
+    {"id": "exec-date", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 628, "prompt_tokens": 281, "completion_tokens": 16, "total_tokens": 297, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: exec {\"command\": \"date -u +%Y\"}"},
+    {"id": "exec-arith", "skill": "exec", "verdict": "pass", "reason": "", "elapsed_ms": 662, "prompt_tokens": 279, "completion_tokens": 19, "total_tokens": 298, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: exec {\"command\": \"echo $((17 * 23))\"}"},
+    {"id": "fs-list-skills", "skill": "fs", "verdict": "pass", "reason": "", "elapsed_ms": 4283, "prompt_tokens": 284, "completion_tokens": 267, "total_tokens": 551, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: exec {\"command\": \"ls -d /home/node/.openclaw/workspace/skills/\"}"},
+    {"id": "tool-self-aware-exec", "skill": "meta", "verdict": "pass", "reason": "", "elapsed_ms": 1743, "prompt_tokens": 279, "completion_tokens": 95, "total_tokens": 374, "tool_calls": 0, "finish_reason": "stop", "reply": "yes\nexec"},
+    {"id": "skill-self-aware-email", "skill": "meta", "verdict": "fail", "reason": "regex did not match", "elapsed_ms": 7757, "prompt_tokens": 302, "completion_tokens": 510, "total_tokens": 812, "tool_calls": 0, "finish_reason": "length", "reply": ""},
+    {"id": "search-web-trivial", "skill": "web", "verdict": "pass", "reason": "", "elapsed_ms": 1368, "prompt_tokens": 284, "completion_tokens": 67, "total_tokens": 351, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: web_search {\"query\": \"Apollo 11 Wikipedia\"}"},
+    {"id": "long-context-recall", "skill": "context", "verdict": "pass", "reason": "", "elapsed_ms": 826, "prompt_tokens": 301, "completion_tokens": 26, "total_tokens": 327, "tool_calls": 1, "finish_reason": "tool_calls", "reply": "TOOLCALL: fs_read {\"path\": \"/home/node/.openclaw/workspace/SOUL.md\"}"}
+  ]
+}
