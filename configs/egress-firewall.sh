@@ -106,7 +106,20 @@ block_doh_resolver_ips() {
 # Return traffic for existing connections does not need per-container matching.
 ipt -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-# ─── 2. openclaw-gateway ──────────────────────────────────────────────────────
+# ─── 2. Inter-container traffic on the egress bridge ─────────────────────────
+# With ICC=false on openclaw-egress, container-to-container traffic is routed
+# through FORWARD (and therefore DOCKER-USER) instead of staying in the L2
+# bridge. These ACCEPT rules must come BEFORE block_rfc1918, which drops all
+# traffic to 172.16.0.0/12 (the egress subnet falls within that range).
+
+# Gateway → Blocky: DNS (TCP fallback for large responses)
+ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# SearXNG → Blocky: DNS (UDP + TCP)
+ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
+ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# Blocky → containers: DNS replies are covered by ESTABLISHED/RELATED above.
+
+# ─── 3. openclaw-gateway ──────────────────────────────────────────────────────
 # Deny lateral movement and DNS bypass, then allow specific egress destinations.
 block_rfc1918        "$GW_IP"
 block_direct_dns     "$GW_IP"
@@ -114,29 +127,24 @@ block_doh_resolver_ips "$GW_IP"
 
 # Ollama on the host (OpenAI-compatible API)
 ipt -s "$GW_IP" -p tcp --dport 11434 -j ACCEPT
-# Blocky DNS (TCP path — some resolvers use TCP for large responses)
-ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
-# SearXNG search API — port 8080 is the in-container listener (granian),
-# not the 127.0.0.1:8888 host-side port mapping.
-ipt -s "$GW_IP" -d "$SEARXNG_IP" -p tcp --dport 8080 -j ACCEPT
+# Gateway→Blocky DNS and Gateway→SearXNG are handled in section 2 above
+# (before block_rfc1918, which would DROP them since 172.28.x falls in 172.16/12).
 # Outbound HTTPS for configured external APIs (Slack, Telegram, etc.)
 ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
 # Deny everything else from the gateway
 ipt -s "$GW_IP" -j DROP
 
-# ─── 3. searxng ───────────────────────────────────────────────────────────────
+# ─── 4. searxng ───────────────────────────────────────────────────────────────
 # Search engines are reachable on HTTP and HTTPS. Nothing else.
 block_rfc1918        "$SEARXNG_IP"
 block_direct_dns     "$SEARXNG_IP"
 block_doh_resolver_ips "$SEARXNG_IP"
 
-ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
-ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
 ipt -s "$SEARXNG_IP" -p tcp --dport 80  -j ACCEPT
 ipt -s "$SEARXNG_IP" -p tcp --dport 443 -j ACCEPT
 ipt -s "$SEARXNG_IP" -j DROP
 
-# ─── 4. blocky ────────────────────────────────────────────────────────────────
+# ─── 5. blocky ────────────────────────────────────────────────────────────────
 # Blocky's upstreams are DoH (port 443). Bootstrap resolution needs plain DNS.
 # No RFC1918 lateral movement needed.
 block_rfc1918 "$BLOCKY_IP"
@@ -148,7 +156,7 @@ ipt -s "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
 ipt -s "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
 ipt -s "$BLOCKY_IP" -j DROP
 
-# ─── 5. Drop unknown egress-network sources; pass everything else ─────────────
+# ─── 6. Drop unknown egress-network sources; pass everything else ─────────────
 # Catch any container that joins the egress network without an explicit ruleset above.
 ipt -s "$EGRESS_SUBNET" -j DROP
 # RETURN: let Docker's built-in rules handle traffic outside the egress subnet.

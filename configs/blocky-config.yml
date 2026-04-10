@@ -138,8 +138,16 @@ blocking:
         # ── Gmail IMAP (fetchmail inbound sync) ──
         imap.gmail.com
 
+        # ── Cloudflare Tunnel (for sites behind Argo Tunnel) ──
+        # Add your blog/site domain here after wizard setup.
+        *.cfargotunnel.com
+
   # Apply blocking groups to all clients by default.
-  # Then apply doh-bypass to the egress-network containers specifically.
+  # Egress containers get the `required` group, which is allowlist-only (no
+  # matching denylist). Blocky's native behaviour for allowlist-only groups is
+  # "only these domains resolve; everything else is blocked" — effectively a
+  # deny-all with explicit exceptions. No synthetic deny-all regex needed.
+  # The host and internal-only containers keep normal threat/ad filtering.
   # Update source IPs if you change the egress subnet in docker-compose.yml.
   clientGroupsBlock:
     # Default: all clients get threat + ad blocking.
@@ -147,17 +155,20 @@ blocking:
     default:
       - threats
       - ads
-    # Egress-networked containers also get DoH bypass blocking.
+    # Egress-networked containers: allowlist-only (implicit deny-all) + threats + DoH bypass.
+    # The `required` group has only allowlist entries, so Blocky blocks every
+    # domain not explicitly listed. Threat and DoH-bypass denylists layer on top.
     # These IPs must match docker-compose.yml ipv4_address values.
     172.28.0.10/32:   # openclaw-gateway
+      - required
       - threats
-      - ads
       - doh-bypass
     172.28.0.30/32:   # searxng
+      - required
       - threats
-      - ads
       - doh-bypass
     172.28.0.53/32:   # blocky itself (for its own upstream queries)
+      - required
       - threats
 
   # NXDOMAIN for blocked queries — cleaner than zeroIp (0.0.0.0) and easier

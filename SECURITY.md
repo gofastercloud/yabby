@@ -88,6 +88,23 @@ If you commit something real by accident:
    Rotate first, then use `git filter-repo` or BFG Repo-Cleaner to
    rewrite the history, then force-push and notify any clones.
 
+## Egress Firewall: Two-Layer DNS + L3/L4 Filtering
+
+Containers on the `openclaw-egress` network are filtered by two independent layers:
+
+**Layer 1 — iptables L3/L4 (egress-firewall sidecar):**
+The `egress-firewall` container runs on the host network with `NET_ADMIN` and rebuilds `DOCKER-USER` chain rules every 60 seconds via `configs/egress-firewall.sh`. Each container gets per-IP rules: allowed destination ports/protocols, RFC1918 lateral movement blocking, and direct-DNS/DoH bypass prevention. Anything not explicitly ACCEPTed is DROPped.
+
+The `openclaw-egress` bridge has `com.docker.network.bridge.enable_icc: "false"` set in `docker-compose.yml`. Without this, same-bridge container-to-container traffic stays in the L2 bridge and never hits the `DOCKER-USER` chain — meaning iptables rules have zero effect on inter-container communication. With ICC disabled, Docker routes all inter-container traffic through the FORWARD chain, making `DOCKER-USER` rules effective for both container-to-external and container-to-container traffic.
+
+**Layer 2 — Blocky DNS allowlist:**
+All containers resolve DNS through Blocky (172.27.0.53). Egress-networked containers (gateway, SearXNG, Blocky itself) are assigned the `required` blocking group in `configs/blocky-config.yml`. This group has only allowlist entries and no matching denylist — Blocky's native behaviour for allowlist-only groups is to block every domain not explicitly listed. The host and internal-only containers get standard threat/ad/cryptomining filtering without the allowlist restriction.
+
+**Adding a new allowed domain:**
+1. Edit `configs/blocky-config.yml` — add the domain under `blocking.allowlists.required` with a comment explaining why it is needed.
+2. Restart Blocky: `docker compose restart blocky`
+3. If the new domain requires a non-HTTPS port or a new container-to-container path, also add an ACCEPT rule in `configs/egress-firewall.sh` and restart the egress-firewall container.
+
 ## Hardening Checklist
 
 Run after install and after major updates:
