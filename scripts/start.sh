@@ -152,81 +152,62 @@ export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.opendeclawed/.env}"
 
 ok "Secrets loaded from ${SECRETS_FILE}"
 
-# ── 3. Ollama ─────────────────────────────────────────────────────────────────
-info "Checking Ollama..."
+# ── 3. mlx-vlm.server (Gemma 4 26B-A4B) ──────────────────────────────────────
+# Migrated from Ollama to mlx_vlm.server in v0.4.0 (2026-04-10). mlx-vlm's
+# server exposes --kv-bits / --kv-quant-scheme flags that the text-only
+# mlx-lm server is missing in v0.31.2. We use TurboQuant 3-bit KV cache
+# compression because without it Gemma 4 26B-A4B's fp16 KV blows past the
+# 24 GB wired-memory ceiling at our ~20k token agent prompts.
+# See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
 
-# SPECIALIST_NODES_ENABLED=true: bind Ollama to Tailscale IP so sub-agents can reach it.
-# Security: Tailscale provides WireGuard-level isolation — only tailnet devices can connect.
-# Default: loopback only (127.0.0.1).
-SPECIALIST_NODES_ENABLED="${SPECIALIST_NODES_ENABLED:-$(config_get SPECIALIST_NODES_ENABLED)}"
-SPECIALIST_NODES_ENABLED="${SPECIALIST_NODES_ENABLED:-false}"
-if [[ "${SPECIALIST_NODES_ENABLED}" == "true" ]]; then
-  TS_IP="$(tailscale ip -4 2>/dev/null | head -1 || echo '')"
-  if [[ -n "$TS_IP" ]]; then
-    OLLAMA_HOST="${OLLAMA_HOST:-${TS_IP}:11434}"
-    info "Specialist nodes enabled — Ollama binding to Tailscale IP: ${OLLAMA_HOST}"
-  else
-    warn "SPECIALIST_NODES_ENABLED=true but no Tailscale IP found — falling back to loopback"
-    OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
-  fi
-else
-  OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_HOST="${MLX_HOST:-127.0.0.1}"
+MLX_PORT="${MLX_PORT:-11435}"
+MLX_KV_BITS="${MLX_KV_BITS:-3}"
+MLX_KV_SCHEME="${MLX_KV_SCHEME:-turboquant}"
+MLX_LOG="${HOME}/Library/Logs/opendeclawed/mlx-vlm.log"
+mkdir -p "$(dirname "$MLX_LOG")"
+
+info "Checking mlx-vlm.server..."
+if ! command -v mlx_vlm.server &>/dev/null; then
+  die "mlx_vlm.server not on PATH. Run: uv tool install mlx-vlm==0.9.0"
 fi
-export OLLAMA_HOST
 
-if ! curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
-  info "Ollama not running — starting..."
-  # KV cache at q4_0: measured ~9% faster than q8_0 on gemma4:26b Q4_K_M
-  # and frees VRAM for longer contexts. See docs/performance.md.
-  OLLAMA_HOST="${OLLAMA_HOST}" \
-  OLLAMA_FLASH_ATTENTION=1 \
-  OLLAMA_KV_CACHE_TYPE=q4_0 \
-  OLLAMA_KEEP_ALIVE=-1 \
-  OLLAMA_NUM_PARALLEL=1 \
-  OLLAMA_MAX_LOADED_MODELS=1 \
-    ollama serve &>/dev/null &
+if ! curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
+  info "mlx-vlm.server not running — starting with ${MLX_MODEL_ID}..."
+  nohup mlx_vlm.server \
+    --model "$MLX_MODEL_ID" \
+    --host "$MLX_HOST" --port "$MLX_PORT" \
+    --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+    >> "$MLX_LOG" 2>&1 &
   disown
+  info "mlx-vlm.server pid=$! (log: $MLX_LOG)"
 else
-  # Ollama is already running (likely via `brew services`). The Homebrew
-  # formula ships its own launchd plist which hard-codes KV cache = q8_0,
-  # overriding anything we put in ~/.opendeclawed/.env. If the live process
-  # isn't on our desired settings, warn so the user runs `scripts/ollama-tune-brew.sh`.
-  RUNNING_PID="$(pgrep -f 'ollama serve' | head -1 || true)"
-  if [[ -n "${RUNNING_PID}" ]] && command -v ps &>/dev/null; then
-    RUNNING_KV="$(ps eww "${RUNNING_PID}" 2>/dev/null | tr ' ' '\n' \
-                  | awk -F= '/^OLLAMA_KV_CACHE_TYPE=/ {print $2}')"
-    if [[ -n "${RUNNING_KV}" ]] && [[ "${RUNNING_KV}" != "q4_0" ]]; then
-      warn "Ollama is running with OLLAMA_KV_CACHE_TYPE=${RUNNING_KV} (want q4_0)."
-      warn "Run: bash ${OPENDECLAWED_DIR}/scripts/ollama-tune-brew.sh"
-    fi
-  fi
+  ok "mlx-vlm.server already running"
 fi
 
-# ── 4. Wait for Ollama health ─────────────────────────────────────────────────
-info "Waiting for Ollama API..."
-for i in $(seq 1 30); do
-  if curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
+# ── 4. Wait for mlx-vlm health ────────────────────────────────────────────────
+info "Waiting for mlx-vlm /v1/models..."
+for i in $(seq 1 90); do
+  if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
     break
   fi
-  if [[ $i -eq 30 ]]; then
-    die "Ollama failed to respond after 30s"
+  if [[ $i -eq 90 ]]; then
+    die "mlx-vlm.server failed to respond after 90s — check $MLX_LOG"
   fi
   sleep 1
 done
-ok "Ollama API healthy"
+ok "mlx-vlm.server healthy"
 
-# ── 5. Verify the configured Ollama model is present ─────────────────────────
-# Custom Modelfiles were dropped in v0.3.0 (commit 169dfb4) — they break
-# structured tool_calls. We use the stock model tag (e.g. gemma4:26b) directly
-# and rely on Ollama's native tool calling. Just confirm the tag is pulled.
-MODEL_TAG="${OLLAMA_MODEL_TAG:-gemma4:26b}"
-info "Checking model ${MODEL_TAG}..."
-if ! ollama show "${MODEL_TAG}" &>/dev/null; then
-  info "${MODEL_TAG} not pulled — running ollama pull..."
-  ollama pull "${MODEL_TAG}"
-  ok "${MODEL_TAG} pulled"
+# ── 5. Verify the configured model is in the cache ───────────────────────────
+# mlx-vlm eagerly loads --model at startup, so if the server is up, the model
+# either loaded successfully or mlx-vlm downloaded it from HuggingFace on
+# startup. Confirm it appears in /v1/models.
+if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" 2>/dev/null \
+    | grep -q "$MLX_MODEL_ID"; then
+  ok "${MLX_MODEL_ID} loaded"
 else
-  ok "${MODEL_TAG} present"
+  warn "${MLX_MODEL_ID} not in /v1/models — check $MLX_LOG"
 fi
 
 # ── 6. Grype scan (non-blocking background) ───────────────────────────────────

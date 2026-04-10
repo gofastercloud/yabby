@@ -31,25 +31,23 @@ else
   warn "Docker not running — skipping docker compose down"
 fi
 
-# ── 2. Ollama ─────────────────────────────────────────────────────────────────
-info "Stopping Ollama..."
-OLLAMA_PIDS="$(pgrep -x ollama 2>/dev/null || true)"
-if [[ -n "$OLLAMA_PIDS" ]]; then
-  # SIGTERM first — Ollama handles it gracefully
-  kill -TERM $OLLAMA_PIDS 2>/dev/null || true
-  # Wait up to 10s
+# ── 2. mlx-vlm.server ─────────────────────────────────────────────────────────
+info "Stopping mlx-vlm.server..."
+MLX_PIDS="$(pgrep -f 'mlx_vlm.server' 2>/dev/null || true)"
+if [[ -n "$MLX_PIDS" ]]; then
+  # SIGTERM first — Python server handles it cleanly
+  kill -TERM $MLX_PIDS 2>/dev/null || true
   for i in $(seq 1 10); do
-    if ! pgrep -x ollama &>/dev/null; then break; fi
+    if ! pgrep -f 'mlx_vlm.server' &>/dev/null; then break; fi
     sleep 1
   done
-  # SIGKILL if still running
-  if pgrep -x ollama &>/dev/null; then
-    warn "Ollama didn't exit cleanly — sending SIGKILL"
-    kill -KILL "$(pgrep -x ollama)" 2>/dev/null || true
+  if pgrep -f 'mlx_vlm.server' &>/dev/null; then
+    warn "mlx-vlm.server didn't exit cleanly — sending SIGKILL"
+    pkill -KILL -f 'mlx_vlm.server' 2>/dev/null || true
   fi
-  ok "Ollama stopped"
+  ok "mlx-vlm.server stopped"
 else
-  ok "Ollama was not running"
+  ok "mlx-vlm.server was not running"
 fi
 
 # ── 3. Remove Tailscale serve for Dozzle ──────────────────────────────────────

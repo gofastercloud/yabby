@@ -51,8 +51,12 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 RESTIC_REPOSITORY="${BACKUP_DEST:-$(config_get BACKUP_DEST)}"
 export RESTIC_REPOSITORY
 
-OLLAMA_HOST="${OLLAMA_HOST:-$(config_get OLLAMA_HOST)}"
-OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+MLX_HOST="${MLX_HOST:-$(config_get MLX_HOST)}"
+MLX_HOST="${MLX_HOST:-127.0.0.1}"
+MLX_PORT="${MLX_PORT:-$(config_get MLX_PORT)}"
+MLX_PORT="${MLX_PORT:-11435}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-$(config_get MLX_MODEL_ID)}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
 
 # Optional config overrides — all have safe defaults if not set.
 TAILSCALE_EXIT_NODE="$(config_get TAILSCALE_EXIT_NODE)"
@@ -65,24 +69,26 @@ BLOCKY_DNS_HOST="$(config_get BLOCKY_DNS_HOST)"
 
 printf "\n${BOLD}=== OpenDeclawed Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── 1. Ollama ─────────────────────────────────────────────────────────────────
-section "Ollama"
-if curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
-  pass "API responding at ${OLLAMA_HOST}"
+# ── 1. mlx-vlm.server ─────────────────────────────────────────────────────────
+section "mlx-vlm.server"
+if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
+  pass "OpenAI-compatible API responding at ${MLX_HOST}:${MLX_PORT}"
 else
-  fail "Ollama API not responding at ${OLLAMA_HOST}"
+  fail "mlx-vlm.server not responding at ${MLX_HOST}:${MLX_PORT}"
 fi
 
-if curl -sf "http://${OLLAMA_HOST}/api/tags" 2>/dev/null \
-    | python3 -c "
+if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" 2>/dev/null \
+    | uv run python -c "
 import sys, json
 d = json.load(sys.stdin)
-names = [m['name'] for m in d.get('models', [])]
-exit(0 if any('opendeclawed' in n for n in names) else 1)
+import os
+wanted = os.environ.get('MLX_MODEL_ID', '')
+ids = [m.get('id','') for m in d.get('data', [])]
+exit(0 if any(wanted in i for i in ids) else 1)
 " 2>/dev/null; then
-  pass "opendeclawed model present"
+  pass "${MLX_MODEL_ID} loaded"
 else
-  fail "opendeclawed model not found (run: ollama create opendeclawed -f configs/Modelfile)"
+  fail "${MLX_MODEL_ID} not in /v1/models (restart mlx-vlm.server with --model ${MLX_MODEL_ID})"
 fi
 
 # ── 2. OrbStack / Docker ──────────────────────────────────────────────────────
