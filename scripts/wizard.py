@@ -148,6 +148,36 @@ def is_complete(state: dict[str, Any], step: int) -> bool:
 
 SECRETS_FILE = CONFIG_DIR / "secrets.env"
 
+# ---------------------------------------------------------------------------
+# Non-interactive / seed-file mode — module-level flags
+# ---------------------------------------------------------------------------
+#
+# The wizard supports a fully non-interactive path driven by a JSON seed
+# file (see scripts/wizard.py --seed PATH and docs/seed-file.md). When
+# NON_INTERACTIVE is True, the prompt/confirm/wait_for_enter helpers read
+# from NI_ANSWERS / NI_CONFIRMS / SEED instead of blocking on stdin. If a
+# required value is missing, the wizard fails hard rather than silently
+# defaulting. See the seed-file section further down for the parser and
+# validator, and the `main()` wiring for where --seed is consumed.
+
+NON_INTERACTIVE: bool = False
+DRY_RUN: bool = False
+FORCE: bool = False
+GENERATE_MISSING: bool = True
+SEED: dict[str, Any] | None = None
+# Runtime counters — populated during a non-interactive run so the final
+# summary line can report them. Reset when --seed is consumed.
+NI_GENERATED_SECRETS: list[str] = []
+NI_SKIPPED_OPTIONAL: list[str] = []
+
+# Label→answer lookup tables used by the prompt/confirm wrappers. These are
+# populated at the start of a non-interactive run by _ni_prime_answers()
+# from the parsed seed + current secrets.env + state. Keys are substrings
+# matched against the prompt label; first hit wins, so order them from
+# most-specific to least-specific if you ever add overlapping entries.
+NI_ANSWERS: dict[str, Any] = {}
+NI_CONFIRMS: dict[str, bool] = {}
+
 
 def _shell_escape(value: str) -> str:
     """POSIX-safe single-quote escape for use as RHS of KEY=... in a file
@@ -267,6 +297,281 @@ def delete_secret(key: str) -> None:
 
 def secret_exists(key: str) -> bool:
     return key in _read_secrets_file()
+
+
+# ---------------------------------------------------------------------------
+# Seed file — parser, validator, generators (non-interactive mode)
+# ---------------------------------------------------------------------------
+#
+# Format spec and examples in docs/seed-file.md. This block is deliberately
+# self-contained so it can be unit-tested in isolation. The only allowed
+# side effect is reading the seed file; validation returns structured
+# errors and generation produces fresh random values.
+
+SEED_SCHEMA_VERSION = 1
+
+# The canonical list of known fields. Values in `config` are required and
+# land in state["data"] + .env. `external_required` are secrets the wizard
+# cannot mint — they must be non-null and non-empty. `external_optional`
+# may be null (step is skipped). `internal_generated` may be null — in
+# that case the wizard mints the value itself, unless --generate-missing
+# is False, in which case we fail hard.
+SEED_FIELDS_CONFIG_REQUIRED = ("DOMAIN", "OWNER_EMAIL", "ASSISTANT_EMAIL", "AGENT_NAME")
+SEED_FIELDS_CONFIG_OPTIONAL = ("MLX_MODEL_ID", "BACKUP_DEST")
+SEED_FIELDS_EXTERNAL_REQUIRED = (
+    "RESEND_API_KEY",
+    "CLOUDFLARE_TOKEN",
+    "CLOUDFLARE_TUNNEL_TOKEN",
+    "TAILSCALE_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_USER_ID",
+)
+SEED_FIELDS_EXTERNAL_OPTIONAL = (
+    "ICAL_ICLOUD",
+    "ICAL_GOOGLE",
+    "ICAL_M365",
+    "GHOST_URL",
+)
+SEED_FIELDS_INTERNAL_GENERATED = (
+    "OPENCLAW_GATEWAY_TOKEN",
+    "SEARXNG_SECRET",
+    "RADICALE_PASSWORD",
+    "RADICALE_HEALTH_PASSWORD",
+    "RESTIC_PASSWORD",
+    "GHOST_ADMIN_API_KEY",
+)
+
+# Default MLX model — matches step_mlx_model's hardcoded default. If the
+# seed omits MLX_MODEL_ID this is what lands in state["data"]["mlx_model_id"].
+DEFAULT_MLX_MODEL_ID = "mlx-community/gemma-4-26b-a4b-it-4bit"
+
+
+class SeedError(Exception):
+    """Raised when the seed file is missing, malformed, or incomplete.
+
+    The non-interactive path never falls back to prompting; any seed
+    problem is fatal and surfaces with a clear message naming the field.
+    """
+
+
+def load_seed(path: Path) -> dict[str, Any]:
+    """Parse a seed JSON file, with explicit errors for common mistakes.
+
+    Returns the parsed dict. Does not validate semantics yet — call
+    validate_seed() next. Kept separate so callers can inspect the raw
+    structure (e.g. `--dry-run` prints a summary of what was loaded).
+    """
+    if not path.exists():
+        raise SeedError(f"Seed file not found: {path}")
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise SeedError(f"Seed file {path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SeedError(f"Seed file {path} must contain a JSON object at the top level")
+    return data
+
+
+def validate_seed(seed: dict[str, Any]) -> None:
+    """Enforce the schema documented in docs/seed-file.md.
+
+    Raises SeedError with a list of every problem found (not just the
+    first) so the user gets one complete report per run. Shape checks on
+    tokens are deliberately loose — the wizard's existing API validators
+    (verify_telegram_token, verify_resend_key, verify_cloudflare_token)
+    do the real work. These checks only catch the "obviously wrong" cases.
+    """
+    errors: list[str] = []
+
+    version = seed.get("version")
+    if version != SEED_SCHEMA_VERSION:
+        errors.append(
+            f"seed.version must be {SEED_SCHEMA_VERSION} (got {version!r}). "
+            f"Check docs/seed-file.md for the current schema."
+        )
+
+    for section in ("config", "external_required", "external_optional", "internal_generated"):
+        if section not in seed:
+            errors.append(f"seed.{section} missing (required top-level section)")
+        elif not isinstance(seed[section], dict):
+            errors.append(f"seed.{section} must be a JSON object")
+
+    if errors:
+        raise SeedError("Seed validation failed:\n  - " + "\n  - ".join(errors))
+
+    config = seed["config"]
+    for key in SEED_FIELDS_CONFIG_REQUIRED:
+        v = config.get(key)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            errors.append(f"seed.config.{key} is required and must be a non-empty string")
+
+    ext_req = seed["external_required"]
+    for key in SEED_FIELDS_EXTERNAL_REQUIRED:
+        v = ext_req.get(key)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            errors.append(
+                f"seed.external_required.{key} is required and must be non-null / non-empty. "
+                f"The wizard cannot mint this — provide it from the relevant provider's dashboard."
+            )
+
+    # Shape checks where we can be confident without calling out to the API.
+    tg_token = ext_req.get("TELEGRAM_BOT_TOKEN") or ""
+    if tg_token and not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", tg_token):
+        errors.append(
+            "seed.external_required.TELEGRAM_BOT_TOKEN does not match the "
+            "expected BotFather shape NNNNNN:AAA... — check you copied it in full."
+        )
+    tg_uid = ext_req.get("TELEGRAM_USER_ID") or ""
+    if tg_uid and not str(tg_uid).lstrip("-").isdigit():
+        errors.append(
+            "seed.external_required.TELEGRAM_USER_ID must be numeric "
+            "(your Telegram user ID, as reported by @userinfobot)."
+        )
+    owner_email = config.get("OWNER_EMAIL") or ""
+    if owner_email and "@" not in owner_email:
+        errors.append("seed.config.OWNER_EMAIL must be a valid email address")
+    assistant_email = config.get("ASSISTANT_EMAIL") or ""
+    if assistant_email and "@" not in assistant_email:
+        errors.append("seed.config.ASSISTANT_EMAIL must be a valid email address")
+
+    # internal_generated: each field must be present (may be null). Any
+    # non-null value is accepted verbatim so existing installs can carry
+    # their secrets across a rebuild.
+    gen = seed["internal_generated"]
+    for key in SEED_FIELDS_INTERNAL_GENERATED:
+        if key not in gen:
+            errors.append(
+                f"seed.internal_generated.{key} missing — set to null if you "
+                f"want the wizard to generate it, or provide an existing value."
+            )
+
+    if errors:
+        raise SeedError("Seed validation failed:\n  - " + "\n  - ".join(errors))
+
+
+# ── Generators for internal_generated fields ─────────────────────────────────
+#
+# Every generator returns the exact string that will land in secrets.env.
+# Entropy sources: `secrets.token_hex` / `secrets.token_urlsafe` from the
+# stdlib — these wrap os.urandom which is what `openssl rand` ultimately
+# uses. Keeping everything in Python avoids a subprocess fork per secret.
+
+def _gen_hex(byte_count: int) -> str:
+    """Random hex string. 32 bytes → 64 hex chars, matches `openssl rand -hex 32`."""
+    return secrets.token_hex(byte_count)
+
+
+def _gen_base64(byte_count: int, url_safe: bool = False) -> str:
+    """Random base64. `secrets.token_urlsafe` strips `=` naturally; the
+    plain base64 path is only used where we want the full charset."""
+    if url_safe:
+        return secrets.token_urlsafe(byte_count)
+    return base64.b64encode(secrets.token_bytes(byte_count)).decode()
+
+
+def _gen_password(bytes_of_entropy: int = 24) -> str:
+    """URL-safe password — strips `+/=` automatically via token_urlsafe.
+    Used for RADICALE_PASSWORD / RADICALE_HEALTH_PASSWORD."""
+    return secrets.token_urlsafe(bytes_of_entropy)
+
+
+def generate_internal_secret(key: str) -> str:
+    """Produce a fresh value for a given internal_generated field.
+
+    Called per-field so the log line can name what was generated. Keys
+    correspond 1:1 to SEED_FIELDS_INTERNAL_GENERATED. GHOST_ADMIN_API_KEY
+    deliberately raises: Ghost mints its own admin keys on first boot and
+    the existing scripts/ghost-setup.sh handles persisting it. The seed
+    flow must leave that field null and let the blog step populate it.
+    """
+    if key == "OPENCLAW_GATEWAY_TOKEN":
+        return _gen_hex(32)
+    if key == "SEARXNG_SECRET":
+        return _gen_hex(32)
+    if key == "RADICALE_PASSWORD":
+        return _gen_password(24)
+    if key == "RADICALE_HEALTH_PASSWORD":
+        return _gen_password(24)
+    if key == "RESTIC_PASSWORD":
+        return _gen_password(32)
+    if key == "GHOST_ADMIN_API_KEY":
+        raise SeedError(
+            "GHOST_ADMIN_API_KEY cannot be generated by the wizard — Ghost "
+            "mints its own admin API keys on first boot. Leave this field "
+            "null in the seed and let step_blog_setup populate it."
+        )
+    raise SeedError(f"Unknown internal_generated field: {key}")
+
+
+def apply_seed_secrets(seed: dict[str, Any]) -> None:
+    """Merge seed values into secrets.env, generating internal values as needed.
+
+    Called once, up front, before any step runs. Every external_required
+    key is copied verbatim. Each internal_generated key is honoured if
+    non-null; if null and GENERATE_MISSING is True, a fresh value is
+    minted and logged to NI_GENERATED_SECRETS. If null and GENERATE_MISSING
+    is False, we raise.
+
+    The function is idempotent against its own output — re-running it
+    with the same seed produces the same secrets.env content (except for
+    regenerated internal fields that were null, which get fresh values).
+    """
+    if DRY_RUN:
+        console.print("[dim]--dry-run: skipping secrets.env write[/dim]")
+        return
+
+    ext = seed["external_required"]
+    for key in SEED_FIELDS_EXTERNAL_REQUIRED:
+        store_secret(key, str(ext[key]))
+
+    ext_opt = seed["external_optional"]
+    for key in SEED_FIELDS_EXTERNAL_OPTIONAL:
+        v = ext_opt.get(key)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            NI_SKIPPED_OPTIONAL.append(key)
+            continue
+        store_secret(key, str(v))
+
+    gen = seed["internal_generated"]
+    for key in SEED_FIELDS_INTERNAL_GENERATED:
+        v = gen.get(key)
+        if v is not None and not (isinstance(v, str) and not v.strip()):
+            # Seed provided an explicit value — honour it verbatim so
+            # existing installs can survive a rebuild.
+            store_secret(key, str(v))
+            continue
+        if key == "GHOST_ADMIN_API_KEY":
+            # Ghost mints its own; leave null and let the blog step handle it.
+            continue
+        if not GENERATE_MISSING:
+            raise SeedError(
+                f"seed.internal_generated.{key} is null and --generate-missing "
+                f"is disabled. Either provide a value or pass --generate-missing."
+            )
+        new_value = generate_internal_secret(key)
+        store_secret(key, new_value)
+        NI_GENERATED_SECRETS.append(key)
+
+
+def seed_config_to_state(seed: dict[str, Any], state: dict[str, Any]) -> None:
+    """Copy seed.config values into state["data"] using the wizard's key names.
+
+    The wizard's step_* functions read from state["data"] first (so the
+    resume path works). Priming it from the seed up front means each step
+    sees the right values without needing to understand the seed format.
+    MLX_MODEL_ID defaults to DEFAULT_MLX_MODEL_ID if the seed omits it.
+    """
+    cfg = seed["config"]
+    state["data"]["domain"] = cfg["DOMAIN"]
+    state["data"]["owner_email"] = cfg["OWNER_EMAIL"]
+    state["data"]["assistant_email"] = cfg["ASSISTANT_EMAIL"]
+    state["data"]["agent_name"] = cfg["AGENT_NAME"]
+    state["data"]["mlx_model_id"] = cfg.get("MLX_MODEL_ID") or DEFAULT_MLX_MODEL_ID
+    state["data"]["model_tag"] = state["data"]["mlx_model_id"]
+    backup_dest = cfg.get("BACKUP_DEST")
+    if backup_dest:
+        state["data"]["backup_dest"] = backup_dest
 
 
 # ---------------------------------------------------------------------------
