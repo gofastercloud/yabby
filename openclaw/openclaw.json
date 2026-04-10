@@ -49,11 +49,10 @@
     },
     "controlUi": {
       "enabled": true,
-      "basePath": "/openclaw",
       "allowedOrigins": [
         "http://localhost:18789",
         "http://127.0.0.1:18789",
-        "https://daves-mac-mini.tail58a04f.ts.net"
+        "https://daves-mac-mini.tail58a04f.ts.net:18444"
       ]
     }
   },
@@ -122,5 +121,18 @@
   // ── Memory ───────────────────────────────────────────────────────────────
   "memory": {
     "backend": "builtin"
+  },
+
+  // ── MCP servers ──────────────────────────────────────────────────────────
+  // OpenClaw 2026.4's built-in web_search expects API-keyed providers
+  // (Tavily/Brave/Exa). To use our local SearXNG instead, we run an MCP HTTP
+  // sidecar (mcp-searxng) on the openclaw-internal network and register it
+  // here. The agent picks up the search tool via MCP discovery.
+  "mcp": {
+    "servers": {
+      "searxng": {
+        "url": "http://172.27.0.40:3000/sse"
+      }
+    }
   }
 }
