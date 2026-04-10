@@ -42,6 +42,14 @@ services:
       database__connection__filename: /var/lib/ghost/content/data/ghost.db
       # Mail: disabled (automated posts don't need subscriber emails)
       mail__transport: Direct
+      # Headless admin: disable new-device verification emails, otherwise
+      # POST /ghost/api/admin/session returns 500 "Failed to send email" on
+      # every programmatic login because no SMTP is configured. This flag
+      # makes Ghost skip device verification entirely — safe because the
+      # only session we ever create is the one-shot owner login performed
+      # by scripts/ghost-setup.sh during install. See Ghost source:
+      # core/server/services/auth/session/index.js — isStaffDeviceVerificationDisabled.
+      security__staffDeviceVerification: "false"
       NODE_ENV: production
     volumes:
       - ghost-data:/var/lib/ghost/content

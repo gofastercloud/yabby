@@ -2436,21 +2436,51 @@ def step_blog_setup(state: dict) -> None:
 
     state["data"]["blog_domain"] = blog_domain
     state["data"]["tunnel_id"] = tunnel_id
-    mark_complete(state, 20)
 
+    # ── Step 9: Headless Ghost setup (owner + Admin API key) ─────────────────
+    # Runs scripts/ghost-setup.sh on the Mini. The script creates the owner
+    # account via the setup endpoint, mints an admin session cookie via
+    # POST /ghost/api/admin/session (requires X-Forwarded-Proto: https and
+    # security__staffDeviceVerification=false, both already wired into
+    # docker-compose.blog.yml), creates an "opendeclawed" custom integration,
+    # and writes GHOST_OWNER_PASSWORD + GHOST_ADMIN_API_KEY to secrets.env.
+    # Idempotent: re-runs detect the existing key and verify it instead of
+    # recreating.
+    console.print("  Provisioning Ghost owner + Admin API key headlessly...")
+    rc = tmux_run_job(
+        "ghost-setup",
+        f"cd {install_dir} && scripts/ghost-setup.sh"
+    )
+    if rc != 0:
+        console.print(
+            Panel(
+                f"[yellow]Ghost was deployed but the headless setup script failed "
+                f"(exit={rc}).[/yellow]\n\n"
+                f"Check the log on the Mini:\n"
+                f"  [dim]ssh mini tail -50 ~/.opendeclawed/logs/ghost-setup.log[/dim]\n\n"
+                f"Fallback (manual): visit https://{blog_domain}/ghost, create your\n"
+                f"admin account, then Settings → Integrations → Add custom integration\n"
+                f"and append the Admin API key to secrets.env on the Mini:\n"
+                f"  [dim]echo \"GHOST_ADMIN_API_KEY='<id>:<secret>'\" \\\n"
+                f"    >> ~/.opendeclawed/secrets.env[/dim]",
+                title="Blog Ready (manual finish required)",
+                border_style="yellow",
+            )
+        )
+        mark_complete(state, 20)
+        return
+
+    mark_complete(state, 20)
     console.print(
         Panel(
-            f"[bold green]Blog stack deployed![/bold green]\n\n"
+            f"[bold green]Blog stack deployed and provisioned![/bold green]\n\n"
             f"  URL     : [cyan]https://{blog_domain}[/cyan]\n"
+            f"  Owner   : {state['data'].get('assistant_email', agent_name + '@' + domain)}\n"
             f"  Ghost   : running (Docker)\n"
             f"  Tunnel  : {tunnel_id[:8]}... connected\n\n"
-            f"[bold]Next:[/bold] visit https://{blog_domain}/ghost to complete setup\n"
-            f"  1. Create your admin account\n"
-            f"  2. Set site title to [bold]{agent_name}[/bold]\n"
-            f"  3. Settings → Integrations → Add custom integration\n"
-            f"     Copy the Admin API key and append it to secrets.env on the Mini:\n"
-            f"     [dim]echo \"GHOST_ADMIN_API_KEY='<id>:<secret>'\" \\\n"
-            f"       >> ~/.opendeclawed/secrets.env[/dim]",
+            f"Owner password and Admin API key have been written to\n"
+            f"[dim]~/.opendeclawed/secrets.env[/dim] on the Mini. The agent can now\n"
+            f"publish via the post-blog skill without any manual steps.",
             title="Blog Ready",
             border_style="green",
         )
