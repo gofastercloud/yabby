@@ -49,9 +49,11 @@
     },
     "controlUi": {
       "enabled": true,
+      "basePath": "/openclaw",
       "allowedOrigins": [
         "http://localhost:18789",
-        "http://127.0.0.1:18789"
+        "http://127.0.0.1:18789",
+        "https://daves-mac-mini.tail58a04f.ts.net"
       ]
     }
   },

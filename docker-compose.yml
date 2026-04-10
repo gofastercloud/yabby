@@ -331,6 +331,10 @@ services:
       # can reach the process. The host-side "127.0.0.1:9999:" prefix below
       # is what keeps this loopback-only from outside the container.
       DOZZLE_ADDR: "0.0.0.0:9999"
+      # Dozzle is exposed to the tailnet under /dozzle via `tailscale serve`.
+      # Without DOZZLE_BASE, the SPA emits absolute asset paths like
+      # /static/… which 404 under the subpath.
+      DOZZLE_BASE: "/dozzle"
     ports:
       - "127.0.0.1:9999:9999"
     networks:
