@@ -509,6 +509,46 @@ def verify_resend_key(key: str) -> bool:
         return False
 
 
+def _enable_resend_receiving(api_key: str, domain_id: str) -> None:
+    """Enable receiving on a Resend domain via PATCH."""
+    try:
+        resp = httpx.patch(
+            f"https://api.resend.com/domains/{domain_id}",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={"capabilities": {"receiving": "enabled"}},
+            timeout=10,
+        )
+        if resp.status_code in (200, 204):
+            console.print("[green]Resend receiving enabled for this domain.[/green]")
+        else:
+            console.print(
+                f"[yellow]Could not enable Resend receiving (HTTP {resp.status_code}). "
+                "Enable it manually in the Resend dashboard.[/yellow]"
+            )
+    except Exception as exc:
+        console.print(f"[yellow]Could not enable Resend receiving: {exc}[/yellow]")
+
+
+def _enable_resend_receiving_by_domain(api_key: str, domain_name: str) -> None:
+    """Look up the domain_id by name and enable receiving."""
+    try:
+        resp = httpx.get(
+            "https://api.resend.com/domains",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return
+        matching = [d for d in resp.json().get("data", []) if d.get("name") == domain_name]
+        if matching and matching[0].get("id"):
+            _enable_resend_receiving(api_key, matching[0]["id"])
+    except Exception:
+        pass
+
+
 def check_mx_propagation(domain: str) -> list[str]:
     result = subprocess.run(
         ["dig", "+short", "MX", domain],
@@ -1201,8 +1241,8 @@ def step_cloudflare_dns(state: dict) -> None:
 
 
 def step_resend(state: dict) -> None:
-    """Step 6: Resend SMTP relay."""
-    console.rule("[bold]Step 6: Outbound Email (Resend)[/bold]")
+    """Step 6: Resend email (outbound + inbound receiving)."""
+    console.rule("[bold]Step 6: Email (Resend)[/bold]")
 
     domain = state["data"]["domain"]
     use_resend = confirm("Use Resend for reliable outbound email? (recommended)", default=True)
@@ -1263,6 +1303,7 @@ def step_resend(state: dict) -> None:
             domains_data = resp.json()
             matching = [d for d in domains_data.get("data", []) if d.get("name") == domain]
             if matching:
+                domain_id = matching[0].get("id")
                 dns_records = matching[0].get("dnsProvider", {}).get("records", [])
                 if dns_records:
                     console.print(f"[cyan]Adding {len(dns_records)} Resend DNS records via Cloudflare...[/cyan]")
@@ -1275,7 +1316,13 @@ def step_resend(state: dict) -> None:
                         )
                         status = "[green]✓[/green]" if ok_flag else "[yellow]skipped[/yellow]"
                         console.print(f"  {status} {rec.get('type')} {rec.get('name')}")
+
+                # Enable receiving on the domain so Resend can accept inbound mail
+                if domain_id:
+                    _enable_resend_receiving(resend_key, domain_id)
                 else:
+                    console.print("[yellow]No domain_id found — enable receiving manually in Resend dashboard.[/yellow]")
+                if not dns_records:
                     console.print("[dim]No DNS records returned from Resend API — add them manually.[/dim]")
             else:
                 console.print(f"[yellow]Domain {domain} not yet in Resend — add it in the dashboard and run wizard again if needed.[/yellow]")
@@ -1286,6 +1333,8 @@ def step_resend(state: dict) -> None:
         console.print(
             "\n[yellow]Add the DNS records shown in your Resend dashboard to your DNS provider.[/yellow]"
         )
+        # Still try to enable receiving even without Cloudflare auto-DNS
+        _enable_resend_receiving_by_domain(resend_key, domain)
 
     mark_complete(state, 6)
 
@@ -1357,6 +1406,77 @@ def step_telegram(state: dict) -> None:
     mark_complete(state, 7)
 
 
+def _write_vdirsyncer_config(state: dict, calendars: dict[str, str]) -> None:
+    """Materialize ~/.config/vdirsyncer/config and create Radicale collections via MKCALENDAR."""
+    # Map env key → human-friendly calendar name
+    cal_names = {
+        "ICAL_ICLOUD_URL": "icloud",
+        "ICAL_GOOGLE_URL": "google",
+        "ICAL_WORK_URL": "work",
+    }
+
+    radicale_user = state["data"].get("assistant_email", "assistant").split("@")[0]
+    radicale_password = ""
+    # Try to read the Radicale password from stored secrets
+    try:
+        radicale_password = get_secret("RADICALE_PASSWORD") or ""
+    except Exception:
+        pass
+
+    sections = [
+        "[general]",
+        "status_path = \"~/.local/share/vdirsyncer/status\"",
+        "",
+    ]
+
+    for env_key, url in calendars.items():
+        name = cal_names.get(env_key, env_key.lower().replace("ical_", "").replace("_url", ""))
+        # webcal:// → https:// rewrite (already done in some paths, but be safe)
+        if url.startswith("webcal://"):
+            url = "https://" + url[len("webcal://"):]
+
+        sections.append(f"[pair {name}]")
+        sections.append(f"a = \"{name}_remote\"")
+        sections.append(f"b = \"{name}_local\"")
+        sections.append("collections = null")
+        sections.append("")
+        sections.append(f"[storage {name}_remote]")
+        sections.append("type = \"http\"")
+        sections.append(f"url = \"{url}\"")
+        sections.append("read_only = true")
+        sections.append("")
+        sections.append(f"[storage {name}_local]")
+        sections.append("type = \"caldav\"")
+        sections.append(f"url = \"http://127.0.0.1:5232/{radicale_user}/{name}/\"")
+        sections.append(f"username = \"{radicale_user}\"")
+        sections.append(f"password = \"{radicale_password}\"")
+        sections.append("")
+
+    config_content = "\n".join(sections) + "\n"
+
+    # Write locally
+    vdirsyncer_dir = Path.home() / ".config" / "vdirsyncer"
+    vdirsyncer_dir.mkdir(parents=True, exist_ok=True)
+    (vdirsyncer_dir / "config").write_text(config_content)
+    console.print(f"[green]vdirsyncer config written to {vdirsyncer_dir / 'config'}[/green]")
+
+    # Write to Mini and create Radicale calendars via MKCALENDAR
+    remote_run("mkdir -p ~/.config/vdirsyncer")
+    remote_write_file("~/.config/vdirsyncer/config", config_content)
+    console.print("[green]vdirsyncer config synced to Mini.[/green]")
+
+    for env_key in calendars:
+        name = cal_names.get(env_key, env_key.lower().replace("ical_", "").replace("_url", ""))
+        # Create the calendar collection on Radicale via MKCALENDAR
+        mkcal_cmd = (
+            f"curl -sf -X MKCALENDAR"
+            f" -u {shlex.quote(radicale_user)}:{shlex.quote(radicale_password)}"
+            f" http://127.0.0.1:5232/{radicale_user}/{name}/ || true"
+        )
+        remote_run(mkcal_cmd)
+        console.print(f"  Calendar collection [bold]{name}[/bold] created on Radicale")
+
+
 def step_calendars(state: dict) -> None:
     """Step 8: Calendar feeds (all optional)."""
     console.rule("[bold]Step 8: Calendar Feeds (optional)[/bold]")
@@ -1405,6 +1525,10 @@ def step_calendars(state: dict) -> None:
 
     for key, value in calendars.items():
         store_secret(key, value)
+
+    # Materialize vdirsyncer config if any calendars were provided
+    if calendars:
+        _write_vdirsyncer_config(state, calendars)
 
     state["data"]["calendar_count"] = len(calendars)
     console.print(f"\n[green]{len(calendars)} calendar source(s) configured.[/green]")
@@ -2397,7 +2521,7 @@ STEPS = [
     (19, "Agent Name",               step_agent_name),
     (4,  "Domain & Email",           step_domain_email),
     (5,  "DNS Setup",                step_cloudflare_dns),
-    (6,  "Resend SMTP",              step_resend),
+    (6,  "Resend Email",              step_resend),
     (7,  "Telegram",                 step_telegram),
     (8,  "Calendars",                step_calendars),
     (9,  "Email Forwarding",         step_email_forwarding),
@@ -2801,6 +2925,10 @@ def main() -> None:
         console.print_exception()
         console.print("[yellow]Progress saved. Run again to resume from the last completed step.[/yellow]")
         sys.exit(1)
+    finally:
+        # Ensure config file exists even if optional steps were skipped.
+        # Other scripts (health-check.sh, backup.sh) source this file.
+        CONFIG_FILE.touch(exist_ok=True)
 
 
 if __name__ == "__main__":
