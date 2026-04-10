@@ -116,8 +116,9 @@ block_doh_resolver_ips "$GW_IP"
 ipt -s "$GW_IP" -p tcp --dport 11434 -j ACCEPT
 # Blocky DNS (TCP path — some resolvers use TCP for large responses)
 ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
-# SearXNG search API
-ipt -s "$GW_IP" -d "$SEARXNG_IP" -p tcp --dport 8888 -j ACCEPT
+# SearXNG search API — port 8080 is the in-container listener (granian),
+# not the 127.0.0.1:8888 host-side port mapping.
+ipt -s "$GW_IP" -d "$SEARXNG_IP" -p tcp --dport 8080 -j ACCEPT
 # Outbound HTTPS for configured external APIs (Slack, Telegram, etc.)
 ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
 # Deny everything else from the gateway
