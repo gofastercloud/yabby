@@ -78,14 +78,15 @@ write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"
         <string>3</string>
         <string>--kv-quant-scheme</string>
         <string>turboquant</string>
-        <!-- --prefill-step-size 4096: default 512 is tuned for high-res
-             multimodal inputs; for our text-only 21k-token system prompt
-             it's dramatically undersized. Benchmarked ~1.5x prefill
-             speedup on similar hardware (lmstudio-js issue #507). Higher
-             values (8192+) risk peak-memory spikes during prefill on
-             24 GB boxes — 4096 is the conservative step. -->
-        <string>--prefill-step-size</string>
-        <string>4096</string>
+        <!-- NOTE: --prefill-step-size 4096 was added by M3 in 807ebf5 based
+             on a cited ~1.5x speedup from lmstudio-js issue #507 (different
+             model, different hardware). On our M4 Pro 24 GB + Gemma 4 26B-A4B
+             + TurboQuant KV + 20k+ token prompts it reliably OOMs Metal
+             mid-prefill around the 12k-token mark with
+             "[METAL] Command buffer execution failed: Insufficient Memory".
+             Reverted to the default step size (512) which keeps peak wired
+             memory inside the 24 GB ceiling even on our 21k-token system
+             prompts. See docs/performance.md measured baselines. -->
     </array>
 
     <!-- Start immediately when loaded -->

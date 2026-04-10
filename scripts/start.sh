@@ -232,11 +232,19 @@ else
   else
     warn "com.opendeclawed.mlx-vlm launchd service not installed yet."
     warn "Falling back to one-shot nohup launch — run scripts/install-launchd.sh to supervise."
+    # --prefill-step-size was removed after M3 (807ebf5) was shown to OOM
+    # Metal on 20k+ prompts on this hardware. Default (512) is the safe
+    # value on a 24 GB M4 Pro. If you override via MLX_PREFILL_STEP_SIZE,
+    # expect to benchmark first — see docs/performance.md.
+    MLX_PREFILL_STEP_SIZE_ARGS=()
+    if [[ -n "${MLX_PREFILL_STEP_SIZE:-}" ]]; then
+      MLX_PREFILL_STEP_SIZE_ARGS=(--prefill-step-size "$MLX_PREFILL_STEP_SIZE")
+    fi
     nohup mlx_vlm.server \
       --model "$MLX_MODEL_ID" \
       --host "$MLX_HOST" --port "$MLX_PORT" \
       --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
-      --prefill-step-size "${MLX_PREFILL_STEP_SIZE:-4096}" \
+      "${MLX_PREFILL_STEP_SIZE_ARGS[@]}" \
       >> "$MLX_LOG" 2>&1 &
     disown
     info "mlx-vlm.server pid=$! (log: $MLX_LOG)"
