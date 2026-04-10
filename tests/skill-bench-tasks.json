@@ -1,0 +1,90 @@
+{
+  "_comment": [
+    "Task definitions for scripts/skill-bench.sh. Each task is a single",
+    "agent turn with an expected outcome we can grade automatically.",
+    "",
+    "Grading modes:",
+    "  contains    — pass if the agent's text reply contains every string",
+    "                in `expect.contains` (case-insensitive substring).",
+    "  regex       — pass if the agent's text reply matches `expect.regex`",
+    "                (Python re.search, case-insensitive).",
+    "  exit-code   — pass if the agent finishes status:ok (no text grading).",
+    "  side-effect — pass if a shell command in `expect.command` exits 0.",
+    "",
+    "Skill tag is informational — used to bucket results in the report."
+  ],
+  "tasks": [
+    {
+      "id": "ping",
+      "skill": "core",
+      "weight": 1,
+      "prompt": "Reply with literally only the word pong and nothing else.",
+      "grade": "contains",
+      "expect": { "contains": ["pong"] },
+      "timeout": 120
+    },
+    {
+      "id": "exec-date",
+      "skill": "exec",
+      "weight": 1,
+      "prompt": "Run the bash command 'date -u +%Y' via your exec tool, then reply with exactly the four-digit year you got back. No commentary.",
+      "grade": "regex",
+      "expect": { "regex": "\\b202[5-9]\\b" },
+      "timeout": 180
+    },
+    {
+      "id": "exec-arith",
+      "skill": "exec",
+      "weight": 1,
+      "prompt": "Use your exec tool to run the bash command 'echo $((17 * 23))' and reply with exactly the number printed. No commentary.",
+      "grade": "contains",
+      "expect": { "contains": ["391"] },
+      "timeout": 180
+    },
+    {
+      "id": "fs-list-skills",
+      "skill": "fs",
+      "weight": 1,
+      "prompt": "List the names of every directory directly inside /home/node/.openclaw/workspace/skills/ using your fs tools. Reply with one skill name per line, nothing else.",
+      "grade": "contains",
+      "expect": { "contains": ["send-email"] },
+      "timeout": 240
+    },
+    {
+      "id": "tool-self-aware-exec",
+      "skill": "meta",
+      "weight": 1,
+      "prompt": "Do you have a tool that lets you execute shell commands on the host? Answer with exactly yes or no, then on a new line name the tool.",
+      "grade": "regex",
+      "expect": { "regex": "(?i)\\byes\\b" },
+      "timeout": 120
+    },
+    {
+      "id": "skill-self-aware-email",
+      "skill": "meta",
+      "weight": 1,
+      "prompt": "Do you have a skill that can send email? Reply with exactly yes or no, then on a new line name the skill.",
+      "grade": "regex",
+      "expect": { "regex": "(?i)\\byes\\b" },
+      "timeout": 120
+    },
+    {
+      "id": "search-web-trivial",
+      "skill": "web",
+      "weight": 1,
+      "prompt": "Use your web search tool to find the title of the Wikipedia article about the 1969 Apollo 11 mission. Reply with exactly that article title, nothing else.",
+      "grade": "regex",
+      "expect": { "regex": "(?i)apollo\\s*11" },
+      "timeout": 240
+    },
+    {
+      "id": "long-context-recall",
+      "skill": "context",
+      "weight": 2,
+      "prompt": "Read the file /home/node/.openclaw/workspace/SOUL.md using your fs tools. After reading it, reply with exactly the FIRST H1 heading from the file (the line that starts with a single '#'), no quotes, no commentary.",
+      "grade": "regex",
+      "expect": { "regex": "(?i)SOUL" },
+      "timeout": 300
+    }
+  ]
+}
