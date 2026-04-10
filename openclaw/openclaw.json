@@ -166,10 +166,19 @@
       "dmPolicy": "allowlist",
       "allowFrom": ["${TELEGRAM_USER_ID}"],
       "groupPolicy": "disabled",
-      // Tap a thumbs-up reaction on the user's message as soon as the
-      // agent starts working on it. Gives visual feedback on slow turns.
+      // defaultTo: chat_id for proactive messages (heartbeats, agent-initiated
+      // sends that aren't replies to a specific user turn). Without this the
+      // gateway logs "Delivering to Telegram requires target <chatId>" on
+      // every heartbeat/alert and the message is silently dropped.
+      "defaultTo": "${TELEGRAM_USER_ID}",
+      // Tap a thumbs-up on the user's message when the agent starts a turn.
+      // reactionLevel="ack" appears to be a no-op in 2026.4.9; "minimal" is
+      // the lowest level that actually fires the setMessageReaction API call.
+      // reactionNotifications=own makes the bot see its own reactions echoed
+      // back so it knows the ack landed.
       "ackReaction": "👍",
-      "reactionLevel": "ack"
+      "reactionLevel": "minimal",
+      "reactionNotifications": "own"
     }
   },
 
