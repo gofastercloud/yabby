@@ -44,6 +44,138 @@ write_plist() {
   ok "Loaded: ${label}"
 }
 
+# ── 0. com.opendeclawed.mlx-vlm ──────────────────────────────────────────────
+# Run mlx_vlm.server as a supervised launchd service. KeepAlive=true so crashes
+# are restarted automatically. Started before everything else because start.sh
+# now just checks that mlx-vlm is up (rather than launching it itself).
+#
+# Resource limits: mmap'd model weight shards can easily push past the default
+# NOFILE=256 ulimit macOS gives to launchd jobs. Bump soft+hard to 4096.
+#
+# ProcessType=Interactive biases macOS's scheduler toward giving this process
+# GPU time even when the system is under other load.
+#
+# HF_HOME is pinned explicitly so the model cache lives where the user expects
+# it (and so the launchd PATH search doesn't end up using /var/root/.cache).
+MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.mlx-vlm</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>${HOME}/.local/bin/mlx_vlm.server</string>
+        <string>--model</string>
+        <string>${MLX_MODEL_ID_DEFAULT}</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>11435</string>
+        <string>--kv-bits</string>
+        <string>3</string>
+        <string>--kv-quant-scheme</string>
+        <string>turboquant</string>
+    </array>
+
+    <!-- Start immediately when loaded -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart on crash, not on clean exit -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <!-- Interactive bias for GPU scheduling priority -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <!-- Bump NOFILE — mmap'd weight shards hit the default 256 ceiling -->
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+        <key>HF_HOME</key>
+        <string>${HOME}/.cache/huggingface</string>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>${HOME}</string>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/mlx-vlm.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/mlx-vlm.err.log</string>
+</dict>
+</plist>"
+
+# ── 0b. com.opendeclawed.mlx-vlm-restart ─────────────────────────────────────
+# Daily kickstart of the mlx-vlm service at 04:00 to mitigate any cumulative
+# memory drift / Metal heap fragmentation. Cheap insurance — a full reload
+# takes ~8 s and we have no active agents at 04:00 local. Points at the user
+# domain via gui/\$UID/... — launchctl's manage-target syntax.
+write_plist "com.opendeclawed.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.mlx-vlm-restart</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>-c</string>
+        <string>echo \"[mlx-vlm-restart] kickstarting at \$(date)\" &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.opendeclawed.mlx-vlm\"</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>KeepAlive</key>
+    <false/>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/mlx-vlm-restart.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/mlx-vlm-restart.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+</dict>
+</plist>"
+
 # ── 1. com.opendeclawed.start ─────────────────────────────────────────────────
 # Runs start.sh at login. KeepAlive=false: start.sh exits after launching the
 # Docker stack, so launchd should not restart it.
@@ -616,6 +748,8 @@ write_plist "com.opendeclawed.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 printf "\n${BOLD}=== Installed Agents ===${RESET}\n"
+printf "  com.opendeclawed.mlx-vlm          — mlx_vlm.server supervised (KeepAlive, TurboQuant)\n"
+printf "  com.opendeclawed.mlx-vlm-restart  — daily kickstart of mlx-vlm at 04:00\n"
 printf "  com.opendeclawed.start            — runs start.sh at login\n"
 printf "  com.opendeclawed.health           — health check every 5 minutes\n"
 printf "  com.opendeclawed.backup           — restic backup every hour\n"

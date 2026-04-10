@@ -10,7 +10,11 @@ Target hardware: Apple Silicon Mac Mini (M2+), 16GB+ RAM, macOS 14+.
 
 ```
 Host (macOS)
-├── Ollama (native)         — LLM inference, Metal backend (ollama-engine), gemma4:26b
+├── mlx-vlm.server (native) — LLM inference on port 11435, Gemma 4 26B-A4B
+│                              (MoE, 3.8B active), TurboQuant 3-bit KV cache.
+│                              Installed via `uv tool install mlx-vlm`, managed
+│                              by launchd (com.opendeclawed.mlx-vlm). See
+│                              docs/performance.md for the measured baseline.
 ├── Tailscale (native)      — WireGuard mesh VPN, optional exit node
 ├── restic (native)         — Hourly encrypted backups to external NVMe
 │
@@ -29,7 +33,7 @@ Networks:
 
 ## Key Design Decisions
 
-**Inference backend — Metal, not MLX (despite the marketing):** Ollama 0.20.4 ships an MLX runner, but inspection of the 0.20.4 binary on 2026-04-10 confirmed it lives under `x/imagegen/mlx` and is gated by `use_imagegen_runner` / `--imagegen-engine`: the runner is advertised as "image generation only" and text-model routing through it is behind an experimental flag (not production-safe). All Gemma 4 text inference runs through the `--ollama-engine` runner with `library=Metal` (Apple's Metal/MPS), not MLX. Measured baseline on an M4 Pro 24GB with `gemma4:26b` Q4_K_M, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q4_0`: **~51 tok/s decode, ~200-680 tok/s prefill (warm)**. Community MLX-native numbers of 85-134 tok/s on similar hardware remain aspirational until Ollama ships a general-purpose MLX runner for LLMs (or we switch to `mlx-lm.server` as a drop-in). Full repro steps and numbers in `docs/performance.md`.
+**Inference backend — mlx-vlm.server with TurboQuant:** We migrated off Ollama to `mlx_vlm.server` 0.9.0 in v0.4.0 (2026-04-10). Crucially, mlx-vlm (the multimodal sibling of mlx-lm) is the only mlx `.server` binary that exposes `--kv-bits` and `--kv-quant-scheme` flags on its server CLI — mlx-lm v0.31.2's server does not, and without TurboQuant KV cache compression Gemma 4 26B-A4B's fp16 KV OOMs Metal during prefill on our ~20k-token agent prompts. The production flags are `--kv-bits 3 --kv-quant-scheme turboquant` on `mlx-community/gemma-4-26b-a4b-it-4bit`. Measured on M4 Pro 24 GB: **peak wired RAM ~18.7 GB at 21k-token prompts; prompt prefill ~220 tok/s; decode ~76 tok/s warm; cold load ~8 s**. Compared to the pre-migration Ollama Metal baseline (~51 tok/s decode, ~140 s cold load) this is ~1.5× faster decode and ~17× faster cold start. Two upstream bugs required local patches applied by `scripts/apply-mlx-patches.sh`: (1) mlx-lm's Gemma 4 parser raising `ValueError` on empty matches instead of returning `[]`, (2) mlx-vlm's streaming path leaking raw `<|tool_call>…<tool_call|>` markup as content deltas. PR-ready drafts for both live in `docs/upstream-prs/`. Full measured baselines, memory math, and reproduction steps in `docs/performance.md`; the full migration story and bench results in `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
 
 **Email via Resend (no local MTA):** Outbound mail is sent through the Resend HTTPS API; inbound mail is also handled by Resend's receive pipeline. There is no Stalwart, no IMAP, no SMTP relay container. This eliminates ~400MB of MTA surface area and the need for an internet-reachable port 25.
 
@@ -55,13 +59,14 @@ Networks:
 |----------|---------|
 | `install.sh` | Entry point: installs deps via Brewfile, runs wizard |
 | `scripts/wizard.py` | Rich TUI wizard: collects config, writes `~/.opendeclawed/secrets.env`, deploys |
-| `scripts/start.sh` | Idempotent: Ollama + Docker stack startup |
-| `scripts/stop.sh` | Graceful shutdown |
-| `scripts/health-check.sh` | Full service verification with Telegram alerts |
+| `scripts/start.sh` | Idempotent: mlx-vlm.server + Docker stack startup |
+| `scripts/stop.sh` | Graceful shutdown (mlx-vlm + compose down) |
+| `scripts/health-check.sh` | Full service verification (mlx-vlm `/v1/models`, Docker, Tailscale, …) with Telegram alerts |
 | `scripts/backup.sh` | restic backup to external NVMe |
 | `scripts/restore.sh` | Interactive restic restore |
-| `scripts/detect-model.sh` | RAM → correct Ollama model tag |
-| `scripts/install-launchd.sh` | Generates + installs personalised launchd plists |
+| `scripts/apply-mlx-patches.sh` | Idempotent patch applier for two local mlx-lm + mlx-vlm upstream bugs. Runs during `install.sh` after `uv tool install mlx-vlm`. See `docs/upstream-prs/` for PR-ready artefacts |
+| `scripts/detect-model.sh` | Legacy: Ollama model selector used by the specialist-nodes roadmap path (which still runs ollama in a container on separate RPi/Mac hardware). Not used by the main Mini path after the mlx migration |
+| `scripts/install-launchd.sh` | Generates + installs personalised launchd plists, including `com.opendeclawed.mlx-vlm` (KeepAlive) and `com.opendeclawed.mlx-vlm-restart` (04:00 daily kickstart) |
 | `scripts/agent-exec.sh` | Shell wrapper around `docker exec ... openclaw agent`. Used by every scheduled job that needs to run an LLM turn (news-digest, rss-summarize, email-prioritize, calendar-summary plist, blog-post plist). Supersedes the HTTP-API-based `trigger-task.sh` after OpenClaw 2026.4 removed `/api/sessions`. |
 | `scripts/news-digest.sh` | Daily digest-tier RSS fetch + LLM summary, delivered to Telegram. |
 | `scripts/check-advisories.sh` | Every 30 min: advisory-tier RSS poll + raw per-item Telegram alerts (no LLM). |
@@ -75,7 +80,7 @@ Networks:
 | `openclaw/openclaw.json` | Agent config: LLM, tools, Telegram, email, calendar |
 | `openclaw/SOUL.md` | Agent identity + prompt injection defences |
 | `openclaw/HEARTBEAT.md` | Proactive check-in schedule |
-| ~~`configs/Modelfile`~~ | **REMOVED in v0.3.0.** Custom Modelfiles silently break structured `tool_calls`. The agent now uses the stock Ollama tag (`gemma4:26b`) directly via `openclaw.json` `model: "ollama/${OLLAMA_MODEL_TAG}"` |
+| ~~`configs/Modelfile`~~ | **REMOVED in v0.3.0** (Ollama custom Modelfiles broke tool calls). Entire Ollama path gone in v0.4.0 |
 | `configs/blocky-config.yml` | DNS firewall rules |
 | `configs/searxng-settings.yml` | SearXNG search engine config |
 | `configs/egress-firewall.sh` | iptables per-container egress rules |
@@ -83,15 +88,21 @@ Networks:
 | `configs/radicale-users.example` | Documents the htpasswd file format Radicale expects |
 | `dotfiles/` | Shell environment (.zshrc, .tmux.conf, nvim) |
 | `macos/defaults.sh` | macOS system defaults for server use |
-| `launchd/*.plist.template` | Service plist templates (personalised at install time) |
-| `docs/specialist-nodes.md` | Roadmap: satellite sub-agent nodes (RPi5 etc.) |
+| ~~`launchd/*.plist.template`~~ | **REMOVED in v0.3.0.** `scripts/install-launchd.sh` writes all plists inline via its `write_plist` helper — the template directory was dead code drifting out of sync |
+| `docs/specialist-nodes.md` | Roadmap: satellite sub-agent nodes (RPi5 etc.) — still on Ollama because they run on separate hardware, not on the Mini |
+| `docs/performance.md` | Measured baselines for mlx-vlm + Gemma 4 + TurboQuant on M4 Pro 24 GB. Full memory math, skill-bench tables, reproduction steps |
+| `docs/upstream-prs/` | PR-ready drafts for two upstream mlx-lm/mlx-vlm bugs we patch locally. Submit from here when the maintainers are receptive |
+| `tests/skill-bench/RECOMMENDATION-2026-04-10.md` | The full v0.4.0 migration story: what was tested, what won, why, and the debugging that got us there. Canonical source for the mlx-vlm cutover |
+| `tests/skill-bench/*.json` | Raw bench results (direct-to-mlx and gateway-routed) for Gemma 4, Qwen3-14B, and Qwen3-30B-A3B-2507. Reference data for future model re-evaluations |
 | `.env.example` | Documents all env vars; no real values |
 
 ## Security Constraints
 
 - **Minimum safe OpenClaw version:** v2026.2.26 (CVE-2026-32922, CVSS 9.9)
 - **No ClawHub skills:** Deny in tool policy, document prominently
-- **OLLAMA_HOST=127.0.0.1:11434:** Never 0.0.0.0
+- **mlx-vlm.server binds `127.0.0.1:11435` only:** Never 0.0.0.0. Gateway container reaches it via `host.docker.internal:11435` through the egress-firewall allow rule
+- **TurboQuant KV compression is a hard requirement for Gemma 4 on 24 GB:** Without `--kv-bits 3 --kv-quant-scheme turboquant`, fp16 KV OOMs Metal during prefill on our ~20k-token agent prompts. The mlx-vlm launchd plist bakes these flags into its `ProgramArguments`
+- **Local mlx patches required:** `scripts/apply-mlx-patches.sh` fixes two upstream bugs (Gemma 4 parser, streaming tool-call leak). `install.sh` runs it idempotently after `uv tool install mlx-vlm`. PR drafts to upstream both: `docs/upstream-prs/`
 - **SHA256 image digests:** All images pinned; `scripts/install-launchd.sh` re-pins at deploy
 - **No externally exposed container ports:** Resend handles inbound mail; everything else is loopback or Tailscale-only
 - See SECURITY.md for full CVE history and hardening checklist
@@ -108,7 +119,8 @@ Networks:
 
 ## Roadmap
 
-- **Specialist nodes** (`--specialist` flag): satellite sub-agent on RPi5/Mac, delegates via OpenClaw sessions API, SSH bootstrap via LAN then reconnect via Tailscale. See `docs/specialist-nodes.md`.
-- **General-purpose MLX LLM runner in Ollama:** Currently the MLX runner in 0.20.4 is image-generation only (`x/imagegen/mlx`). Revisit when Ollama exposes a non-experimental MLX engine for text models — community MLX benchmarks on Gemma 4 26B show ~85-134 tok/s vs our ~51 tok/s on Metal, so the ceiling is real. Short-term alternative: run `mlx-lm.server` on port 11435 and repoint `openclaw.json` `api_base` at it (see `docs/performance.md`).
+- **Specialist nodes** (`--specialist` flag): satellite sub-agent on RPi5/Mac, delegates via OpenClaw sessions API, SSH bootstrap via LAN then reconnect via Tailscale. See `docs/specialist-nodes.md`. Still on Ollama in a docker container because it runs on separate hardware, not the Mini.
+- **Upstream the mlx-lm + mlx-vlm patches:** Two local bugfixes in `scripts/apply-mlx-patches.sh`. PR-ready artefacts in `docs/upstream-prs/`. Ship upstream when the maintainers look receptive — the gemma4 parser fix in particular is a no-brainer.
+- **Revisit Qwen3-30B-A3B-Instruct-2507** once `mlx_lm.server` gets `--kv-bits` on its argparse (currently only `mlx_lm.generate` has it). The A3B MoE has ~4× better GQA ratio than Gemma 4 so it would fit more comfortably if KV quant were available. Still ruled out today because its fp16 KV blew the wired-mem ceiling on this exact hardware.
 - **Apple Containers:** Revisit when v1.0 ships Docker Compose support (~12-18 months).
 - **email-oauth2-proxy sidecar:** If Google kills app passwords for personal Gmail, add as an optional container.
