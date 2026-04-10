@@ -714,12 +714,22 @@ def remote_write_file(remote_path: str, content: str, sudo: bool = False) -> Non
 
 
 def store_remote_secret(key: str, value: str) -> None:
-    """Mirror a secret to the Mini's Keychain so start.sh can read it."""
-    remote_run(
-        f"security add-generic-password -U -s opendeclawed -a opendeclawed "
-        f"-l {shlex.quote(key)} -w {shlex.quote(value)}",
-        check=True,
-    )
+    """No-op. Historical: this used to mirror secrets into the Mac Keychain
+    via `security add-generic-password`, but Keychain was explicitly rejected
+    as a secret store (see CLAUDE.md + SECURITY.md) because launchd jobs
+    can't reliably unlock it in a headless session. Every caller of this
+    function also writes the same key/value to ~/.opendeclawed/secrets.env or
+    ~/.opendeclawed/.env via store_secret/append_env, which IS where the rest
+    of the stack (start.sh, backup.sh, health-check.sh, the gateway config
+    renderer) actually reads from. The Keychain write was additionally
+    broken in non-interactive / headless contexts: the macOS Security API
+    returns errSecInteractionNotAllowed (exit 36) when the default keychain
+    is locked and no user is there to unlock it.
+
+    Kept as a no-op (rather than removed) so that all the existing call
+    sites stay untouched — they still correctly write to secrets.env via
+    their paired store_secret/append_env calls."""
+    _ = (key, value)  # silence unused-arg warnings in tooling
 
 
 def ensure_tmux_session() -> None:
@@ -1609,6 +1619,52 @@ def step_cloudflare_dns(state: dict) -> None:
     state["data"]["cloudflare_enabled"] = use_cf
 
     if use_cf:
+        # In non-interactive mode we consume CLOUDFLARE_TOKEN from the seed.
+        # If the seeded token fails verification (revoked, rotated, scope
+        # stripped, whatever), we warn and skip DNS-record provisioning
+        # rather than hard-exit the whole wizard — the assumption is that
+        # a non-interactive rebuild is being driven by an operator whose
+        # DNS records are already in place from a prior install. The token
+        # is still persisted so downstream steps that DO need it (e.g. the
+        # cloudflared tunnel) can try and fail loudly on their own schedule.
+        if NON_INTERACTIVE:
+            cf_token = get_secret("CLOUDFLARE_TOKEN") or ""
+            if not cf_token:
+                console.print("[red]CLOUDFLARE_TOKEN missing from seed/secrets.env — cannot proceed with CF DNS step.[/red]")
+                sys.exit(1)
+            console.print("Validating Cloudflare token (non-interactive, one attempt)...")
+            if verify_cloudflare_token(cf_token):
+                console.print("[green]Token valid.[/green]")
+                zone_id = get_cloudflare_zone_id(cf_token, domain)
+                if zone_id:
+                    console.print(f"[green]Zone ID: {zone_id}[/green]")
+                    store_secret("CLOUDFLARE_ZONE_ID", zone_id)
+                    state["data"]["cloudflare_zone_id"] = zone_id
+                    console.print("\n[cyan]Adding base DNS records...[/cyan]")
+                    records_to_add = [
+                        ("MX", domain, f"mail.{domain}", 10),
+                        ("A", f"mail.{domain}", "YOUR_SERVER_IP", None),
+                        ("TXT", domain, f"v=spf1 include:_spf.resend.com ~all", None),
+                        ("TXT", f"_dmarc.{domain}", f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}", None),
+                    ]
+                    for rtype, name, content, prio in records_to_add:
+                        if "YOUR_SERVER_IP" in content:
+                            console.print(f"[dim]  Skipping A record — update manually with your public IP[/dim]")
+                            continue
+                        ok_flag = add_cloudflare_dns_record(cf_token, zone_id, rtype, name, content, priority=prio)
+                        status_str = "[green]OK[/green]" if ok_flag else "[yellow]already exists or skipped[/yellow]"
+                        console.print(f"  {status_str} {rtype} {name} -> {content}")
+                else:
+                    console.print(f"[yellow]Zone not found for {domain}; skipping DNS record provisioning. "
+                                  f"Assuming records are already in place.[/yellow]")
+            else:
+                console.print(f"[yellow]WARNING: CLOUDFLARE_TOKEN failed verification. "
+                              f"Skipping CF DNS provisioning — assuming records are already in place "
+                              f"from a prior install. Rotate the token before final deployment.[/yellow]")
+            mark_complete(state, 5)
+            return
+
+        # Interactive path unchanged below.
         # Deep link pre-selects the correct scopes and names the token.
         # permissionGroupKeys: dns_records:edit + zone:read
         cf_token_url = (
@@ -2117,6 +2173,56 @@ def step_generate_configs(state: dict) -> None:
 
     write_config("MINI_INSTALL_DIR", mini_install_dir)
     write_config("TAILSCALE_EXIT_NODE", "false")
+
+    # Radicale config + users — was previously set up by hand during the
+    # initial dogfood install and never codified. The radicale container
+    # bind-mounts ${HOME}/.opendeclawed/radicale/config:/config:ro and
+    # expects /config/config (main config) + /config/users (htpasswd) to
+    # exist, or it crash-loops with "Failed to load config file".
+    #
+    # - radicale_user is the local-part of the assistant email.
+    # - radicale_password comes from the seed or is generated fresh.
+    # - The health check uses a separate "health" user with its own
+    #   password so the healthcheck script in docker-compose doesn't
+    #   need the real agent credentials.
+    console.print("[cyan]Rendering radicale config + users...[/cyan]")
+    radicale_dir = CONFIG_DIR / "radicale"
+    (radicale_dir / "config").mkdir(parents=True, exist_ok=True)
+    (radicale_dir / "data").mkdir(parents=True, exist_ok=True)
+
+    radicale_config_src = PROJECT_DIR / "configs" / "radicale-config"
+    radicale_config_dst = radicale_dir / "config" / "config"
+    if radicale_config_src.exists():
+        radicale_config_dst.write_text(radicale_config_src.read_text())
+        radicale_config_dst.chmod(0o644)
+
+    radicale_user = assistant_email.split("@")[0] if "@" in assistant_email else "assistant"
+    radicale_password = get_secret("RADICALE_PASSWORD") or ""
+    radicale_health_password = get_secret("RADICALE_HEALTH_PASSWORD") or ""
+
+    if not radicale_password or not radicale_health_password:
+        console.print("[yellow]  RADICALE_PASSWORD / RADICALE_HEALTH_PASSWORD missing — "
+                      "radicale htpasswd not generated. Seed should provide these, "
+                      "or they should be minted earlier in the NI flow.[/yellow]")
+    else:
+        import subprocess as _sp
+        def _htpasswd_line(user: str, pw: str) -> str:
+            # htpasswd -bnBC 12 prints "user:bcrypt-hash" to stdout without
+            # touching any file. -n = no-update, -b = batch (pw on CLI),
+            # -B = bcrypt, -C 12 = cost factor 12.
+            r = _sp.run(
+                ["/usr/sbin/htpasswd", "-bnBC", "12", user, pw],
+                capture_output=True, text=True, check=True,
+            )
+            return r.stdout.strip()
+        users_lines = [
+            _htpasswd_line(radicale_user, radicale_password),
+            _htpasswd_line("health", radicale_health_password),
+        ]
+        users_file = radicale_dir / "config" / "users"
+        users_file.write_text("\n".join(users_lines) + "\n")
+        users_file.chmod(0o600)
+        console.print(f"[green]  radicale htpasswd written ({len(users_lines)} users)[/green]")
 
     # Rsync generated configs to Mini
     console.print("[cyan]Syncing configs to Mini...[/cyan]")
