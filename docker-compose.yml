@@ -280,6 +280,57 @@ services:
       blocky:
         condition: service_healthy
 
+  # ── mcp-searxng ───────────────────────────────────────────────────────────
+  # Bridges our local SearXNG to OpenClaw's MCP layer. OpenClaw 2026.4's
+  # built-in web_search expects API-keyed providers (Tavily/Brave/Exa) and
+  # has no native SearXNG support, so we wire SearXNG in via MCP.
+  #
+  # OpenClaw's MCP HTTP client speaks the SSE transport variant. ihor-
+  # sokoliuk/mcp-searxng only ships Streamable HTTP, so we wrap its stdio
+  # mode with supergateway, which exposes the stdio MCP server over SSE.
+  # supergateway → mcp-searxng (stdio) → SearXNG.
+  #
+  # The image is built locally from configs/mcp-searxng/Dockerfile to
+  # pre-install mcp-searxng on top of supergateway. Without this pre-bake,
+  # `npx -y mcp-searxng` cold-cache exceeds OpenClaw's 30s MCP-init timeout
+  # on first connection and the server never registers.
+  mcp-searxng:
+    image: opendeclawed-mcp-searxng:local
+    build:
+      context: ./configs/mcp-searxng
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SEARXNG_URL: "http://172.27.0.30:8080"
+    command:
+      - "--stdio"
+      - "mcp-searxng"
+      - "--port"
+      - "3000"
+      - "--ssePath"
+      - "/sse"
+      - "--messagePath"
+      - "/message"
+    networks:
+      openclaw-internal:
+        ipv4_address: 172.27.0.40
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/sse',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.5"
+    depends_on:
+      searxng:
+        condition: service_healthy
+
   # ── egress-firewall ───────────────────────────────────────────────────────
   # iptables DOCKER-USER chain rules, rebuilt every 60s. Runs host-networked
   # with NET_ADMIN so it can manipulate the host's netfilter tables.
@@ -331,10 +382,6 @@ services:
       # can reach the process. The host-side "127.0.0.1:9999:" prefix below
       # is what keeps this loopback-only from outside the container.
       DOZZLE_ADDR: "0.0.0.0:9999"
-      # Dozzle is exposed to the tailnet under /dozzle via `tailscale serve`.
-      # Without DOZZLE_BASE, the SPA emits absolute asset paths like
-      # /static/… which 404 under the subpath.
-      DOZZLE_BASE: "/dozzle"
     ports:
       - "127.0.0.1:9999:9999"
     networks:

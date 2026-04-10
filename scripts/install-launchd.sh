@@ -232,8 +232,10 @@ write_plist "com.opendeclawed.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8
 </plist>"
 
 # ── 5. com.opendeclawed.resend-inbound ────────────────────────────────────────
-# Every 5 minutes: poll Resend for newly received emails and drop them into the
-# maildir at ~/.opendeclawed/inbox/new. OpenClaw reads from there.
+# Every 60 seconds: poll Resend for newly received emails and drop them into
+# the maildir at ~/.opendeclawed/inbox/new. OpenClaw reads from there.
+# Resend's rate limit is 5 req/sec/team — a single poll uses 1 list call + N
+# retrievals, so 1/min sits well under that even with bursty inbound.
 write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -248,7 +250,7 @@ write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"
     </array>
 
     <key>StartInterval</key>
-    <integer>300</integer>
+    <integer>60</integer>
 
     <key>EnvironmentVariables</key>
     <dict>
@@ -506,7 +508,7 @@ printf "  com.opendeclawed.start            — runs start.sh at login\n"
 printf "  com.opendeclawed.health           — health check every 5 minutes\n"
 printf "  com.opendeclawed.backup           — restic backup every hour\n"
 printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
-printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 5 minutes\n"
+printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
 printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min\n"
 printf "  com.opendeclawed.calendar-summary — calendar digest at 07:55 daily\n"

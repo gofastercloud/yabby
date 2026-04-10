@@ -118,11 +118,14 @@ info "Listing received emails (cursor=${LAST_ID:-<none>})..."
 LIST_JSON="$(http_get "${API_BASE}/emails/receiving?limit=100")" || die "List call failed"
 
 # Python parse: emit new ids in chronological (oldest-first) order so the
-# maildir timestamps match the actual arrival order.
-NEW_IDS="$(printf '%s' "$LIST_JSON" | python3 -c "
-import sys, json
-last_id = ${LAST_ID:+repr('$LAST_ID')}
-last_id = last_id if isinstance(last_id, str) else None
+# maildir timestamps match the actual arrival order. Cursor is passed via env
+# rather than shell-string interpolation — the previous implementation used
+# `${LAST_ID:+repr('$LAST_ID')}` which expanded to a bare `last_id =` syntax
+# error on first runs (empty cursor) and was silenced by `2>/dev/null`,
+# leaving every fresh install with a poller that ingested nothing.
+NEW_IDS="$(printf '%s' "$LIST_JSON" | LAST_ID="$LAST_ID" python3 -c "
+import os, sys, json
+last_id = os.environ.get('LAST_ID') or None
 data = json.load(sys.stdin).get('data', []) or []
 # data is newest-first; collect until we hit last_id
 out = []
@@ -134,7 +137,7 @@ for item in data:
 for i in reversed(out):
     if i:
         print(i)
-" 2>/dev/null || true)"
+")"
 
 if [[ -z "$NEW_IDS" ]]; then
   ok "No new messages"
