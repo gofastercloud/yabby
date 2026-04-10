@@ -60,17 +60,18 @@ repos:
         entry: |
           bash -c '
             set -e
-            staged="$(git diff --cached --name-only --diff-filter=ACMRT)"
-            [ -z "$staged" ] && exit 0
 
             # Never scan these paths (false positives from docs/examples).
-            ignore_paths="CHANGELOG\.md|CONTRIBUTING\.md|\.pre-commit-config\.yaml|\.env\.example|docs/|README\.md"
-            files=""
-            for f in $staged; do
+            # NOTE: docs/ intentionally NOT ignored — secrets pasted into docs
+            # still need to be caught. Allowlist specific files by exact path.
+            ignore_paths="^(CHANGELOG\.md|CONTRIBUTING\.md|\.pre-commit-config\.yaml|\.env\.example|README\.md)$"
+
+            files=()
+            while IFS= read -r -d "" f; do
               if [[ "$f" =~ $ignore_paths ]]; then continue; fi
-              [ -f "$f" ] && files="$files $f"
-            done
-            [ -z "$files" ] && exit 0
+              [ -f "$f" ] && files+=("$f")
+            done < <(git diff --cached --name-only -z --diff-filter=ACMRT)
+            [ "${#files[@]}" -eq 0 ] && exit 0
 
             patterns=(
               # Cloudflare
@@ -93,10 +94,25 @@ repos:
               "(A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}"
               # Generic high-entropy bearer
               "Bearer [a-zA-Z0-9_-]{32,}"
+              # GitHub tokens (PATs, OAuth, server, refresh, fine-grained)
+              "gh[porsu]_[A-Za-z0-9]{36,}"
+              "github_pat_[A-Za-z0-9_]{22,}"
+              # OpenAI scoped tokens (project / service account)
+              "sk-proj-[A-Za-z0-9_-]{20,}"
+              "sk-svcacct-[A-Za-z0-9_-]{20,}"
+              # Anthropic API keys
+              "sk-ant-[A-Za-z0-9_-]{20,}"
+              # Slack bot / user / app / refresh tokens
+              "xox[baprs]-[A-Za-z0-9-]{10,}"
+              # Slack incoming webhooks
+              "https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+"
+              # Stripe live secret / restricted keys (sk_test_ is legitimate)
+              "sk_live_[A-Za-z0-9]{20,}"
+              "rk_live_[A-Za-z0-9]{20,}"
             )
 
             for pat in "${patterns[@]}"; do
-              if grep -En "$pat" $files 2>/dev/null; then
+              if grep -En "$pat" "${files[@]}" 2>/dev/null; then
                 printf "\n❌ Custom secret pattern matched: %s\n" "$pat" >&2
                 printf "   Remove the value, rotate the real secret, and retry.\n" >&2
                 exit 1

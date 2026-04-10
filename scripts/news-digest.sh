@@ -17,6 +17,24 @@ die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
+# ── Concurrency guard ─────────────────────────────────────────────────────────
+# mkdir-based lock: prevent overlapping invocations if the LLM digest turn
+# exceeds the scheduled interval.
+mkdir -p "${HOME}/.opendeclawed"
+LOCK_DIR="${HOME}/.opendeclawed/news-digest.lock.d"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
+    printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" || { printf "[INFO]  Another run in progress — exiting\n"; exit 0; }
+  else
+    printf "[INFO]  Another run in progress — exiting\n"
+    exit 0
+  fi
+fi
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
+
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOG_DIR="${HOME}/Library/Logs/opendeclawed"
 LOG_FILE="${LOG_DIR}/news-digest.log"
@@ -70,8 +88,8 @@ TMP_PROMPT="$(mktemp /tmp/news-digest-prompt.XXXXXX.txt)"
 TMP_STATS="$(mktemp /tmp/news-digest-stats.XXXXXX.json)"
 FEED_CACHE_DIR="${HOME}/.opendeclawed/feed-cache"
 mkdir -p "$FEED_CACHE_DIR"
-cleanup() { rm -f "$TMP_PROMPT" "$TMP_STATS"; }
-trap cleanup EXIT
+cleanup() { rm -f "$TMP_PROMPT" "$TMP_STATS"; rm -rf "$LOCK_DIR"; }
+trap cleanup EXIT INT TERM
 
 # ── Fetch feeds + build prompt ────────────────────────────────────────────────
 info "Fetching digest feeds..."

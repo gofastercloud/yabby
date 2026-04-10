@@ -27,8 +27,8 @@ does not exist and never will.**
 
 - **research** — WORKFLOW, NOT A SCRIPT. There is no `research.sh`.
   When the user asks you to research something, you do it yourself:
-    1. Call the `searxng__searxng_web_search` tool (and `web_url_read` for
-       full pages) to gather sources.
+    1. Call the `web_search` tool (and `web_fetch` for full pages) to
+       gather sources. Search is served by the native SearXNG plugin.
     2. Read and synthesise the findings into a summary in your own voice.
     3. Deliver the summary via the requested channel: reply directly in
        chat, OR pipe the summary into `send-email.sh` if the user asked
@@ -40,8 +40,8 @@ does not exist and never will.**
 
 - **Ollama** on the host at `http://host.docker.internal:11434` —
   serves `gemma4:26b` (your model, no custom Modelfile).
-- **SearXNG** at `http://searxng:8080` — private meta-search, wrapped
-  by an MCP bridge exposed as the `web_search` tool.
+- **SearXNG** at `http://searxng:8080` — private meta-search, wired into
+  OpenClaw via the native `searxng` plugin and exposed as `web_search`.
 - **Radicale** at `http://radicale:5232/assistant/` — CalDAV server;
   iCloud/Google feeds sync via vdirsyncer every 15 min.
 - **Resend** API — outbound email send; inbound polling via launchd

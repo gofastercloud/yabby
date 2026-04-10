@@ -2,12 +2,13 @@
 # scripts/wiki-compile.sh — Weekly LLM knowledge base compilation.
 #
 # Implements Karpathy's "LLM Knowledge Base" pattern for infosec:
-#   feed-cache/ (raw) → Ollama 26B (librarian) → ~/.opendeclawed/wiki/*.md
+#   feed-cache/ (raw) → mlx-vlm.server 26B (librarian) → ~/.opendeclawed/wiki/*.md
 #
-# Architecture note: this script calls Ollama DIRECTLY (not via OpenClaw gateway).
+# Architecture note: this script calls mlx-vlm DIRECTLY via its OpenAI-compat
+# /v1/chat/completions endpoint (not via the OpenClaw gateway).
 # Reason: wiki writing happens in a scheduled context where:
 #   a) The OpenClaw non-main session sandbox has readOnly:true (can't write files)
-#   b) We need larger context/predict budgets than the main Modelfile allows
+#   b) We need larger context/predict budgets than the agent's normal turn config
 #   c) This is a batch job, not a user interaction — no need for Telegram/session overhead
 #
 # The agent reads the resulting wiki via the existing :ro config mount.
@@ -63,11 +64,28 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 printf "\n${BOLD}=== Wiki Compile — $(date '+%Y-%m-%d %H:%M:%S %Z') [mode: ${MODE}] ===${RESET}\n"
 
 # ── Pre-flight ────────────────────────────────────────────────────────────────
-OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
-if ! curl -sf --max-time 5 "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
-  die "Ollama not running at ${OLLAMA_HOST} — aborting"
+# Load MLX_* overrides from ~/.opendeclawed/secrets.env if present. secrets.env
+# is the canonical env file in this repo (stop/news-digest/rss-summarize all
+# read it with the same pattern). Permissions are enforced to 600 by the wizard.
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+if [[ -f "$SECRETS_FILE" ]]; then
+  PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
+  if [[ "$PERMS" == "600" ]]; then
+    set -a; source "$SECRETS_FILE"; set +a
+  else
+    warn "Secrets file permissions are ${PERMS}, expected 600 — not sourcing"
+  fi
 fi
-ok "Ollama available"
+
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_HOST="${MLX_HOST:-127.0.0.1}"
+MLX_PORT="${MLX_PORT:-11435}"
+MLX_BASE="http://${MLX_HOST}:${MLX_PORT}"
+
+if ! curl -sf --max-time 5 "${MLX_BASE}/v1/models" &>/dev/null; then
+  die "mlx-vlm not running at ${MLX_BASE} — aborting"
+fi
+ok "mlx-vlm available at ${MLX_BASE}"
 
 # Determine if this is a lint week (first Sunday of month = day 1-7)
 TODAY_DAY="$(date +%d)"
@@ -81,7 +99,7 @@ fi
 info "Extracting articles from feed cache (last 7 days)..."
 
 CONTEXT_FILE="$(mktemp /tmp/wiki-context.XXXXXX.txt)"
-trap 'rm -f "$CONTEXT_FILE" /tmp/wiki-response.*.txt /tmp/wiki-prompt.*.txt' EXIT
+trap 'rm -f "$CONTEXT_FILE" /tmp/wiki-response.*.txt /tmp/wiki-prompt.*.txt /tmp/wiki-lint.*.txt /tmp/wiki-req.*.json' EXIT
 
 python3 - "$FEED_CACHE_DIR" "$STATE_FILE" "$WIKI_DIR" > "$CONTEXT_FILE" <<'PYEOF'
 import sys, os, json, datetime, re
@@ -268,84 +286,59 @@ PROMPT
 
 info "Prompt built ($(wc -c < "$PROMPT_FILE") bytes)"
 
-# ── Call Ollama directly ───────────────────────────────────────────────────────
-info "Calling Ollama (gemma4:26b) for wiki compilation..."
+# ── Call mlx-vlm directly ─────────────────────────────────────────────────────
+info "Calling mlx-vlm (${MLX_MODEL_ID}) for wiki compilation..."
 RESPONSE_FILE="$(mktemp /tmp/wiki-response.XXXXXX.txt)"
 
-# Override num_ctx and num_predict beyond Modelfile defaults for this batch job.
-# num_ctx 16384: handles article list + instructions comfortably.
-# num_predict 8192: Gemma 4 consumes ~500-1500 tokens in thinking before emitting
-#   visible output on complex structured-output prompts like this one. 4096 was
-#   exhausting itself in thinking and producing empty responses. 8192 leaves
-#   ~6000-7500 tokens of real output, enough for 6-8 wiki pages.
-# temperature 0.3: lower for structured, deterministic output.
-PROMPT_JSON="$(python3 -c "
-import json, sys
-prompt = open(sys.argv[1]).read()
-payload = {
-    'model': 'gemma4:26b',
-    'prompt': prompt,
-    'stream': False,
-    'options': {
-        'num_ctx': 16384,
-        'num_predict': 8192,
-        'temperature': 0.3,
-        'top_p': 0.9,
-    }
-}
-print(json.dumps(payload))
-" "$PROMPT_FILE")"
+# mlx-vlm exposes an OpenAI-compat /v1/chat/completions endpoint. We build
+# the request body with jq so the prompt (which contains $-expansions,
+# backticks, braces, and arbitrary article titles) can never be interpreted
+# by the shell or split arguments.
+#
+# Budget notes:
+#   max_tokens 8192 — Gemma 4 may consume ~500-1500 tokens in internal
+#     reasoning before emitting the structured page blocks. 8192 leaves
+#     ~6000-7500 tokens of real output, enough for 6-8 wiki pages.
+#   temperature 0.3 — lower for structured, deterministic output.
+#   top_p 0.9     — mild nucleus sampling.
+REQ_BODY_FILE="$(mktemp /tmp/wiki-req.XXXXXX.json)"
+
+jq -n \
+  --arg m "$MLX_MODEL_ID" \
+  --rawfile p "$PROMPT_FILE" \
+  '{
+    model: $m,
+    messages: [{role:"user", content:$p}],
+    stream: false,
+    max_tokens: 8192,
+    temperature: 0.3,
+    top_p: 0.9
+  }' > "$REQ_BODY_FILE"
 
 HTTP_CODE="$(curl -sf --max-time 600 \
   -w "%{http_code}" \
   -o "$RESPONSE_FILE" \
-  -X POST "http://${OLLAMA_HOST}/api/generate" \
+  -X POST "${MLX_BASE}/v1/chat/completions" \
   -H "Content-Type: application/json" \
-  -d "$PROMPT_JSON" || echo "000")"
+  --data-binary "@${REQ_BODY_FILE}" || echo "000")"
 
 if [[ "$HTTP_CODE" != "200" ]]; then
-  warn "Ollama returned HTTP ${HTTP_CODE} — check if model is loaded"
+  warn "mlx-vlm returned HTTP ${HTTP_CODE} — check if model is loaded"
   cat "$RESPONSE_FILE" >&2 || true
   exit 1
 fi
 
-# Extract the response text from Ollama's JSON envelope.
-# Ollama 0.20+ with thinking models (Gemma 4) returns multiple JSON lines
-# even with stream:false. Parse the last line that has done:true.
-RESPONSE_TEXT="$(python3 -c "
-import json, sys
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        d = json.loads(line)
-        if d.get('done'):
-            print(d.get('response', ''))
-            break
-    except Exception:
-        continue
-" < "$RESPONSE_FILE" 2>/dev/null || true)"
+# Extract the response text from the OpenAI-compat JSON envelope:
+#   {"choices":[{"message":{"content":"..."}}], "usage":{"completion_tokens":N,...}}
+RESPONSE_TEXT="$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE" 2>/dev/null || true)"
 
 if [[ -z "$RESPONSE_TEXT" ]]; then
-  die "Empty response from Ollama"
+  die "Empty response from mlx-vlm"
 fi
 
-RESPONSE_TOKENS="$(python3 -c "
-import json, sys
-for line in sys.stdin:
-    line = line.strip()
-    if not line: continue
-    try:
-        d = json.loads(line)
-        if d.get('done'):
-            print(d.get('eval_count', '?'))
-            break
-    except Exception:
-        continue
-" < "$RESPONSE_FILE" 2>/dev/null || echo "?")"
+RESPONSE_TOKENS="$(jq -r '.usage.completion_tokens // "?"' "$RESPONSE_FILE" 2>/dev/null || echo "?")"
 
-ok "Ollama response received (${RESPONSE_TOKENS} tokens)"
+ok "mlx-vlm response received (${RESPONSE_TOKENS} tokens)"
 
 # ── Parse response and write wiki pages ───────────────────────────────────────
 info "Writing wiki pages..."
@@ -362,20 +355,17 @@ response_file = sys.argv[1]
 wiki_dir  = sys.argv[2]
 today_iso = sys.argv[3]
 
-# Re-extract the response from the Ollama JSON file (last done:true line).
+# Extract the response from the mlx-vlm OpenAI-compat JSON envelope:
+#   {"choices":[{"message":{"content":"..."}}], ...}
 response = ""
-with open(response_file, "r", encoding="utf-8") as fh:
-    for line in fh:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-            if d.get("done"):
-                response = d.get("response", "")
-                break
-        except Exception:
-            continue
+try:
+    with open(response_file, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+    choices = d.get("choices") or []
+    if choices:
+        response = (choices[0].get("message") or {}).get("content", "") or ""
+except Exception as e:
+    print(f"WARN: could not parse mlx-vlm response: {e}", file=sys.stderr)
 
 # Parse <<<WIKI_PAGE: path>>> ... <<<END_PAGE>>> blocks
 page_re = re.compile(
@@ -548,40 +538,30 @@ ISOLATED_PAGES:
 
 If no issues found in a category, write 'none' under that heading."
 
-    LINT_PAYLOAD="$(python3 -c "
-import json, sys
-print(json.dumps({
-    'model': 'gemma4:26b',
-    'prompt': sys.argv[1],
-    'stream': False,
-    'options': {'num_ctx': 16384, 'num_predict': 1024, 'temperature': 0.2}
-}))
-" "$LINT_PROMPT")"
+    LINT_REQ_FILE="$(mktemp /tmp/wiki-req.XXXXXX.json)"
+    # Build the request body with jq so the prompt is safely encoded. The
+    # prompt contains user/agent content and arbitrary wiki-page text — never
+    # interpolate it into a shell-quoted python heredoc.
+    printf '%s' "$LINT_PROMPT" \
+      | jq -Rs --arg m "$MLX_MODEL_ID" '{
+          model: $m,
+          messages: [{role:"user", content:.}],
+          stream: false,
+          max_tokens: 1024,
+          temperature: 0.2
+        }' > "$LINT_REQ_FILE"
 
     LINT_RESPONSE_FILE="$(mktemp /tmp/wiki-lint.XXXXXX.txt)"
-    trap 'rm -f "$LINT_RESPONSE_FILE"' RETURN
 
     HTTP_LINT="$(curl -sf --max-time 300 \
       -w "%{http_code}" \
       -o "$LINT_RESPONSE_FILE" \
-      -X POST "http://${OLLAMA_HOST}/api/generate" \
+      -X POST "${MLX_BASE}/v1/chat/completions" \
       -H "Content-Type: application/json" \
-      -d "$LINT_PAYLOAD" || echo "000")"
+      --data-binary "@${LINT_REQ_FILE}" || echo "000")"
 
     if [[ "$HTTP_LINT" == "200" ]]; then
-      LINT_TEXT="$(python3 -c "
-import json, sys
-for line in sys.stdin:
-    line = line.strip()
-    if not line: continue
-    try:
-        d = json.loads(line)
-        if d.get('done'):
-            print(d.get('response', ''))
-            break
-    except Exception:
-        continue
-" < "$LINT_RESPONSE_FILE" 2>/dev/null || true)"
+      LINT_TEXT="$(jq -r '.choices[0].message.content // ""' "$LINT_RESPONSE_FILE" 2>/dev/null || true)"
 
       # Write lint report to wiki
       LINT_REPORT_FILE="${WIKI_DIR}/LINT-$(date +%Y-%m-%d).md"
@@ -594,7 +574,7 @@ ${LINT_TEXT}
 LINTEOF
       ok "Lint report written: ${LINT_REPORT_FILE}"
     else
-      warn "Lint Ollama call failed (HTTP ${HTTP_LINT}) — skipping"
+      warn "Lint mlx-vlm call failed (HTTP ${HTTP_LINT}) — skipping"
     fi
   fi
 fi

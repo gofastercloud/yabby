@@ -22,10 +22,20 @@ die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 
+# Allow override from a persistent config file (written by the setup wizard).
 CONFIG_FILE="${HOME}/.opendeclawed/config"
-[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
 
-OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+# Read a single key=value pair from the config file. Never source the file.
+# Sourcing would allow arbitrary code execution if the agent were manipulated
+# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+config_get() {
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
+  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
+    | cut -d= -f2- | tr -d "\"'"
+}
+
+_ollama_host_override="$(config_get OLLAMA_HOST)"
+OLLAMA_HOST="${OLLAMA_HOST:-${_ollama_host_override:-127.0.0.1:11434}}"
 COMPOSE_FILE="${REPO_DIR}/docker-compose.specialist.yml"
 
 # Logs go to ~/Library/Logs/opendeclawed on macOS; fall back to ~/logs on Linux

@@ -18,8 +18,8 @@ metadata:
 **There is no `research.sh`. Do not try to run one.** You perform the
 research yourself by chaining tools you already have:
 
-1. `searxng__searxng_web_search` — your web search MCP tool
-2. `searxng__web_url_read` — fetch the full text of a URL
+1. `web_search` — native web search (backed by local SearXNG)
+2. `web_fetch` — fetch the full text of a URL
 3. `send-email` — deliver the summary by email (use the send-email skill)
 4. `post-blog` — deliver the summary as a Ghost draft (use the post-blog skill)
 
@@ -36,7 +36,7 @@ this section.
 
 ## When NOT to Use
 
-- One-line factual question → just call `searxng_web_search` directly
+- One-line factual question → just call `web_search` directly
 - Personal opinion → that's not research
 - Information already in your training data AND unambiguous → say so and skip
 
@@ -46,13 +46,13 @@ this section.
    chat reply unless the user was explicit. If email or blog, confirm
    length: short summary (~200 words) or long form (~600+).
 
-2. **Search**: call `searxng__searxng_web_search` with 1-3 distinct queries
+2. **Search**: call `web_search` with 1-3 distinct queries
    covering different angles. Don't fire 10 queries — wasteful and slow.
 
 3. **Skim and rank**: pick the 3-5 most relevant hits. Prefer primary
    sources (official docs, original blog posts) over aggregators when
    both are available. If you need the full text of a specific page, call
-   `searxng__web_url_read` on its URL.
+   `web_fetch` on its URL.
 
 4. **Synthesise**: write a coherent summary in your own voice. Cite
    sources inline as `[Source Name](url)`. Lead with the answer, then
@@ -78,8 +78,8 @@ this section.
 **"Research the ECMAScript records proposal and email me a 300-word summary"**
 
 ```text
-1. searxng_web_search("ECMAScript records and tuples proposal status 2026")
-2. searxng_web_search("ES records proposal stage tc39")
+1. web_search("ECMAScript records and tuples proposal status 2026")
+2. web_search("ES records proposal stage tc39")
 3. Pick top 3, draft 300-word synthesis with inline citations
 4. echo "<synthesis>" | bash /home/node/.openclaw/workspace/skills/send-email/scripts/send-email.sh "Research: ECMAScript records proposal"
 5. Reply: "Sent. Cites tc39.es, v8.dev, 2ality.com."
@@ -88,8 +88,8 @@ this section.
 **"Write a blog draft about this week's AI announcements"**
 
 ```text
-1. searxng_web_search("AI announcements week of 2026-04-07")
-2. searxng_web_search("major AI model releases April 2026")
+1. web_search("AI announcements week of 2026-04-07")
+2. web_search("major AI model releases April 2026")
 3. Pick 4-6 stories, draft 600-800 words with section headings
 4. echo "<post>" | bash /home/node/.openclaw/workspace/skills/post-blog/scripts/post-blog.sh "This Week in AI: <date range>"
 5. Reply: "Saved as a Ghost draft. Review at <url> before publishing."

@@ -192,6 +192,7 @@ else
       --model "$MLX_MODEL_ID" \
       --host "$MLX_HOST" --port "$MLX_PORT" \
       --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+      --prefill-step-size "${MLX_PREFILL_STEP_SIZE:-4096}" \
       >> "$MLX_LOG" 2>&1 &
     disown
     info "mlx-vlm.server pid=$! (log: $MLX_LOG)"

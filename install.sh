@@ -133,12 +133,17 @@ ok "uv: $(uv --version)"
 # text-only mlx_lm.server in v0.31.2 does NOT expose --kv-bits / --kv-quant-scheme
 # flags, and without TurboQuant KV cache compression Gemma 4 26B-A4B's fp16
 # KV cache overflows the 24 GB wired-memory ceiling on our ~20k token agent
-# prompts. mlx_vlm.server 0.9.0+ has --kv-bits 3 --kv-quant-scheme turboquant
+# prompts. mlx_vlm.server (0.4.4+ upstream, or a pinned fork) has --kv-bits
+# 3 --kv-quant-scheme turboquant. Note: an earlier version of this script
+# pinned "mlx-vlm==0.9.0" but upstream Blaizzy/mlx-vlm has no 0.9.0 release —
+# uv silently resolved that to 0.4.4. Pin is now omitted so uv picks the
+# latest compatible release; see docs/prompt-cache/ for a pinned-fork
+# alternative that also adds prompt_cache_key support.
 # which compresses KV ~5x and keeps peak RAM at ~18.7 GB.
 # See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full write-up.
 if ! command -v mlx_vlm.server &>/dev/null; then
   info "Installing mlx-vlm via uv tool install..."
-  uv tool install "mlx-vlm==0.9.0" \
+  uv tool install mlx-vlm \
     || die "uv tool install mlx-vlm failed"
 fi
 command -v mlx_vlm.server &>/dev/null || die "mlx_vlm.server not on PATH after install"

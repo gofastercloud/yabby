@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+com.opendeclawed.iogpu-cap — raise macOS wired GPU memory cap at boot.
+
+NOT installed automatically. This is a system-level daemon that requires
+sudo to install and changes a macOS kernel parameter. Enable it only on
+a dedicated inference Mac Mini with no GUI user session.
+
+Installation:
+  sudo cp launchd/com.opendeclawed.iogpu-cap.plist.template \
+           /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo chown root:wheel /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo chmod 644 /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo launchctl bootstrap system /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo launchctl enable system/com.opendeclawed.iogpu-cap
+  sudo sysctl iogpu.wired_limit_mb    # verify
+  # Should print iogpu.wired_limit_mb: 20480
+
+Uninstall:
+  sudo launchctl bootout system /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo rm /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo reboot   # to pick up the default cap again
+
+Verification after install:
+  - `sudo sysctl iogpu.wired_limit_mb` should return 20480
+  - After a reboot, the same command should still return 20480
+  - Run `docker stats` and verify the docker stack is healthy
+  - Run scripts/mlx-bench.sh against Gemma 4 and compare peak_memory vs the
+    pre-install baseline (should be unchanged at idle but allow higher peaks)
+
+DO NOT set the value above 22000 on a 24 GB Mini. The kernel, Docker VM,
+and other userspace processes need ~4 GB of headroom or the system will
+get very unhappy.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.iogpu-cap</string>
+
+    <!-- Run once at boot before any other service. -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <false/>
+
+    <!-- Set iogpu.wired_limit_mb to 20 GB (default is ~18 GB on 24 GB Minis).
+         This gives Metal/Ollama (and any future mlx-lm.server) enough
+         wired-GPU headroom for Gemma 4 26B + quantised KV cache +
+         activation peaks at long-prompt prefill without OOMing Metal.
+         Safe on a dedicated inference box with no GUI session. Do NOT
+         push this above 22 GB on a 24 GB Mini — the kernel + Docker VM
+         + other userspace need ~4 GB of headroom. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/sbin/sysctl</string>
+        <string>iogpu.wired_limit_mb=20480</string>
+    </array>
+
+    <key>StandardOutPath</key>
+    <string>/var/log/com.opendeclawed.iogpu-cap.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/com.opendeclawed.iogpu-cap.log</string>
+</dict>
+</plist>

@@ -32,6 +32,24 @@ die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
+# ── Concurrency guard ─────────────────────────────────────────────────────────
+# mkdir-based lock: prevent overlapping invocations if a heavy LLM summary
+# run exceeds the scheduled interval.
+mkdir -p "${HOME}/.opendeclawed"
+LOCK_DIR="${HOME}/.opendeclawed/rss-summarize.lock.d"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
+    printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" || { printf "[INFO]  Another run in progress — exiting\n"; exit 0; }
+  else
+    printf "[INFO]  Another run in progress — exiting\n"
+    exit 0
+  fi
+fi
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
+
 LOG_DIR="${HOME}/Library/Logs/opendeclawed"
 LOG_FILE="${LOG_DIR}/rss-summarize.log"
 mkdir -p "$LOG_DIR"
@@ -55,8 +73,8 @@ WINDOW_HOURS="${RSS_SUMMARY_HOURS:-24}"
 # ── Fetch feeds ───────────────────────────────────────────────────────────
 TMP_ITEMS="$(mktemp /tmp/rss-summary-items.XXXXXX.json)"
 TMP_BODY="$(mktemp /tmp/rss-summary-body.XXXXXX.txt)"
-cleanup() { rm -f "$TMP_ITEMS" "$TMP_BODY"; }
-trap cleanup EXIT
+cleanup() { rm -f "$TMP_ITEMS" "$TMP_BODY"; rm -rf "$LOCK_DIR"; }
+trap cleanup EXIT INT TERM
 
 info "Fetching advisory feeds (window=${WINDOW_HOURS}h)..."
 
@@ -180,7 +198,7 @@ fi
 
 # ── Build prompt ───────────────────────────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/rss-summary-prompt.XXXXXX.txt)"
-trap 'rm -f "$TMP_ITEMS" "$TMP_BODY" "$PROMPT_FILE"' EXIT
+trap 'rm -f "$TMP_ITEMS" "$TMP_BODY" "$PROMPT_FILE"; rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 {
   printf 'Summarise the following security advisories from the last %s hours. ' "$WINDOW_HOURS"
@@ -207,7 +225,7 @@ if [[ ! -s "$TMP_BODY" ]]; then
 fi
 
 # ── Email the summary via the send-email skill wrapper ────────────────────
-SEND_EMAIL_SCRIPT="${OPENDECLAWED_DIR}/openclaw/skills/send-email/scripts/send-email.sh"
+SEND_EMAIL_SCRIPT="${HOME}/.opendeclawed/workspace/skills/send-email/scripts/send-email.sh"
 if [[ ! -x "$SEND_EMAIL_SCRIPT" ]] && [[ ! -f "$SEND_EMAIL_SCRIPT" ]]; then
   die "send-email skill script not found at ${SEND_EMAIL_SCRIPT}"
 fi
