@@ -33,15 +33,25 @@ CONFIG_FILE="${HOME}/.opendeclawed/config"
 # Read a single key=value pair from the config file. Never source the file.
 # Sourcing would allow arbitrary code execution if the agent were manipulated
 # into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+#
+# Returns the empty string (and exit 0) when the file or key is missing —
+# under bash 5.3 + set -o pipefail a "no match" grep propagates non-zero
+# through `$(...)` and trips set -e at the call site.
 config_get() {
-  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
-  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
-    | cut -d= -f2- | tr -d "\"'"
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return 0; }
+  local line
+  line="$(grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null || true)"
+  [[ -z "$line" ]] && { printf ""; return 0; }
+  printf '%s' "${line#*=}" | tr -d "\"'"
 }
 
 # OPENDECLAWED_DIR may be overridden by config; fall back to script-relative.
+# bash 5.3 tightened `set -e` behaviour around `&&` chains where the left side
+# fails — use a plain `if` so an empty override doesn't kill the script.
 _dir_override="$(config_get OPENDECLAWED_DIR)"
-[[ -n "$_dir_override" ]] && OPENDECLAWED_DIR="$_dir_override"
+if [[ -n "$_dir_override" ]]; then
+  OPENDECLAWED_DIR="$_dir_override"
+fi
 OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
 printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
