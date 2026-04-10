@@ -36,6 +36,16 @@ services:
       # the git checkout path and docker compose will hard-error if the
       # resulting file doesn't exist.
       - ${OPENDECLAWED_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/.env}
+      # secrets.env is loaded explicitly so the gateway's process env has
+      # OPENCLAW_GATEWAY_TOKEN / TELEGRAM_BOT_TOKEN / RESEND_API_KEY etc.
+      # available for openclaw.json secret references (secret://VAR). Without
+      # this, `node dist/index.js cron add` and other commands that resolve
+      # secret references fail with GatewaySecretRefUnavailableError because
+      # the in-container bind-mounted secrets.env file isn't auto-sourced by
+      # the gateway's entrypoint — it only sources the bound env_file list.
+      # Bind-mount (line 74) makes secrets.env also readable inside the
+      # container for wrapper scripts that explicitly source it.
+      - ${OPENDECLAWED_SECRETS_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/secrets.env}
     environment:
       HOME: /home/node
       TERM: xterm-256color
