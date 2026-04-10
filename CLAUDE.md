@@ -65,6 +65,7 @@ Networks:
 | `scripts/backup.sh` | restic backup to external NVMe |
 | `scripts/restore.sh` | Interactive restic restore |
 | `scripts/apply-mlx-patches.sh` | Idempotent patch applier for two local mlx-lm + mlx-vlm upstream bugs. Runs during `install.sh` after `uv tool install mlx-vlm`. See `docs/upstream-prs/` for PR-ready artefacts |
+| `scripts/reset-local-state.sh` | Nukes all local OpenDeclawed state (Docker stack, launchd agents, mlx-vlm uv tool, `~/.opendeclawed/`, `~/Library/Logs/opendeclawed/`) for clean-rebuild dress rehearsals. Preserves Tailscale auth, Homebrew, and the HF gemma-4 cache by default. `--dry-run` by default; `--execute` requires `--i-know-what-im-doing`. Used to simulate a fresh Mini install without rotating external credentials |
 | `scripts/detect-model.sh` | Legacy: Ollama model selector used by the specialist-nodes roadmap path (which still runs ollama in a container on separate RPi/Mac hardware). Not used by the main Mini path after the mlx migration |
 | `scripts/install-launchd.sh` | Generates + installs personalised launchd plists, including `com.opendeclawed.mlx-vlm` (KeepAlive) and `com.opendeclawed.mlx-vlm-restart` (04:00 daily kickstart) |
 | `scripts/agent-exec.sh` | Shell wrapper around `docker exec ... openclaw agent`. Used by every scheduled job that needs to run an LLM turn (news-digest, rss-summarize, email-prioritize, calendar-summary plist, blog-post plist). Supersedes the HTTP-API-based `trigger-task.sh` after OpenClaw 2026.4 removed `/api/sessions`. |
