@@ -117,14 +117,16 @@ TS_SUFFIX=$("$TAILSCALE_CMD" status --json 2>/dev/null \
   || die "Could not determine tailnet MagicDNS suffix. Is MagicDNS enabled at https://login.tailscale.com/admin/dns ?"
 ok "Tailnet: $TS_SUFFIX"
 
-# uv — needed for the wizard
+# uv — needed for the wizard. Use Homebrew (which verifies signatures and
+# pins SHA256 in the formula) instead of `curl ... | sh` from astral.sh.
+# uv is already declared in Brewfile, but the Brewfile install runs later
+# so we install it explicitly here as a one-shot.
 if ! command -v uv &>/dev/null; then
-  info "Installing uv..."
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  # shellcheck source=/dev/null
-  source "$HOME/.local/bin/env" 2>/dev/null || export PATH="$HOME/.local/bin:$PATH"
+  info "Installing uv via Homebrew..."
+  brew install uv \
+    || die "brew install uv failed — install manually: brew install uv"
 fi
-command -v uv &>/dev/null || die "uv install failed — install manually: https://docs.astral.sh/uv/"
+command -v uv &>/dev/null || die "uv not on PATH after install"
 ok "uv: $(uv --version)"
 
 # ── Mini connection details ───────────────────────────────────────────────────
