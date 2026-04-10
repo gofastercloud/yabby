@@ -72,11 +72,10 @@ services:
       # level (umask 077, owner-only) and by upstream OpenClaw validating
       # every write against the schema.
       - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
-      # Custom skills (markdown agent docs) and the wrapper scripts they
-      # invoke (send-email, post-blog, list-calendar). Mounted read-only —
-      # the agent can run them but cannot rewrite the security boundaries.
+      # Custom skills (SKILL.md + scripts/ subdirs per the AgentSkills spec).
+      # Mounted read-only — the agent can run the scripts but cannot rewrite
+      # the security boundaries (e.g. the hardcoded recipient in send-email).
       - ./openclaw/skills:/home/node/.openclaw/skills:ro
-      - ./openclaw/agent-tools:/home/node/.openclaw/agent-tools:ro
       # The openclaw-data named volume is no longer used — state lives
       # directly under ~/.opendeclawed/ (bind-mounted above), which means
       # it's automatically included in the restic backup job without

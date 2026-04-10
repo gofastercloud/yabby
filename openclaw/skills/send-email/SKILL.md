@@ -34,15 +34,15 @@ Send a plain-text email to the owner via the agent-tools wrapper.
 
 ## How
 
-The wrapper script is at `/home/node/.openclaw/agent-tools/bin/send-email.sh`.
+The wrapper script is at `{baseDir}/scripts/send-email.sh`.
 
 ```bash
 # Subject + body via stdin (most common)
 echo "Body of the email goes here.
-Multiple lines are fine." | /home/node/.openclaw/agent-tools/bin/send-email.sh "Subject line here"
+Multiple lines are fine." | {baseDir}/scripts/send-email.sh "Subject line here"
 
 # Subject + body via file (when the body is large or contains tricky characters)
-cat /tmp/digest.txt | /home/node/.openclaw/agent-tools/bin/send-email.sh "Daily digest"
+cat /tmp/digest.txt | {baseDir}/scripts/send-email.sh "Daily digest"
 ```
 
 The script prints `ok id=<resend-id> to=dave@one40db.com subject="..."` on success. Non-zero exit means the send failed; the stderr explains why.

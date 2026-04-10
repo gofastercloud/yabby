@@ -7,26 +7,40 @@
 //   OPENCLAW_GATEWAY_TOKEN  — gateway bearer token (openssl rand -hex 32)
 //   TELEGRAM_BOT_TOKEN      — Telegram bot token from @BotFather
 //   TELEGRAM_USER_ID        — your numeric Telegram user ID (from @userinfobot)
-//   OLLAMA_MODEL_TAG        — e.g. "opendeclawed" (wizard writes this from
-//                              the Modelfile template)
+//   OLLAMA_MODEL_TAG        — Ollama model tag. Default: gemma4:26b.
+//                              The wizard substitutes this based on available
+//                              RAM (gemma4:e2b for 8 GB, gemma4:12b for 16 GB,
+//                              gemma4:26b for 24 GB+).
 //
 // Reference: docker exec openclaw-gateway node dist/index.js config schema
 {
   // ── LLM Provider ─────────────────────────────────────────────────────────
   // Ollama runs natively on the Mac host; container reaches it via
-  // host.docker.internal. api: "ollama" uses the native Ollama protocol.
+  // host.docker.internal. We use the stock Ollama model tag (gemma4:26b)
+  // rather than a custom Modelfile derivative — Ollama's built-in Gemma 4
+  // chat template handles tool calling natively and correctly. A custom
+  // TEMPLATE overrides Ollama's and silently breaks structured tool_calls
+  // responses (the model returns raw text instead of parsed function calls).
+  //
+  // api: "openai-completions" — the Ollama OpenAI-compat endpoint at /v1
+  // handles tool schemas, function calling, and streaming properly for
+  // Gemma 4. The native "ollama" API works too but OpenClaw's tool calling
+  // integration is better tested against the OpenAI-compat path.
   "models": {
     "mode": "merge",
     "providers": {
       "ollama": {
-        "baseUrl": "http://host.docker.internal:11434",
-        "api": "ollama",
+        "baseUrl": "http://host.docker.internal:11434/v1",
+        "api": "openai-completions",
         "auth": "api-key",
         "models": [
           {
             "id": "${OLLAMA_MODEL_TAG}",
             "name": "OpenDeclawed (local)",
-            "api": "ollama",
+            "api": "openai-completions",
+            // reasoning: false is critical — Gemma 4's reasoning mode
+            // causes formatting issues with OpenClaw's expected tool-call
+            // format. Tool calling works correctly with reasoning off.
             "reasoning": false
           }
         ]
