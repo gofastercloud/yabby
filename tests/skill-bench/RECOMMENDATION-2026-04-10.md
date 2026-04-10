@@ -208,9 +208,22 @@ it. Worth documenting in `CLAUDE.md` "Key Design Decisions".
    match). The streaming-path one in mlx-vlm is more invasive but correct.
 2. **Snapshot the local patches as `.patch` files in the repo** with an
    idempotent apply script, so a clean install reproduces the working state.
-3. **Decide on `tools.allow`.** Currently `group:runtime` only for the
-   migration test. Restoring `group:fs` / `group:sessions` / `group:web` to
-   match the pre-migration config needs a prompt-size / tok-budget audit first.
+3. ~~**Decide on `tools.allow`.**~~ **Resolved 2026-04-10.** Audit done; the
+   template `openclaw/openclaw.json` now ships
+   `["group:runtime", "group:fs", "web_search", "web_fetch"]`. The 55k-token
+   prompt that motivated the `group:runtime`-only panic was 30k+ of
+   accumulated session history (now bounded by the compaction config), not
+   tool-def inlining — per-group tool-def cost is ~1-3k tokens each. With
+   TurboQuant + 18.7 GB peak at 21k tokens, we have ~9-11k tokens of
+   headroom before the wired-memory ceiling, so all of runtime+fs+web fit
+   with margin. `group:sessions` is dropped (no multi-session workflows in
+   this solo deploy) and `x_search` is dropped (no Twitter API key, no
+   dependent skill) — saving ~2-4k tokens and cutting the blast radius.
+   Capability regained: fs_read (research, email-prioritize),
+   fs_write/edit/apply_patch (post-blog, rss-summarize), web_search
+   (news-digest, research, check-advisories), web_fetch (research article
+   bodies). Full reasoning + per-group token math is in the commit-style
+   comment in `openclaw/openclaw.json` above `tools.allow`.
 4. **Add the long-context needle test as a recurring regression** in the
    skill-bench task list — the 21k-token gateway prompts we're already running
    cover this in practice, but a dedicated test lets us watch for degradation.

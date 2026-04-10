@@ -1,0 +1,31 @@
+diff --git a/mlx_lm/tool_parsers/gemma4.py b/mlx_lm/tool_parsers/gemma4.py
+--- a/mlx_lm/tool_parsers/gemma4.py
++++ b/mlx_lm/tool_parsers/gemma4.py
+@@ -43,12 +43,19 @@ def _parse_single(match: re.Match) -> dict:
+     return dict(name=func_name, arguments=arguments)
+
+
+ def parse_tool_call(text: str, _: Optional[Any] = None):
+     matches = list(_tool_call_regex.finditer(text))
+     if not matches:
+-        raise ValueError("No function provided.")
+-    if len(matches) == 1:
+-        return _parse_single(matches[0])
+-    return [_parse_single(m) for m in matches]
++        # No `call:name{...}` pattern in the output — this happens on every
++        # plain-text reply when the request had `tools=[…]` attached. Return
++        # an empty list instead of raising so the HTTP server path can emit
++        # a normal chat-completion response rather than a dropped stream.
++        return []
++    parsed = []
++    for m in matches:
++        try:
++            parsed.append(_parse_single(m))
++        except (ValueError, json.JSONDecodeError):
++            # Skip malformed matches rather than aborting the whole list.
++            continue
++    return parsed
+
+
+ tool_call_start = "<|tool_call>"
+ tool_call_end = "<tool_call|>"

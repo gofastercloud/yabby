@@ -138,7 +138,7 @@
         "id": "assistant",
         "default": true,
         "name": "Assistant",
-        "model": "ollama/${OLLAMA_MODEL_TAG}"
+        "model": "mlx-lm/${MLX_MODEL_ID}"
       }
     ]
   },
@@ -152,17 +152,87 @@
   //   group:memory   → memory_search, memory_get
   //
   // `tools.allow` is an absolute override of the profile-derived defaults
-  // (the schema description is explicit about this). We list the groups
-  // we actually need; everything else is implicitly denied. Earlier
-  // versions of this template denied `exec` outright — that broke every
-  // shell-driven skill including the bundled weather/healthcheck ones.
+  // (the schema description is explicit about this). Groups and bare tool
+  // names can be mixed — the `deny` list below already uses bare names
+  // (browser, canvas, skill_install), which confirms the syntax.
+  //
+  // ── Wired-memory budget (Gemma 4 26B-A4B + mlx-vlm + TurboQuant 3-bit KV)
+  //
+  // Measured on M4 Pro / 24 GB (2026-04-10, see
+  // tests/skill-bench/RECOMMENDATION-2026-04-10.md):
+  //
+  //   weights (4-bit):                      ~15.0 GB
+  //   peak RAM at 21k-token prompt:         ~18.7 GB   (observed)
+  //   iogpu.wired_limit_mb effective cap:   ~20-22 GB  (default on 24 GB)
+  //   hard OOM floor observed on Qwen3-30B: ~22k tokens at fp16 KV
+  //
+  // TurboQuant 3-bit KV costs ~60-120 KB per token on Gemma 4, so every
+  // extra 1k prompt tokens adds ~0.1 GB wired. From 18.7 GB at 21k we can
+  // reasonably grow to ~30-32k tokens before we run into the wired cap,
+  // leaving ~4 GB margin for workspace bootstrap, user turn, and the
+  // decode buffer. That is our working budget: ~9-11k additional tokens
+  // above today's runtime-only baseline.
+  //
+  // ── What the four groups actually cost
+  //
+  // During the migration the gateway prompt was observed at ~55k tokens
+  // with all 4 groups allowed — but 30k+ of that was accumulated session
+  // history from a 565 KB sessions/<id>.jsonl file (the dogfood install
+  // had been running for a day with no compaction). That bug is now fixed
+  // by agents.defaults.compaction (maxHistoryShare: 0.3, keepRecentTokens:
+  // 4000) above.
+  //
+  // Post-fix estimate for raw tool-definition JSON (name + description +
+  // JSON schema per tool, ~300-600 tokens each):
+  //
+  //   group:runtime  (3 tools)  ~1.0-1.8k tokens
+  //   group:fs       (4 tools)  ~1.2-2.4k tokens
+  //   group:sessions (~5 tools) ~1.5-3.0k tokens
+  //   group:web      (3 tools)  ~1.0-1.8k tokens
+  //   ───────────────────────────────────────
+  //   full set:                 ~4.7-9.0k tokens
+  //
+  // All four groups fit comfortably inside the 9-11k budget. The real
+  // risk isn't tool-def inlining — it's unbounded *tool output* (a
+  // web_fetch dumping a 30 KB HTML page into the conversation) and
+  // session history drift. Both are handled elsewhere (compaction +
+  // response size limits on fetches), not by trimming the allow list.
+  //
+  // ── Decision (2026-04-10): drop sessions + x_search, keep the rest
+  //
+  // We use bare tool names for web_* so we can exclude x_search (Twitter
+  // search, no credentials configured, no skill that uses it — pure
+  // dead weight). group:sessions is dropped because this is a
+  // single-agent solo deploy: there's nothing meaningful to list or
+  // query across sessions, and the ~5 tools cost 1.5-3k tokens for no
+  // user-visible capability. If the specialist-nodes roadmap item ships
+  // we'll revisit and add sessions_send specifically for delegation.
+  //
+  // Capability restored vs the group:runtime-only status quo:
+  //   - fs_read  → research skill reads skill files; email-prioritize
+  //                reads ~/.opendeclawed/inbox/new/*.eml
+  //   - fs_write/edit/apply_patch → post-blog drafts, config edits,
+  //                rss-summarize writes its narrative output
+  //   - web_search → news-digest, research skill, check-advisories
+  //                  (routed to local SearXNG via the MCP bridge below,
+  //                  but the agent-facing tool name is web_search)
+  //   - web_fetch → research skill fetches article bodies
+  //
+  // Capability knowingly given up:
+  //   - x_search (no Twitter API key, no skill uses it)
+  //   - sessions_* (single-agent deploy, no cross-session workflow)
+  //   - browser / canvas / skill_install (explicitly denied, unchanged)
+  //
+  // If future instrumentation shows a gateway prompt above ~28k tokens
+  // in normal operation, first drop group:fs write tools (enumerate
+  // `read` only) — that saves ~1-2k and keeps the research skill alive.
   "tools": {
     "profile": "minimal",
     "allow": [
       "group:runtime",
       "group:fs",
-      "group:sessions",
-      "group:web"
+      "web_search",
+      "web_fetch"
     ],
     "deny": [
       "browser",

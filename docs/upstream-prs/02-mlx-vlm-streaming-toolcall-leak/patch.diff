@@ -1,0 +1,40 @@
+diff --git a/mlx_vlm/server.py b/mlx_vlm/server.py
+--- a/mlx_vlm/server.py
++++ b/mlx_vlm/server.py
+@@ -1131,6 +1131,19 @@ async def stream_generator():
+
+                     output_text = ""
+                     request_id = f"chatcmpl-{uuid.uuid4()}"
++                    # Once the active tool parser's `tool_call_start` marker
++                    # appears in the accumulated output, stop forwarding
++                    # `delta.content` chunks to the client. The terminal
++                    # chunk still emits parsed `tool_calls` via
++                    # `process_tool_calls(...)` below, matching the
++                    # non-streaming path.
++                    tc_start = (
++                        tool_module.tool_call_start
++                        if tool_parser_type is not None
++                        and hasattr(tool_module, "tool_call_start")
++                        else None
++                    )
++                    suppress_content = False
+                     for chunk in token_iterator:
+                         if chunk is None or not hasattr(chunk, "text"):
+                             print("Warning: Received unexpected chunk format:", chunk)
+@@ -1147,6 +1160,14 @@ async def stream_generator():
+                             "generation_tps": chunk.generation_tps,
+                             "peak_memory": chunk.peak_memory,
+                         }
+
++                        # Once the tool-call start marker has appeared in
++                        # the accumulated output, stop yielding content
++                        # deltas — the parsed tool_calls will be emitted
++                        # in the terminal SSE chunk below.
++                        if tc_start and tc_start in output_text:
++                            suppress_content = True
++                        if suppress_content:
++                            continue
++
+                         choices = [
+                             ChatStreamChoice(
+                                 delta=ChatMessage(role="assistant", content=chunk.text)

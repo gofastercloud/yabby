@@ -173,17 +173,29 @@ if ! command -v mlx_vlm.server &>/dev/null; then
   die "mlx_vlm.server not on PATH. Run: uv tool install mlx-vlm==0.9.0"
 fi
 
-if ! curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
-  info "mlx-vlm.server not running — starting with ${MLX_MODEL_ID}..."
-  nohup mlx_vlm.server \
-    --model "$MLX_MODEL_ID" \
-    --host "$MLX_HOST" --port "$MLX_PORT" \
-    --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
-    >> "$MLX_LOG" 2>&1 &
-  disown
-  info "mlx-vlm.server pid=$! (log: $MLX_LOG)"
-else
+if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
   ok "mlx-vlm.server already running"
+else
+  # Prefer the launchd-managed service (com.opendeclawed.mlx-vlm), installed
+  # by scripts/install-launchd.sh. That gives us KeepAlive crash recovery and
+  # a daily kickstart at 04:00. Fall back to a direct nohup launch only if
+  # the user hasn't run install-launchd.sh yet (e.g. first wizard run before
+  # the launchd agents are installed).
+  if launchctl list 2>/dev/null | grep -q com.opendeclawed.mlx-vlm; then
+    info "mlx-vlm.server not running — kickstarting launchd service..."
+    launchctl kickstart "gui/$(id -u)/com.opendeclawed.mlx-vlm" 2>/dev/null \
+      || warn "launchctl kickstart failed — check ${MLX_LOG}"
+  else
+    warn "com.opendeclawed.mlx-vlm launchd service not installed yet."
+    warn "Falling back to one-shot nohup launch — run scripts/install-launchd.sh to supervise."
+    nohup mlx_vlm.server \
+      --model "$MLX_MODEL_ID" \
+      --host "$MLX_HOST" --port "$MLX_PORT" \
+      --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+      >> "$MLX_LOG" 2>&1 &
+    disown
+    info "mlx-vlm.server pid=$! (log: $MLX_LOG)"
+  fi
 fi
 
 # ── 4. Wait for mlx-vlm health ────────────────────────────────────────────────
@@ -316,7 +328,7 @@ docker compose "${COMPOSE_ARGS[@]}" ps --format "table {{.Name}}\t{{.State}}\t{{
   docker compose "${COMPOSE_ARGS[@]}" ps
 
 printf "\n${BOLD}Service URLs:${RESET}\n"
-printf "  Ollama API      http://127.0.0.1:11434\n"
+printf "  mlx-vlm API     http://${MLX_HOST}:${MLX_PORT}/v1 (${MLX_MODEL_ID})\n"
 printf "  OpenClaw        http://127.0.0.1:18789\n"
 printf "  Dozzle (local)  http://127.0.0.1:9999\n"
 if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then
