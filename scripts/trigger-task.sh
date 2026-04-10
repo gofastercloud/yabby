@@ -42,9 +42,20 @@ if [[ -z "$TOKEN" ]]; then
   exit 1
 fi
 
-# Check gateway is up
-if ! curl -sf --max-time 5 "${GATEWAY_URL}/healthz" &>/dev/null; then
-  echo "ERROR: OpenClaw gateway not responding at ${GATEWAY_URL}" >&2
+# Check gateway is up (retry up to 3 times with 10s backoff for launchd resilience)
+GATEWAY_UP=false
+for attempt in 1 2 3; do
+  if curl -sf --max-time 5 "${GATEWAY_URL}/healthz" &>/dev/null; then
+    GATEWAY_UP=true
+    break
+  fi
+  if [[ $attempt -lt 3 ]]; then
+    echo "WARN: Gateway not responding (attempt ${attempt}/3) — retrying in 10s..." >&2
+    sleep 10
+  fi
+done
+if [[ "$GATEWAY_UP" != "true" ]]; then
+  echo "ERROR: OpenClaw gateway not responding at ${GATEWAY_URL} after 3 attempts" >&2
   exit 1
 fi
 

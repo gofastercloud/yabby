@@ -64,7 +64,10 @@ if [[ -z "$GHOST_URL" ]]; then
     GHOST_URL="$(grep '^GHOST_URL=' "$CONFIG_FILE" | cut -d'=' -f2- | tr -d '"' | head -1 || true)"
   fi
 fi
-[[ -z "$GHOST_URL" ]] && die "GHOST_URL not set. Pass --url or add GHOST_URL to ~/.opendeclawed/config"
+if [[ -z "$GHOST_URL" ]]; then
+  warn "GHOST_URL not set — skipping blog post (pass --url or add GHOST_URL to ~/.opendeclawed/config)"
+  exit 0
+fi
 GHOST_URL="${GHOST_URL%/}"  # strip trailing slash
 
 # ── Load Admin API key from ~/.opendeclawed/secrets.env ─────────────────────
@@ -74,8 +77,14 @@ PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FI
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
 set -a; source "$SECRETS_FILE"; set +a
 ADMIN_KEY="${GHOST_ADMIN_API_KEY:-}"
-[[ -z "$ADMIN_KEY" ]] && die "GHOST_ADMIN_API_KEY not set in ${SECRETS_FILE}. See script header for setup."
-[[ "$ADMIN_KEY" != *:* ]] && die "GHOST_ADMIN_API_KEY must be in format <id>:<secret>"
+if [[ -z "$ADMIN_KEY" ]]; then
+  warn "GHOST_ADMIN_API_KEY not set in ${SECRETS_FILE} — skipping blog post (set up Ghost integration first)"
+  exit 0
+fi
+if [[ "$ADMIN_KEY" != *:* ]]; then
+  warn "GHOST_ADMIN_API_KEY must be in format <id>:<secret> — skipping blog post"
+  exit 0
+fi
 
 KEY_ID="${ADMIN_KEY%%:*}"
 KEY_SECRET="${ADMIN_KEY##*:}"
