@@ -33,6 +33,26 @@ die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
+# ── Concurrency guard ─────────────────────────────────────────────────────────
+# mkdir-based lock: portable (macOS ships no flock(1)), atomic, self-cleaning
+# via trap. Prevents launchd from double-firing this job when a heavy triage
+# run exceeds the 15-minute interval (both instances would otherwise race on
+# mv to cur/ and double-alert on Telegram).
+mkdir -p "${HOME}/.opendeclawed"
+LOCK_DIR="${HOME}/.opendeclawed/email-prioritize.lock.d"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
+    printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" || { printf "[INFO]  Another run in progress — exiting\n"; exit 0; }
+  else
+    printf "[INFO]  Another run in progress — exiting\n"
+    exit 0
+  fi
+fi
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
+
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOG_DIR="${HOME}/Library/Logs/opendeclawed"
 LOG_FILE="${LOG_DIR}/email-prioritize.log"
@@ -84,8 +104,8 @@ info "Found ${COUNT} new message(s)"
 # to keep the prompt reasonable.
 DIGEST_JSON="$(mktemp /tmp/email-prio-digest.XXXXXX.json)"
 PROCESSED_LIST="$(mktemp /tmp/email-prio-processed.XXXXXX.txt)"
-cleanup() { rm -f "$DIGEST_JSON" "$PROCESSED_LIST"; }
-trap cleanup EXIT
+cleanup() { rm -f "$DIGEST_JSON" "$PROCESSED_LIST"; rm -rf "$LOCK_DIR"; }
+trap cleanup EXIT INT TERM
 
 NEW_DIR="$NEW_DIR" DIGEST_OUT="$DIGEST_JSON" PROCESSED_OUT="$PROCESSED_LIST" \
 python3 <<'PYEOF'
@@ -206,7 +226,7 @@ fi
 
 # ── Build the agent prompt ──────────────────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/email-prio-prompt.XXXXXX.txt)"
-trap 'rm -f "$DIGEST_JSON" "$PROCESSED_LIST" "$PROMPT_FILE"' EXIT
+trap 'rm -f "$DIGEST_JSON" "$PROCESSED_LIST" "$PROMPT_FILE"; rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 {
   cat <<'PROMPT_EOF'

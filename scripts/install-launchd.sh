@@ -78,6 +78,14 @@ write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"
         <string>3</string>
         <string>--kv-quant-scheme</string>
         <string>turboquant</string>
+        <!-- --prefill-step-size 4096: default 512 is tuned for high-res
+             multimodal inputs; for our text-only 21k-token system prompt
+             it's dramatically undersized. Benchmarked ~1.5x prefill
+             speedup on similar hardware (lmstudio-js issue #507). Higher
+             values (8192+) risk peak-memory spikes during prefill on
+             24 GB boxes — 4096 is the conservative step. -->
+        <string>--prefill-step-size</string>
+        <string>4096</string>
     </array>
 
     <!-- Start immediately when loaded -->
@@ -459,6 +467,10 @@ write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
+        <string>advisory-check</string>
+        <string>--</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
         <string>${OPENDECLAWED_DIR}/scripts/check-advisories.sh</string>
     </array>
     <key>StartInterval</key>
@@ -479,235 +491,16 @@ write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"
 </dict>
 </plist>"
 
-# ── 8. com.opendeclawed.news-digest ──────────────────────────────────────────
-# Fetches digest-tier feeds and posts synthesis task to OpenClaw at 10:00 daily.
-write_plist "com.opendeclawed.news-digest" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.news-digest</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/news-digest.sh</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>10</integer>
-        <key>Minute</key>
-        <integer>0</integer>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/news-digest.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/news-digest.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
-# ── 9. com.opendeclawed.blog-post ────────────────────────────────────────────
-# Daily automated blog post at 10:30. Runs after news-digest has refreshed the
-# feed cache (10:00), so the agent has fresh context to draw on.
-# Only runs if GHOST_ADMIN_API_KEY is in Keychain (skips silently otherwise).
-write_plist "com.opendeclawed.blog-post" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.blog-post</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
-        <string>Write and publish a blog post based on today's security news. Use the feed cache at ~/.opendeclawed/feed-cache/ for context and supplement with web research. Target: 800-1200 words, technical security audience. After writing, publish to the Ghost blog using the post-blog skill. Confirm via Telegram when published.</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>10</integer>
-        <key>Minute</key>
-        <integer>30</integer>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/blog-post.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/blog-post.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>${LAUNCHD_PATH}</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
-# ── 7. com.opendeclawed.calendar-summary ─────────────────────────────────────
-# Posts calendar summary task at 07:55 local time daily.
-# Uses agent-exec.sh (not trigger-task.sh) because OpenClaw 2026.4.x removed
-# the /api/sessions HTTP endpoint trigger-task.sh targets. agent-exec.sh
-# shells into the gateway container and runs `openclaw agent` directly.
-write_plist "com.opendeclawed.calendar-summary" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.calendar-summary</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
-        <string>--channel</string>
-        <string>telegram</string>
-        <string>--deliver</string>
-        <string>Send me my calendar summary for today via Telegram. Include all events with time, location or join link if present, and any back-to-back conflicts. Flag anything starting within 2 hours. If the day is clear, say so briefly.</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>7</integer>
-        <key>Minute</key>
-        <integer>55</integer>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/calendar-summary.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/calendar-summary.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
-# ── 7b. com.opendeclawed.email-prioritize ────────────────────────────────────
-# Triage any new messages that resend-inbound-poll dropped into the maildir.
-# Runs every 15 minutes between 06:00 and 22:00 local time. Moves processed
-# messages from inbox/new/ → inbox/cur/ with a Seen flag.
-write_plist "com.opendeclawed.email-prioritize" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.email-prioritize</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/email-prioritize.sh</string>
-    </array>
-    <key>StartInterval</key>
-    <integer>900</integer>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/email-prioritize.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/email-prioritize.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
-# ── 7c. com.opendeclawed.rss-summarize ───────────────────────────────────────
-# Daily 07:45 local time: LLM summary of the last 24h of advisory feeds,
-# delivered via email (not Telegram — Telegram already gets per-item alerts).
-write_plist "com.opendeclawed.rss-summarize" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.rss-summarize</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/rss-summarize.sh</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>7</integer>
-        <key>Minute</key>
-        <integer>45</integer>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/rss-summarize.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/rss-summarize.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
-# ── 10. com.opendeclawed.wiki-compile ────────────────────────────────────────
-# Weekly LLM knowledge base compilation. Calls Ollama directly (not via OpenClaw).
-# Runs Sunday 04:00 — after update (03:00), before news digest (10:00).
-# Lint pass runs automatically on the first Sunday of each month.
-write_plist "com.opendeclawed.wiki-compile" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.wiki-compile</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/wiki-compile.sh</string>
-        <string>compile</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Weekday</key>
-        <integer>0</integer>
-        <key>Hour</key>
-        <integer>4</integer>
-        <key>Minute</key>
-        <integer>0</integer>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/wiki-compile.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/wiki-compile.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>${LAUNCHD_PATH}</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <false/>
-</dict>
-</plist>"
-
+# ── 8-10 removed ─────────────────────────────────────────────────────────────
+# The news-digest, blog-post, calendar-summary, email-prioritize,
+# rss-summarize, and wiki-compile plists were deleted in the migration from
+# launchd-driven scheduled LLM turns to native OpenClaw cron. The wizard's
+# `step_register_cron_jobs` registers these as `openclaw cron add` entries
+# with `--session isolated --light-context`, which prevents the scheduled
+# turns from polluting the main agent session (the root cause of the 565 KB
+# session JSONL runaway hit during the dogfood install). See
+# `scripts/wizard.py::step_register_cron_jobs` and
+# `tests/skill-bench/RECOMMENDATION-2026-04-10.md` for details.
 
 # ── 11. com.opendeclawed.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
@@ -756,14 +549,19 @@ printf "  com.opendeclawed.backup           — restic backup every hour\n"
 printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
 printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
-printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min\n"
-printf "  com.opendeclawed.calendar-summary — calendar digest at 07:55 daily\n"
-printf "  com.opendeclawed.news-digest      — news digest at 10:00 daily\n"
-printf "  com.opendeclawed.blog-post        — automated blog post at 10:30 daily\n"
-printf "  com.opendeclawed.email-prioritize — LLM inbox triage every 15 min\n"
-printf "  com.opendeclawed.rss-summarize    — advisory summary email 07:45 daily\n"
-printf "  com.opendeclawed.wiki-compile     — LLM wiki compile Sun 04:00 (lint monthly)\n"
+printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min (wrapped in notify-on-failure)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
+printf "\n"
+printf "${BOLD}LLM-invoking scheduled jobs are now native OpenClaw cron:${RESET}\n"
+printf "  news-digest, blog-post, calendar-summary, email-prioritize,\n"
+printf "  rss-summarize, wiki-compile — all registered via the wizard's\n"
+printf "  step_register_cron_jobs step and visible via:\n"
+printf "      docker exec opendeclawed-openclaw-gateway-1 node dist/index.js cron list\n"
+printf "\n"
+printf "${BOLD}Optional: system-level VRAM cap${RESET}\n"
+printf "  launchd/com.opendeclawed.iogpu-cap.plist.template — raise\n"
+printf "  iogpu.wired_limit_mb to 20 GB. NOT installed automatically\n"
+printf "  (system-level, requires sudo). See plist header for install steps.\n"
 printf "\n${BOLD}Logs:${RESET} %s\n" "$LOG_DIR"
 printf "\n${BOLD}To check status:${RESET}\n"
 printf "  launchctl list | grep opendeclawed\n"

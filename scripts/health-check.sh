@@ -46,7 +46,10 @@ fi
 # For Telegram DMs chat_id == user_id; accept either name so old installs keep working.
 TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 # Health check is tolerant of missing secrets — it just skips those checks.
-# RESTIC_PASSWORD exported by `set -a` above if present.
+# RESTIC_PASSWORD exported by `set -a` above if present. Default to empty so
+# the `[[ -n "$RESTIC_PASSWORD" ]]` guard in section 9 does not trip `set -u`
+# on installs that don't have a restic repo yet.
+: "${RESTIC_PASSWORD:=}"
 
 RESTIC_REPOSITORY="${BACKUP_DEST:-$(config_get BACKUP_DEST)}"
 export RESTIC_REPOSITORY
@@ -318,6 +321,16 @@ fi
 
 # ── Alert on failure ─────────────────────────────────────────────────────────
 if [[ $EXIT_CODE -ne 0 ]]; then
+  # Default every optional alerting var to empty so `set -u` doesn't abort
+  # the script before we reach the Telegram fallback. SLACK_WEBHOOK is never
+  # written to secrets.env by the wizard, so under `set -euo pipefail` the
+  # first `[[ -n "$SLACK_WEBHOOK" ]]` below would kill the script and every
+  # real health failure would be silent. Keep fail-fast for the main checks
+  # above; relax only inside this alert block.
+  : "${SLACK_WEBHOOK:=}"
+  : "${TELEGRAM_BOT_TOKEN:=}"
+  : "${TELEGRAM_CHAT_ID:=}"
+
   ALERT_MSG="[OpenDeclawed] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): $(IFS='; '; echo "${FAILURES[*]}")"
 
   if [[ -n "$SLACK_WEBHOOK" ]]; then

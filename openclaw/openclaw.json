@@ -94,7 +94,17 @@
       "workspace": "/home/node/.openclaw/workspace",
       "heartbeat": {
         "every": "30m",
-        "target": "last"
+        "target": "last",
+        // lightContext: only inject HEARTBEAT.md, skip SOUL/AGENTS/TOOLS
+        // bootstrap files. isolatedSession: fresh session each run, no
+        // conversation history replay. Without these, every 30-minute
+        // heartbeat re-prefills ~20k tokens of workspace bootstrap on
+        // top of the normal agent prompt. With them, heartbeat prefill
+        // drops to ~1-2k tokens. Schema:
+        // agents.defaults.heartbeat.{lightContext, isolatedSession} —
+        // verified via `node dist/index.js config schema` on 2026-04-10.
+        "lightContext": true,
+        "isolatedSession": true
       },
       // idleTimeoutSeconds=0 disables the LLM idle timeout. We need this
       // because mlx-vlm prefill on a ~20k token system prompt takes 30-50s
@@ -109,13 +119,33 @@
       // Compaction keeps session history from unbounded growth. Without
       // this, the agent's JSONL session file (under agents/<id>/sessions/)
       // grows with every turn and eventually inflates the gateway's
-      // outgoing prompt past the model's context ceiling. Cap history at
-      // 30% of context with the most recent 4k tokens always preserved
-      // verbatim.
+      // outgoing prompt past the model's context ceiling.
+      //
+      // IMPORTANT: OpenClaw enforces a default reserveTokensFloor=20000
+      // in the Pi compaction paths. Any reserveTokens < 20000 is silently
+      // bumped to the floor, so our prior "reserveTokens: 8000" was a lie
+      // at runtime. We want tighter compaction than the default, so we
+      // raise reserveTokens to 12000 AND explicitly set reserveTokensFloor=0
+      // to disable the floor guard and take responsibility for the value.
+      //
+      // Schema: agents.defaults.compaction with properties
+      // {mode, provider, reserveTokens, keepRecentTokens, reserveTokensFloor,
+      //  maxHistoryShare, memoryFlush, notifyUser, identifierPolicy, ...}
+      // verified via `node dist/index.js config schema` on 2026-04-10.
+      // maxHistoryShare IS a real field (range 0.1-0.9) — it caps the
+      // fraction of total context budget allowed for retained history
+      // after compaction.
       "compaction": {
-        "maxHistoryShare": 0.3,
+        "reserveTokens": 12000,
+        "reserveTokensFloor": 0,
         "keepRecentTokens": 4000,
-        "reserveTokens": 8000
+        "maxHistoryShare": 0.3,
+        "notifyUser": false,
+        "identifierPolicy": "strict",
+        "memoryFlush": {
+          "enabled": true,
+          "softThresholdTokens": 4000
+        }
       },
       // Workspace bootstrap budget. The earlier 4000/12000 cap was set
       // when the only concern was prefill latency on a memory-pressured
@@ -248,13 +278,48 @@
     // reach, which is appropriate for a deny-by-default deployment.
     "exec": {
       "host": "gateway",
-      // "full" lets the agent run any command — appropriate inside the
-      // gateway container which is already isolated, has no internet
-      // outside the egress firewall, and only mounts the project + config
-      // dirs. Tighten to "allowlist" once we have the wizard generating
-      // a curated list of safe commands.
+      // security: "full" is a documented enum value ("deny"|"allowlist"|
+      // "full") in the tools.exec schema — verified via
+      // `node dist/index.js config schema` on 2026-04-10. (Note: it does
+      // NOT appear in `sandbox explain` output because sandbox and
+      // tools.exec are independent subsystems — sandbox governs the
+      // process isolation, tools.exec governs the gateway-host exec
+      // posture.) "full" lets the agent run any command, which is
+      // appropriate inside the gateway container: it's already isolated,
+      // has no internet outside the egress firewall, and only mounts the
+      // project + config dirs. Tighten to "allowlist" once the wizard
+      // generates a curated list of safe commands.
       "security": "full",
       "ask": "off"
+    },
+    // Native web_search provider: use the bundled SearXNG plugin rather
+    // than the API-keyed Tavily/Brave/Exa path. Plugin-level config lives
+    // under `plugins.entries.searxng` at the top level. Replaces the old
+    // mcp-searxng sidecar which wrapped SearXNG over MCP/SSE.
+    "web": {
+      "search": {
+        "provider": "searxng"
+      }
+    }
+  },
+
+  // ── Plugins ──────────────────────────────────────────────────────────────
+  // The stock `searxng` plugin ships disabled. Enable it explicitly and
+  // point it at our in-cluster SearXNG (reachable from the gateway via
+  // the openclaw-internal network). This replaces the old mcp-searxng
+  // sidecar which wrapped SearXNG over MCP/SSE.
+  "plugins": {
+    "entries": {
+      "searxng": {
+        "enabled": true,
+        "config": {
+          "webSearch": {
+            "baseUrl": "http://172.27.0.30:8080",
+            "categories": "general,news",
+            "language": "en"
+          }
+        }
+      }
     }
   },
 
@@ -317,15 +382,30 @@
   },
 
   // ── MCP servers ──────────────────────────────────────────────────────────
-  // OpenClaw 2026.4's built-in web_search expects API-keyed providers
-  // (Tavily/Brave/Exa). To use our local SearXNG instead, we run an MCP HTTP
-  // sidecar (mcp-searxng) on the openclaw-internal network and register it
-  // here. The agent picks up the search tool via MCP discovery.
-  "mcp": {
-    "servers": {
-      "searxng": {
-        "url": "http://172.27.0.40:3000/sse"
-      }
+  // ── Session store maintenance ───────────────────────────────────────────
+  // Root fix for session JSONL store runaway (previously observed at ~565 KB
+  // and growing unbounded in the dogfood install). Without maintenance the
+  // session store never prunes old entries, never rotates, and never
+  // enforces a disk budget. Schema: top-level `session.maintenance` with
+  // {mode, pruneAfter, maxEntries, rotateBytes, maxDiskBytes,
+  //  resetArchiveRetention} — verified via config schema on 2026-04-10.
+  "session": {
+    "maintenance": {
+      "mode": "enforce",
+      "pruneAfter": "14d",
+      "maxEntries": 200,
+      "rotateBytes": "5mb",
+      "maxDiskBytes": "500mb",
+      "resetArchiveRetention": "7d"
     }
+  },
+
+  // ── MCP servers ──────────────────────────────────────────────────────────
+  // No MCP sidecars currently. Web search is served by the native SearXNG
+  // plugin above (plugins.entries.searxng + tools.web.search.provider);
+  // calendar/email use native skills. Reserved for future external MCP
+  // tools we want to pull in.
+  "mcp": {
+    "servers": {}
   }
 }

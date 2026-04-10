@@ -344,11 +344,43 @@ def remote_upload(local: Path, remote_path: str, *, delete: bool = False) -> Non
     subprocess.run(cmd, check=True)
 
 
+_REMOTE_HOME: str | None = None
+
+
+def _remote_home() -> str:
+    """Resolve remote $HOME once per wizard session.
+
+    Needed because shlex.quote() wraps paths in single quotes, which
+    suppresses bash tilde expansion. Any remote path starting with '~'
+    must be resolved to an absolute path BEFORE being shlex-quoted.
+    """
+    global _REMOTE_HOME
+    if _REMOTE_HOME is None:
+        home = remote_output('printf %s "$HOME"').strip()
+        if not home:
+            raise RuntimeError(
+                "Could not resolve remote $HOME via ssh — refusing to write "
+                "files to ambiguous paths."
+            )
+        _REMOTE_HOME = home
+    return _REMOTE_HOME
+
+
+def _resolve_remote_path(path: str) -> str:
+    """Expand leading ~ on the remote side so shlex.quote doesn't mask it."""
+    if path == "~":
+        return _remote_home()
+    if path.startswith("~/"):
+        return f"{_remote_home()}/{path[2:]}"
+    return path
+
+
 def remote_write_file(remote_path: str, content: str, sudo: bool = False) -> None:
     """Write content to a file on Mini. Use sudo=True for privileged paths."""
     import base64
+    resolved = _resolve_remote_path(remote_path)
     b64 = base64.b64encode(content.encode()).decode()
-    tee = f"sudo tee {shlex.quote(remote_path)} > /dev/null" if sudo else f"tee {shlex.quote(remote_path)} > /dev/null"
+    tee = f"sudo tee {shlex.quote(resolved)} > /dev/null" if sudo else f"tee {shlex.quote(resolved)} > /dev/null"
     remote_run(f"echo {shlex.quote(b64)} | base64 -d | {tee}", check=True)
 
 
@@ -831,19 +863,32 @@ def read_config(key: str) -> str:
 
 
 def append_env(key: str, value: str) -> None:
-    """Append KEY=VALUE to ~/.opendeclawed/.env (creating it if needed)."""
+    """Append KEY=VALUE to ~/.opendeclawed/.env (creating it if needed).
+
+    Expands leading ~ and $HOME / $VAR references in the value before
+    writing, because docker-compose's env-file parser does not do shell
+    expansion — a literal "$HOME/opendeclawed" would land in the file
+    and break downstream consumers. Values containing whitespace, #, or
+    quote characters are double-quoted (with backslash escaping) so
+    .env parsers can reconstruct them correctly.
+    """
+    expanded = os.path.expanduser(os.path.expandvars(str(value)))
+    if any(c in expanded for c in ' \t#"\'\\\n'):
+        escaped = expanded.replace("\\", "\\\\").replace('"', '\\"')
+        expanded = f'"{escaped}"'
+
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     lines = []
     found = False
     if ENV_FILE.exists():
         for line in ENV_FILE.read_text().splitlines():
             if line.startswith(f"{key}="):
-                lines.append(f"{key}={value}")
+                lines.append(f"{key}={expanded}")
                 found = True
             else:
                 lines.append(line)
     if not found:
-        lines.append(f"{key}={value}")
+        lines.append(f"{key}={expanded}")
     ENV_FILE.write_text("\n".join(lines) + "\n")
 
 
@@ -1073,12 +1118,18 @@ def step_mlx_model(state: dict) -> None:
     }
     remote_run("mkdir -p ~/.opendeclawed/agents/assistant/agent", check=True)
     auth_profile_path = "~/.opendeclawed/agents/assistant/agent/auth-profiles.json"
+    # remote_write_file resolves ~ internally via _resolve_remote_path, so the
+    # path is safe to pass as-is. The follow-up chmod must ALSO resolve ~
+    # because bash's `chmod 600 '~/...'` does NOT expand a single-quoted
+    # tilde, and on a bare `chmod 600 ~/...` (no quoting) the tilde expands
+    # but shell metacharacters in the path would be unsafe. Using
+    # shlex.quote(_resolve_remote_path(...)) gets both safety and correctness.
     remote_write_file(
         auth_profile_path,
         json.dumps(auth_profile, indent=2),
     )
     # Lock down perms — it has a dummy key but set 0600 anyway for hygiene.
-    remote_run(f"chmod 600 {auth_profile_path}")
+    remote_run(f"chmod 600 {shlex.quote(_resolve_remote_path(auth_profile_path))}")
     console.print(f"[green]auth-profiles.json written to Mini:{auth_profile_path}[/green]")
 
     mark_complete(state, 3)
@@ -2547,6 +2598,155 @@ def step_blog_setup(state: dict) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Native OpenClaw cron registration
+# ---------------------------------------------------------------------------
+#
+# Replaces the old launchd+agent-exec.sh pattern for LLM-invoking scheduled
+# jobs. Each job runs in an isolated session (`--session isolated
+# --light-context`) so the main heartbeat session no longer accumulates
+# scheduled-turn history — that was the root cause of the 565 KB session
+# JSONL file we hit in the dogfood install.
+#
+# The `docker exec ... node dist/index.js cron add` command runs on the Mini,
+# reaches the gateway container's CLI, and writes to ~/.openclaw/cron/jobs.json
+# inside the container (persisted via the openclaw-data volume). All jobs
+# deliver their summary back to Telegram via the announce path.
+
+OPENCLAW_CONTAINER = "opendeclawed-openclaw-gateway-1"
+
+CRON_JOBS: list[dict[str, str]] = [
+    {
+        "name": "News digest",
+        "schedule": "0 10 * * *",
+        "message": "Run the news-digest workflow: fetch today's security RSS feeds, summarise the top stories, and deliver a concise Telegram summary.",
+    },
+    {
+        "name": "Blog post",
+        "schedule": "30 10 * * *",
+        "message": "Write and publish a blog post based on today's security news via the post-blog skill. Target 800-1200 words. Draft-only unless the user has explicitly approved auto-publishing.",
+    },
+    {
+        "name": "Email prioritize",
+        "schedule": "*/15 * * * *",
+        "message": "Scan ~/.opendeclawed/inbox/new/ for unread email and classify each by urgency. Send a Telegram summary. Move processed messages to cur/ with a Seen flag.",
+    },
+    {
+        "name": "RSS summarize",
+        "schedule": "45 7 * * *",
+        "message": "Generate an LLM narrative summary of the last 24h of advisory RSS feeds and email it via the send-email skill.",
+    },
+    {
+        "name": "Calendar summary",
+        "schedule": "55 7 * * *",
+        "message": "Read today's and tomorrow's calendar events from Radicale via the calendar skill and send a Telegram summary. Flag back-to-back conflicts and anything starting within 2 hours.",
+    },
+    {
+        "name": "Wiki compile",
+        "schedule": "0 4 * * 0",
+        "message": "Compile the wiki knowledge base from the last week of notes, advisories, and digests. Save the result to the workspace wiki.",
+    },
+]
+
+
+def _register_cron(
+    name: str,
+    schedule: str,
+    message: str,
+    tools: str = "exec,read,write,edit,web_search,web_fetch",
+) -> int:
+    """Register an isolated-session cron job via the openclaw gateway CLI.
+
+    Runs on the Mini. Sources secrets.env first so TELEGRAM_USER_ID and TZ
+    are available for the --tz / --to flags. Returns the remote exit code.
+    """
+    inner = (
+        f"node dist/index.js cron add "
+        f"--name {shlex.quote(name)} "
+        f"--cron {shlex.quote(schedule)} "
+        f'--tz "${{TZ:-UTC}}" '
+        f"--session isolated "
+        f"--light-context "
+        f"--tools {shlex.quote(tools)} "
+        f"--message {shlex.quote(message)} "
+        f"--announce --channel telegram "
+        f'--to "user:${{TELEGRAM_USER_ID}}"'
+    )
+    remote_cmd = (
+        f"set -a && source ~/.opendeclawed/secrets.env && set +a && "
+        f"docker exec -e TZ -e TELEGRAM_USER_ID {OPENCLAW_CONTAINER} "
+        f"sh -lc {shlex.quote(inner)}"
+    )
+    return remote_run(remote_cmd).returncode
+
+
+def step_register_cron_jobs(state: dict) -> None:
+    """Step 21: Register native OpenClaw cron jobs (LLM scheduled tasks).
+
+    Replaces the legacy launchd plists that called agent-exec.sh. Uses
+    `openclaw cron add --session isolated --light-context` so each run is
+    its own session and doesn't bloat the main heartbeat session.
+    """
+    console.rule("[bold]Step 21: Register OpenClaw Cron Jobs[/bold]")
+
+    # Quick sanity: gateway must be running for `docker exec` to work.
+    rc = remote_run(
+        f"docker inspect -f '{{{{.State.Running}}}}' {OPENCLAW_CONTAINER} 2>/dev/null | "
+        f"grep -q true"
+    ).returncode
+    if rc != 0:
+        console.print(
+            f"[yellow]Gateway container ({OPENCLAW_CONTAINER}) is not running — "
+            f"skipping cron registration. Re-run the wizard after `scripts/start.sh`.[/yellow]"
+        )
+        return
+
+    # Re-running this step creates duplicate jobs because cron add doesn't
+    # dedupe by name. Best-effort cleanup: parse `cron list --json` with the
+    # gateway's own node runtime and remove any prior jobs whose names match
+    # ours. Failures here are non-fatal — `cron add` below will still proceed
+    # and the user can remove duplicates manually via `openclaw cron list`.
+    console.print("[cyan]Clearing any previously registered OpenDeclawed cron jobs...[/cyan]")
+    cleanup_js = (
+        "let d='';"
+        "process.stdin.on('data',c=>d+=c).on('end',()=>{"
+        "const names=new Set(["
+        "'News digest','Blog post','Email prioritize',"
+        "'RSS summarize','Calendar summary','Wiki compile'"
+        "]);"
+        "try{const j=JSON.parse(d);const arr=Array.isArray(j)?j:(j.jobs||[]);"
+        "arr.forEach(x=>{if(names.has(x.name))console.log(x.id);});}"
+        "catch(e){}"
+        "});"
+    )
+    cleanup_inner = (
+        f"node dist/index.js cron list --json 2>/dev/null "
+        f"| node -e {shlex.quote(cleanup_js)} "
+        f"| xargs -r -I{{}} node dist/index.js cron remove {{}} 2>/dev/null || true"
+    )
+    remote_run(
+        f"docker exec {OPENCLAW_CONTAINER} sh -lc {shlex.quote(cleanup_inner)}"
+    )
+
+    failed: list[str] = []
+    for job in CRON_JOBS:
+        console.print(f"  [cyan]Registering[/cyan] {job['name']} ({job['schedule']})")
+        rc = _register_cron(job["name"], job["schedule"], job["message"])
+        if rc != 0:
+            console.print(f"    [yellow]failed (exit {rc})[/yellow]")
+            failed.append(job["name"])
+
+    if failed:
+        console.print(
+            f"[yellow]Some cron jobs failed to register: {', '.join(failed)}. "
+            f"Check `openclaw cron list` inside the gateway container.[/yellow]"
+        )
+    else:
+        console.print("[green]All OpenClaw cron jobs registered.[/green]")
+
+    mark_complete(state, 21)
+
+
 def step_done(state: dict) -> None:
     """Step 18: Final summary."""
     console.rule("[bold]Step 18: Setup Complete[/bold]")
@@ -2624,6 +2824,7 @@ STEPS = [
     (20, "Blog Setup",               step_blog_setup),
     (16, "Backup Setup",             step_backup),
     (17, "SSH Hardening",            step_harden_ssh),
+    (21, "OpenClaw Cron Jobs",       step_register_cron_jobs),
     (18, "Done",                     step_done),
 ]
 

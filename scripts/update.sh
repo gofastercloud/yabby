@@ -4,7 +4,7 @@
 # 1. Pulls latest git (fast-forward only — never rebases or force-pushes)
 # 2. Re-pins all Docker image digests in docker-compose.yml
 # 3. Pulls updated images and does a rolling restart via docker compose up -d
-# 4. Optionally updates the Ollama model if a newer version is available
+# 4. Upgrades mlx-vlm, re-applies local patches, and kickstarts the mlx-vlm launchd service
 # 5. Runs the health check
 #
 # Run manually:  bash scripts/update.sh
@@ -22,8 +22,21 @@ die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
+# Allow override from a persistent config file (written by the setup wizard).
 CONFIG_FILE="${HOME}/.opendeclawed/config"
-[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
+
+# Read a single key=value pair from the config file. Never source the file.
+# Sourcing would allow arbitrary code execution if the agent were manipulated
+# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+config_get() {
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
+  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
+    | cut -d= -f2- | tr -d "\"'"
+}
+
+# OPENDECLAWED_DIR may be overridden by config; fall back to script-relative.
+_dir_override="$(config_get OPENDECLAWED_DIR)"
+[[ -n "$_dir_override" ]] && OPENDECLAWED_DIR="$_dir_override"
 OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
 printf "\n${BOLD}=== OpenDeclawed — Update ===${RESET}\n\n"
@@ -114,27 +127,50 @@ ok "docker compose up -d complete"
 # Brief wait for containers to settle
 sleep 5
 
-# ── 4. Ollama model update (optional) ────────────────────────────────────────
-info "Checking Ollama model..."
+# ── 4. mlx-vlm upgrade + re-apply local patches ──────────────────────────────
+# The inference backend is mlx_vlm.server installed via `uv tool install`.
+# We upgrade it in place, re-apply our two local upstream-bug patches (see
+# scripts/apply-mlx-patches.sh), and kickstart the supervised launchd job
+# so the new binary is picked up. A failure in any step only warns — the
+# main Docker stack is already up from step 3, so we don't want to fail
+# the whole update run on a backend hiccup.
+info "Upgrading mlx-vlm via uv tool..."
+if command -v uv &>/dev/null; then
+  if uv tool upgrade mlx-vlm 2>&1; then
+    ok "mlx-vlm upgraded (or already latest)"
+  else
+    warn "uv tool upgrade mlx-vlm failed — continuing with existing version"
+  fi
 
-OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
-if ! curl -sf "http://${OLLAMA_HOST}/api/version" &>/dev/null; then
-  warn "Ollama not running — skipping model update"
-else
-  # Re-create the opendeclawed model in case the Modelfile changed
-  MODELFILE="${OPENDECLAWED_DIR}/configs/Modelfile"
-  if [[ -f "$MODELFILE" ]]; then
-    # Extract the base model from Modelfile
-    BASE_MODEL=$(grep -m1 '^FROM ' "$MODELFILE" | awk '{print $2}')
-    if [[ -n "$BASE_MODEL" ]]; then
-      info "Pulling latest weights for ${BASE_MODEL}..."
-      ollama pull "$BASE_MODEL" && ok "Model weights updated" || warn "ollama pull failed — skipping"
-      info "Recreating opendeclawed composite model..."
-      ollama create opendeclawed -f "$MODELFILE" && ok "opendeclawed model updated" || warn "ollama create failed"
+  PATCH_SCRIPT="${SCRIPT_DIR}/apply-mlx-patches.sh"
+  if [[ -x "$PATCH_SCRIPT" || -f "$PATCH_SCRIPT" ]]; then
+    info "Re-applying local mlx patches..."
+    if bash "$PATCH_SCRIPT"; then
+      ok "mlx patches re-applied"
+    else
+      warn "apply-mlx-patches.sh returned non-zero — check output above"
     fi
   else
-    warn "Modelfile not found at ${MODELFILE} — skipping model update"
+    warn "apply-mlx-patches.sh not found at ${PATCH_SCRIPT} — skipping patch re-apply"
   fi
+
+  # Kickstart the supervised mlx-vlm launchd service so the new binary is
+  # picked up. If the user hasn't installed launchd agents yet (fresh
+  # install / dev box), the service won't exist — warn rather than fail.
+  MLX_LABEL="com.opendeclawed.mlx-vlm"
+  MLX_TARGET="gui/$(id -u)/${MLX_LABEL}"
+  if launchctl print "$MLX_TARGET" &>/dev/null; then
+    info "Kickstarting ${MLX_LABEL}..."
+    if launchctl kickstart -k "$MLX_TARGET" 2>&1; then
+      ok "mlx-vlm service kicked"
+    else
+      warn "launchctl kickstart ${MLX_LABEL} failed"
+    fi
+  else
+    warn "${MLX_LABEL} not loaded — run scripts/install-launchd.sh to install it"
+  fi
+else
+  warn "uv not on PATH — skipping mlx-vlm upgrade"
 fi
 
 # ── 5. Health check ───────────────────────────────────────────────────────────
