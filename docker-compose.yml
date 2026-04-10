@@ -158,7 +158,10 @@ services:
   # at install time using the templates configs/radicale-config and
   # configs/radicale-users.example.
   radicale:
-    image: tomsquest/docker-radicale:latest
+    # Pinned by digest per the project's "all images SHA256-pinned" rule.
+    # Refresh: docker pull tomsquest/docker-radicale:latest && \
+    #   docker inspect tomsquest/docker-radicale:latest --format '{{.RepoDigests}}'
+    image: tomsquest/docker-radicale@sha256:e7c9dc5ef144a95e010afdbe49b87c7a1bd4e771ffa7c2e19f35382828fd0855
     read_only: true
     security_opt:
       - no-new-privileges:true

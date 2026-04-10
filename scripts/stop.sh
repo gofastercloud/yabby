@@ -18,7 +18,14 @@ printf "\n${BOLD}=== OpenDeclawed — Stopping Stack ===${RESET}\n\n"
 info "Stopping Docker sidecar stack..."
 if docker info &>/dev/null; then
   cd "$PROJECT_DIR"
-  docker compose down
+  # Mirror start.sh: include the blog compose file if it was wired up.
+  SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+  COMPOSE_ARGS=(-f docker-compose.yml)
+  if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
+     && [[ -f "${PROJECT_DIR}/docker-compose.blog.yml" ]]; then
+    COMPOSE_ARGS+=(-f docker-compose.blog.yml)
+  fi
+  docker compose "${COMPOSE_ARGS[@]}" down
   ok "Docker stack stopped"
 else
   warn "Docker not running — skipping docker compose down"

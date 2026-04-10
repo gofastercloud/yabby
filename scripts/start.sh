@@ -67,10 +67,32 @@ if [[ -d "${OPENDECLAWED_DIR}/openclaw/skills" ]]; then
     cp -R "$skill_dir"/. "$WORKSPACE_DIR/skills/$skill_name/"
   done
 fi
-# Seed TOOLS.md template if the workspace doesn't have its own yet.
-if [[ -f "${OPENDECLAWED_DIR}/openclaw/workspace/TOOLS.md" ]] && [[ ! -f "$WORKSPACE_DIR/TOOLS.md" ]]; then
-  cp "${OPENDECLAWED_DIR}/openclaw/workspace/TOOLS.md" "$WORKSPACE_DIR/TOOLS.md"
+# Seed every workspace markdown (TOOLS.md, AGENTS.md, SOUL.md, HEARTBEAT.md, …)
+# from the repo on every start so `git pull` updates flow through. SOUL.md
+# contains ${OPENCLAW_AGENT_NAME} placeholders, so envsubst it explicitly —
+# any other ${...} tokens are left alone (envsubst with an explicit allowlist).
+if [[ -d "${OPENDECLAWED_DIR}/openclaw/workspace" ]]; then
+  for ws_file in "${OPENDECLAWED_DIR}/openclaw/workspace"/*.md; do
+    [[ -f "$ws_file" ]] || continue
+    base="$(basename "$ws_file")"
+    envsubst '${OPENCLAW_AGENT_NAME} ${OWNER_EMAIL} ${ASSISTANT_EMAIL} ${DOMAIN}' \
+      < "$ws_file" > "$WORKSPACE_DIR/$base"
+  done
 fi
+
+# Skill scripts may contain ${OWNER_EMAIL} placeholders (e.g. send-email.sh
+# pins ALLOWED_RECIPIENT at install time so the agent cannot override the
+# destination at runtime). Re-render every .sh in skills/ with envsubst,
+# allowlisted to a small set of vars so literal ${foo} tokens elsewhere
+# survive untouched.
+while IFS= read -r -d '' src; do
+  rel="${src#${OPENDECLAWED_DIR}/openclaw/skills/}"
+  dst="$WORKSPACE_DIR/skills/$rel"
+  mkdir -p "$(dirname "$dst")"
+  envsubst '${OWNER_EMAIL} ${ASSISTANT_EMAIL} ${DOMAIN} ${AGENT_NAME}' \
+    < "$src" > "$dst"
+  chmod +x "$dst"
+done < <(find "${OPENDECLAWED_DIR}/openclaw/skills" -type f -name '*.sh' -print0 2>/dev/null)
 
 # ── 1. OrbStack ───────────────────────────────────────────────────────────────
 info "Checking OrbStack..."
@@ -183,14 +205,18 @@ for i in $(seq 1 30); do
 done
 ok "Ollama API healthy"
 
-# ── 5. Ensure opendeclawed model exists ───────────────────────────────────────
-info "Checking opendeclawed model..."
-if ! ollama show opendeclawed &>/dev/null; then
-  info "Model not found — creating from Modelfile..."
-  ollama create opendeclawed -f "${OPENDECLAWED_DIR}/configs/Modelfile"
-  ok "Model created"
+# ── 5. Verify the configured Ollama model is present ─────────────────────────
+# Custom Modelfiles were dropped in v0.3.0 (commit 169dfb4) — they break
+# structured tool_calls. We use the stock model tag (e.g. gemma4:26b) directly
+# and rely on Ollama's native tool calling. Just confirm the tag is pulled.
+MODEL_TAG="${OLLAMA_MODEL_TAG:-gemma4:26b}"
+info "Checking model ${MODEL_TAG}..."
+if ! ollama show "${MODEL_TAG}" &>/dev/null; then
+  info "${MODEL_TAG} not pulled — running ollama pull..."
+  ollama pull "${MODEL_TAG}"
+  ok "${MODEL_TAG} pulled"
 else
-  ok "opendeclawed model present"
+  ok "${MODEL_TAG} present"
 fi
 
 # ── 6. Grype scan (non-blocking background) ───────────────────────────────────
@@ -223,14 +249,24 @@ mkdir -p "${HOME}/.opendeclawed/state"
 
 info "Starting Docker sidecar stack..."
 cd "$OPENDECLAWED_DIR"
-docker compose up -d
+
+# Conditionally include the blog compose file. Detect deployment by the
+# presence of GHOST_URL in secrets.env (set by the wizard's blog step).
+COMPOSE_ARGS=(-f docker-compose.yml)
+if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
+   && [[ -f "${OPENDECLAWED_DIR}/docker-compose.blog.yml" ]]; then
+  COMPOSE_ARGS+=(-f docker-compose.blog.yml)
+  info "Blog stack enabled (GHOST_URL set) — including docker-compose.blog.yml"
+fi
+
+docker compose "${COMPOSE_ARGS[@]}" up -d
 ok "docker compose up -d complete"
 
 # ── 8. Wait for all containers healthy ───────────────────────────────────────
 info "Waiting for containers to become healthy..."
 DEADLINE=$(( $(date +%s) + 120 ))
 while true; do
-  UNHEALTHY=$(docker compose ps --format json 2>/dev/null \
+  UNHEALTHY=$(docker compose "${COMPOSE_ARGS[@]}" ps --format json 2>/dev/null \
     | python3 -c "
 import sys, json
 data = sys.stdin.read().strip()
@@ -259,7 +295,7 @@ print(bad)
 
   if [[ $(date +%s) -ge $DEADLINE ]]; then
     warn "Timed out waiting for containers — check: docker compose ps"
-    docker compose ps
+    docker compose "${COMPOSE_ARGS[@]}" ps
     break
   fi
   sleep 3
@@ -285,8 +321,8 @@ fi
 TAILSCALE_IP="$(tailscale ip -4 2>/dev/null || echo 'unavailable')"
 
 printf "\n${BOLD}=== Stack Status ===${RESET}\n"
-docker compose ps --format "table {{.Name}}\t{{.State}}\t{{.Health}}\t{{.Ports}}" 2>/dev/null || \
-  docker compose ps
+docker compose "${COMPOSE_ARGS[@]}" ps --format "table {{.Name}}\t{{.State}}\t{{.Health}}\t{{.Ports}}" 2>/dev/null || \
+  docker compose "${COMPOSE_ARGS[@]}" ps
 
 printf "\n${BOLD}Service URLs:${RESET}\n"
 printf "  Ollama API      http://127.0.0.1:11434\n"

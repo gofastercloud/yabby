@@ -14,7 +14,7 @@ Host (macOS)
 ├── Tailscale (native)      — WireGuard mesh VPN, optional exit node
 ├── restic (native)         — Hourly encrypted backups to external NVMe
 │
-└── OrbStack / Docker Compose (6 containers)
+└── OrbStack / Docker Compose (7 main containers + 2 optional blog)
     ├── openclaw-gateway    — AI agent: Telegram, email triage, calendar, search
     ├── radicale            — CalDAV server (htpasswd/bcrypt, owner_only rights)
     ├── blocky              — DNS firewall: threat/ad denylists, strict allowlist
@@ -68,13 +68,14 @@ Networks:
 | `scripts/rss-summarize.sh` | Daily 07:45: LLM narrative summary of the last 24h of advisory feeds, emailed via `send-email`. Complements `check-advisories.sh`. |
 | `scripts/email-prioritize.sh` | Every 15 min: reads `~/.opendeclawed/inbox/new/`, has the agent classify unread mail by urgency, sends a Telegram summary, moves processed messages to `inbox/cur/` with a Seen flag. |
 | `scripts/test-skills.sh` | End-to-end smoke tests for the scheduled agent skills. Pass `--live-send` to exercise the LLM and real delivery paths. |
-| `docker-compose.yml` | 6-container hardened stack, SHA256-pinned images |
+| `docker-compose.yml` | 7-container hardened main stack (gateway, radicale, blocky, searxng, mcp-searxng, egress-firewall, dozzle), all images SHA256-pinned |
+| `docker-compose.blog.yml` | Optional 2-container blog stack (ghost + cloudflared) on isolated networks. Brought up by start.sh when `GHOST_URL` is in secrets.env |
 | `Brewfile` | All system dependencies |
 | `pyproject.toml` | Python deps for wizard (Rich, httpx, jinja2) + `[guard]` extra (transformers, torch, sentencepiece) |
 | `openclaw/openclaw.json` | Agent config: LLM, tools, Telegram, email, calendar |
 | `openclaw/SOUL.md` | Agent identity + prompt injection defences |
 | `openclaw/HEARTBEAT.md` | Proactive check-in schedule |
-| `configs/Modelfile` | Ollama model definition (MODEL_TAG substituted by wizard) |
+| ~~`configs/Modelfile`~~ | **REMOVED in v0.3.0.** Custom Modelfiles silently break structured `tool_calls`. The agent now uses the stock Ollama tag (`gemma4:26b`) directly via `openclaw.json` `model: "ollama/${OLLAMA_MODEL_TAG}"` |
 | `configs/blocky-config.yml` | DNS firewall rules |
 | `configs/searxng-settings.yml` | SearXNG search engine config |
 | `configs/egress-firewall.sh` | iptables per-container egress rules |

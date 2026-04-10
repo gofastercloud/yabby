@@ -16,7 +16,65 @@ where `0.MINOR.PATCH` bumps indicate:
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed — clean-rebuild backports (post-dogfood audit)
+
+- **start.sh now seeds the project's `SOUL.md`, `HEARTBEAT.md`, `AGENTS.md`,
+  and `TOOLS.md` into the workspace** on every start. Previously only
+  `TOOLS.md` (and only when missing) was copied, so the agent ran on stock
+  OpenClaw onboarding prose with the project's identity / heartbeat /
+  prompt-injection defences silently absent. `SOUL.md` and `HEARTBEAT.md`
+  also moved from `openclaw/` to `openclaw/workspace/` for consistency.
+- **start.sh re-renders skill `*.sh` files with `envsubst`** so
+  `${OWNER_EMAIL}` and friends are baked into the deployed copies. The
+  `send-email` skill's `ALLOWED_RECIPIENT` is now `${OWNER_EMAIL}` instead
+  of being hardcoded to a specific address — the security boundary is
+  preserved (still pinned at install time, no runtime override) but the
+  pin is now per-user.
+- **start.sh + stop.sh include `docker-compose.blog.yml` conditionally**
+  when `GHOST_URL` is present in `secrets.env`. Without this, every
+  stop/start cycle (including the launchd `start` plist) left Ghost and
+  cloudflared dead and the `post-blog` skill silently broken.
+- **start.sh dropped the dead "create opendeclawed model from Modelfile"
+  block.** v0.3.0 already removed the Modelfile from `openclaw.json` but
+  start.sh still wasted ~17 GB on every fresh install on a custom model
+  whose `TEMPLATE` block actively breaks tool calling. start.sh now just
+  verifies that the configured `OLLAMA_MODEL_TAG` is present.
+- **`configs/Modelfile` deleted.** Same reason. `wizard.py` step 3 lost
+  its Modelfile-rsync-and-create block; step 10 lost the redundant
+  Modelfile patching. The `MODELFILE` constant is gone.
+- **`scripts/trigger-task.sh` deleted.** It POSTs to `/api/sessions`,
+  which OpenClaw 2026.4 removed. `scripts/agent-exec.sh` is the canonical
+  dispatcher. The blog-post launchd plist (the last remaining caller) was
+  migrated to agent-exec.sh; calendar-summary was already on it.
+- **`launchd/*.plist.template` (10 files) deleted.** Dead code —
+  `scripts/install-launchd.sh` writes all 14 plists inline via the
+  `write_plist` helper. The templates had been drifting out of sync.
+- **`openclaw.json` `controlUi.allowedOrigins`** no longer hardcodes a
+  specific user's tailnet FQDN. Replaced with `${TAILSCALE_FQDN}`,
+  resolved from `tailscale status --json` in `wizard.py step_configs`
+  and persisted to `~/.opendeclawed/.env`. Violated "Generic by design"
+  and broke `controlUi` for any other user.
+- **`docker-compose.yml` `radicale` image** pinned by SHA256 digest
+  instead of `:latest`. Closes the only un-pinned image in the stack.
+- **`wizard.py step_configs` persists missing env vars** to
+  `~/.opendeclawed/.env`: `OPENDECLAWED_CONFIG_DIR`, `OLLAMA_MODEL_TAG`,
+  `OWNER_EMAIL`, `ASSISTANT_EMAIL`, `DOMAIN`, `AGENT_NAME`,
+  `TAILSCALE_FQDN`. Required by `start.sh`'s envsubst pass and by the
+  wizard's own `openclaw.json` template substitution.
+- **Docs**: README version bumped 0.2.0 → 0.3.0; README `trigger-task.sh`
+  example replaced with `agent-exec.sh`; CLAUDE.md container count
+  updated (6 → 7 main + 2 optional blog); `configs/Modelfile` and
+  `docker-compose.blog.yml` entries added/struck-through in the file map.
+
+### Known follow-ups (deferred)
+
+- `wizard.py` `remote_run()` passes shell-string arguments to ssh; most
+  call sites use `shlex.quote()` but a full audit is outstanding. Not
+  immediately exploitable (wizard inputs are tightly validated) but
+  worth a focused pass.
+- `install.sh` still uses `curl ... | sh` to install `uv` without
+  checksum verification. Replace with a pinned release tarball + sha256
+  check, or require `brew install uv` as a precondition.
 
 ## [0.3.0] — 2026-04-10
 
