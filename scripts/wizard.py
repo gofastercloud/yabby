@@ -3657,8 +3657,16 @@ def _run_non_interactive(seed_path: Path) -> None:
                       for k in SEED_FIELDS_EXTERNAL_OPTIONAL],
                     "",
                     f"[bold]Internal (will be generated if null):[/bold]",
-                    *[f"  {k}: {'provided' if SEED['internal_generated'].get(k) else 'would generate'}"
-                      for k in SEED_FIELDS_INTERNAL_GENERATED],
+                    *[
+                        f"  {k}: "
+                        + (
+                            "provided"
+                            if SEED['internal_generated'].get(k)
+                            else ("minted by Ghost on first boot" if k == "GHOST_ADMIN_API_KEY"
+                                  else "would generate")
+                        )
+                        for k in SEED_FIELDS_INTERNAL_GENERATED
+                    ],
                 ]),
                 title="Dry Run Summary",
                 border_style="yellow",
