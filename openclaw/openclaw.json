@@ -165,7 +165,11 @@
       "botToken": "${TELEGRAM_BOT_TOKEN}",
       "dmPolicy": "allowlist",
       "allowFrom": ["${TELEGRAM_USER_ID}"],
-      "groupPolicy": "disabled"
+      "groupPolicy": "disabled",
+      // Tap a thumbs-up reaction on the user's message as soon as the
+      // agent starts working on it. Gives visual feedback on slow turns.
+      "ackReaction": "👍",
+      "reactionLevel": "ack"
     }
   },
 
