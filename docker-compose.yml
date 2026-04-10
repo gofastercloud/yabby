@@ -72,10 +72,17 @@ services:
       # level (umask 077, owner-only) and by upstream OpenClaw validating
       # every write against the schema.
       - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
-      # Custom skills (SKILL.md + scripts/ subdirs per the AgentSkills spec).
-      # Mounted read-only — the agent can run the scripts but cannot rewrite
-      # the security boundaries (e.g. the hardcoded recipient in send-email).
-      - ./openclaw/skills:/home/node/.openclaw/skills:ro
+      # Skills are seeded into ~/.opendeclawed/workspace/skills/ by install.sh
+      # (from openclaw/skills/ in the repo) so they land at the highest-
+      # precedence location per OpenClaw's skill lookup order:
+      #   <workspace>/skills (highest)
+      #     → <workspace>/.agents/skills
+      #     → ~/.agents/skills
+      #     → ~/.openclaw/skills (managed/local)
+      #     → bundled
+      #     → skills.load.extraDirs (lowest)
+      # A separate bind mount at /home/node/.openclaw/skills would conflict
+      # with the config dir mount above, so we copy-on-install instead.
       # The openclaw-data named volume is no longer used — state lives
       # directly under ~/.opendeclawed/ (bind-mounted above), which means
       # it's automatically included in the restic backup job without

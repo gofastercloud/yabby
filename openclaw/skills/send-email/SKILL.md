@@ -1,6 +1,6 @@
 ---
 name: send-email
-description: "Send an email to the owner (Dave). Use when: the user explicitly asks you to email them, or when an automated workflow (research summary, news digest, advisory alert, blog notification) needs to deliver a result by email. NOT for: sending email to anyone else — the script hardcodes a single allowed recipient as a security boundary; do not try to override it."
+description: "Send a plain-text email to the owner. Use when the user says 'email me …' or a scheduled job needs to deliver a result by email. The recipient is hardcoded in the wrapper script as a security boundary; this skill cannot send to anyone else."
 metadata:
   {
     "openclaw":
