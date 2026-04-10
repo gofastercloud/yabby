@@ -62,6 +62,12 @@ Networks:
 | `scripts/restore.sh` | Interactive restic restore |
 | `scripts/detect-model.sh` | RAM → correct Ollama model tag |
 | `scripts/install-launchd.sh` | Generates + installs personalised launchd plists |
+| `scripts/agent-exec.sh` | Shell wrapper around `docker exec ... openclaw agent`. Used by every scheduled job that needs to run an LLM turn (news-digest, rss-summarize, email-prioritize, calendar-summary plist, blog-post plist). Supersedes the HTTP-API-based `trigger-task.sh` after OpenClaw 2026.4 removed `/api/sessions`. |
+| `scripts/news-digest.sh` | Daily digest-tier RSS fetch + LLM summary, delivered to Telegram. |
+| `scripts/check-advisories.sh` | Every 30 min: advisory-tier RSS poll + raw per-item Telegram alerts (no LLM). |
+| `scripts/rss-summarize.sh` | Daily 07:45: LLM narrative summary of the last 24h of advisory feeds, emailed via `send-email`. Complements `check-advisories.sh`. |
+| `scripts/email-prioritize.sh` | Every 15 min: reads `~/.opendeclawed/inbox/new/`, has the agent classify unread mail by urgency, sends a Telegram summary, moves processed messages to `inbox/cur/` with a Seen flag. |
+| `scripts/test-skills.sh` | End-to-end smoke tests for the scheduled agent skills. Pass `--live-send` to exercise the LLM and real delivery paths. |
 | `docker-compose.yml` | 6-container hardened stack, SHA256-pinned images |
 | `Brewfile` | All system dependencies |
 | `pyproject.toml` | Python deps for wizard (Rich, httpx, jinja2) + `[guard]` extra (transformers, torch, sentencepiece) |

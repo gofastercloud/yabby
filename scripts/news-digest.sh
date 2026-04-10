@@ -43,11 +43,14 @@ set -a; source "$SECRETS_FILE"; set +a
 OPENCLAW_API="http://127.0.0.1:18789"
 
 # ── Pre-flight: OpenClaw reachable? (retry up to 3 times with 10s backoff) ────
+# NOTE: 2026-04-10 — OpenClaw 2026.4.x removed /api/sessions. We now check
+# /healthz (which is unauthenticated and always exposed) and delegate the
+# actual turn to scripts/agent-exec.sh which shells into the gateway
+# container via `docker exec`.
 info "Checking OpenClaw API..."
 GATEWAY_UP=false
 for attempt in 1 2 3; do
-  if curl -sf --max-time 5 "${OPENCLAW_API}/api/sessions" \
-      -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" \
+  if curl -sf --max-time 5 "${OPENCLAW_API}/healthz" \
       -o /dev/null 2>/dev/null; then
     GATEWAY_UP=true
     break
@@ -442,88 +445,15 @@ else
   warn "guard.py not found — skipping injection screening"
 fi
 
-# ── POST to OpenClaw ──────────────────────────────────────────────────────────
-info "Submitting digest task to OpenClaw..."
+# ── Dispatch to OpenClaw via agent-exec ──────────────────────────────────────
+# Agent-exec shells into the gateway container and runs `openclaw agent` with
+# the prompt piped in, then delivers the reply to Telegram. It blocks until
+# the turn completes (up to 600s by default — we extend to 900s for the
+# larger digest prompt).
+info "Submitting digest task to OpenClaw (via agent-exec)..."
 
-PROMPT_TEXT="$(cat "$TMP_PROMPT")"
-
-SESSION_RESPONSE="$(curl -sf --max-time 30 \
-  -X POST "${OPENCLAW_API}/api/sessions" \
-  -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d "$(python3 -c "
-import json, sys
-task = sys.stdin.read()
-print(json.dumps({'task': task, 'channel': 'telegram'}))
-" <<< "$PROMPT_TEXT")" \
-  2>/dev/null)" || die "Failed to POST to OpenClaw sessions API"
-
-SESSION_ID="$(python3 -c "
-import json, sys
-d = json.loads(sys.argv[1])
-print(d.get('id') or d.get('session_id') or '')
-" "$SESSION_RESPONSE" 2>/dev/null || true)"
-
-if [[ -z "$SESSION_ID" ]]; then
-  warn "Could not extract session ID from response: ${SESSION_RESPONSE}"
-  die "OpenClaw API returned unexpected response"
+if ! "${SCRIPT_DIR}/agent-exec.sh" --stdin --channel telegram --deliver --timeout 900 < "$TMP_PROMPT"; then
+  die "News digest agent turn failed — see errors above"
 fi
 
-ok "Session created: ${SESSION_ID}"
-
-# ── Poll for completion ───────────────────────────────────────────────────────
-info "Waiting for OpenClaw to complete (up to 300s)..."
-
-POLL_MAX=300
-POLL_INTERVAL=5
-ELAPSED=0
-FINAL_STATUS=""
-
-while [[ $ELAPSED -lt $POLL_MAX ]]; do
-  STATUS_RESPONSE="$(curl -sf --max-time 10 \
-    "${OPENCLAW_API}/api/sessions/${SESSION_ID}" \
-    -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" \
-    2>/dev/null || true)"
-
-  if [[ -z "$STATUS_RESPONSE" ]]; then
-    warn "Poll attempt returned empty response (${ELAPSED}s elapsed) — retrying"
-    sleep "$POLL_INTERVAL"
-    ELAPSED=$(( ELAPSED + POLL_INTERVAL ))
-    continue
-  fi
-
-  FINAL_STATUS="$(python3 -c "
-import json, sys
-d = json.loads(sys.argv[1])
-print(d.get('status', 'unknown'))
-" "$STATUS_RESPONSE" 2>/dev/null || echo "unknown")"
-
-  case "$FINAL_STATUS" in
-    completed|done|success)
-      ok "Session ${SESSION_ID} completed after ${ELAPSED}s"
-      break
-      ;;
-    failed|error)
-      ERROR_MSG="$(python3 -c "
-import json, sys
-d = json.loads(sys.argv[1])
-print(d.get('error') or d.get('message') or 'no detail')
-" "$STATUS_RESPONSE" 2>/dev/null || echo "no detail")"
-      die "Session ${SESSION_ID} failed: ${ERROR_MSG}"
-      ;;
-    pending|running|in_progress|*)
-      info "  Status: ${FINAL_STATUS} (${ELAPSED}s elapsed)..."
-      sleep "$POLL_INTERVAL"
-      ELAPSED=$(( ELAPSED + POLL_INTERVAL ))
-      ;;
-  esac
-done
-
-if [[ $ELAPSED -ge $POLL_MAX ]] && [[ "$FINAL_STATUS" != "completed" ]] \
-    && [[ "$FINAL_STATUS" != "done" ]] && [[ "$FINAL_STATUS" != "success" ]]; then
-  warn "Session ${SESSION_ID} did not complete within ${POLL_MAX}s — final status: ${FINAL_STATUS}"
-  warn "The digest may still be processing. Check OpenClaw logs."
-  exit 1
-fi
-
-printf "\n${GREEN}${BOLD}News digest complete. Session ${SESSION_ID} — ${ARTICLE_COUNT} articles from ${FEED_SUCCESSES} feeds.${RESET}\n\n"
+printf "\n${GREEN}${BOLD}News digest complete. ${ARTICLE_COUNT} articles from ${FEED_SUCCESSES} feeds.${RESET}\n\n"
