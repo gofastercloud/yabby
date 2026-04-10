@@ -42,12 +42,23 @@ set -a; source "$SECRETS_FILE"; set +a
 
 OPENCLAW_API="http://127.0.0.1:18789"
 
-# ── Pre-flight: OpenClaw reachable? ───────────────────────────────────────────
+# ── Pre-flight: OpenClaw reachable? (retry up to 3 times with 10s backoff) ────
 info "Checking OpenClaw API..."
-if ! curl -sf --max-time 5 "${OPENCLAW_API}/api/sessions" \
-    -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" \
-    -o /dev/null 2>/dev/null; then
-  die "OpenClaw API unreachable at ${OPENCLAW_API} — aborting"
+GATEWAY_UP=false
+for attempt in 1 2 3; do
+  if curl -sf --max-time 5 "${OPENCLAW_API}/api/sessions" \
+      -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" \
+      -o /dev/null 2>/dev/null; then
+    GATEWAY_UP=true
+    break
+  fi
+  if [[ $attempt -lt 3 ]]; then
+    warn "OpenClaw API not responding (attempt ${attempt}/3) — retrying in 10s..."
+    sleep 10
+  fi
+done
+if [[ "$GATEWAY_UP" != "true" ]]; then
+  die "OpenClaw API unreachable at ${OPENCLAW_API} after 3 attempts — aborting"
 fi
 ok "OpenClaw API responding"
 

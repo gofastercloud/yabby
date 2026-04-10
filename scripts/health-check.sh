@@ -217,8 +217,10 @@ fi
 
 # ── 8. External backup volume ────────────────────────────────────────────────
 section "Backup Volume"
-BACKUP_VOLUME_ROOT="$(echo "$RESTIC_REPOSITORY" | cut -d'/' -f1-3)"
-if [[ "$BACKUP_VOLUME_ROOT" == /Volumes/* ]]; then
+if [[ -z "$RESTIC_REPOSITORY" ]]; then
+  warn "BACKUP_DEST not configured — skipping backup volume check"
+elif [[ "$(echo "$RESTIC_REPOSITORY" | cut -d'/' -f1-3)" == /Volumes/* ]]; then
+  BACKUP_VOLUME_ROOT="$(echo "$RESTIC_REPOSITORY" | cut -d'/' -f1-3)"
   if [[ -d "$BACKUP_VOLUME_ROOT" ]]; then
     pass "Backup volume mounted at ${BACKUP_VOLUME_ROOT}"
 

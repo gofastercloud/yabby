@@ -502,6 +502,43 @@ write_plist "com.opendeclawed.wiki-compile" "<?xml version=\"1.0\" encoding=\"UT
 </plist>"
 
 
+# ── 11. com.opendeclawed.vdirsyncer-sync ─────────────────────────────────────
+# Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
+# Config: ~/.config/vdirsyncer/config (materialised by wizard).
+write_plist "com.opendeclawed.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.vdirsyncer-sync</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>-c</string>
+        <string>vdirsyncer sync 2>&amp;1</string>
+    </array>
+
+    <!-- Every 15 minutes -->
+    <key>StartInterval</key>
+    <integer>900</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/vdirsyncer-sync.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/vdirsyncer-sync.log</string>
+</dict>
+</plist>"
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 printf "\n${BOLD}=== Installed Agents ===${RESET}\n"
 printf "  com.opendeclawed.start            — runs start.sh at login\n"
@@ -515,6 +552,7 @@ printf "  com.opendeclawed.calendar-summary — calendar digest at 07:55 daily\n
 printf "  com.opendeclawed.news-digest      — news digest at 10:00 daily\n"
 printf "  com.opendeclawed.blog-post        — automated blog post at 10:30 daily\n"
 printf "  com.opendeclawed.wiki-compile     — LLM wiki compile Sun 04:00 (lint monthly)\n"
+printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n${BOLD}Logs:${RESET} %s\n" "$LOG_DIR"
 printf "\n${BOLD}To check status:${RESET}\n"
 printf "  launchctl list | grep opendeclawed\n"
