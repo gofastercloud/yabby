@@ -601,12 +601,19 @@ def run_ok(cmd: list[str]) -> bool:
 # ---------------------------------------------------------------------------
 
 # Set by install.sh before exec'ing this script. All remote operations fail
-# fast if these are missing (checked in main()).
+# fast if these are missing (checked in main()) — unless LOCAL_MODE is set, in
+# which case every remote_* call runs as a local bash subprocess.
 MINI_FQDN   = os.environ.get("OPENDECLAWED_MINI_FQDN", "")
 MINI_USER   = os.environ.get("OPENDECLAWED_MINI_USER", "")
 SSH_KEY_PATH = os.environ.get("OPENDECLAWED_SSH_KEY",
                str(Path.home() / ".ssh" / "opendeclawed"))
 TMUX_SESSION = "opendeclawed"
+
+# Local mode: wizard runs directly on the target Mini instead of driving it
+# over SSH from an admin MacBook. Toggled via --local or when MINI_FQDN is
+# empty/"local"/"localhost". Used by the dress-rehearsal flow where we reset
+# the Mini and rebuild from a seed file without leaving the Mini itself.
+LOCAL_MODE: bool = False
 
 
 def _ssh_base() -> list[str]:
@@ -621,24 +628,41 @@ def _ssh_base() -> list[str]:
 
 
 def remote_run(cmd: str, *, check: bool = False) -> subprocess.CompletedProcess:
-    """Run a shell command on the Mini."""
+    """Run a shell command on the Mini (or locally when LOCAL_MODE is set)."""
+    if LOCAL_MODE:
+        return subprocess.run(["bash", "-c", cmd], check=check)
     return subprocess.run(_ssh_base() + [cmd], check=check)
 
 
 def remote_output(cmd: str) -> str:
-    """Run cmd on Mini, return stdout stripped."""
+    """Run cmd on Mini (or locally), return stdout stripped."""
+    if LOCAL_MODE:
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        return r.stdout.strip()
     r = subprocess.run(_ssh_base() + [cmd], capture_output=True, text=True)
     return r.stdout.strip()
 
 
 def remote_ok(cmd: str) -> bool:
-    """Return True if cmd exits 0 on Mini."""
+    """Return True if cmd exits 0 on Mini (or locally)."""
+    if LOCAL_MODE:
+        return subprocess.run(["bash", "-c", cmd], capture_output=True).returncode == 0
     return subprocess.run(_ssh_base() + [cmd], capture_output=True).returncode == 0
 
 
 def remote_upload(local: Path, remote_path: str, *, delete: bool = False) -> None:
-    """rsync local file/directory to Mini."""
+    """rsync local file/directory to Mini (or locally copy in LOCAL_MODE)."""
     src = str(local) + ("/" if local.is_dir() else "")
+    if LOCAL_MODE:
+        # Expand ~ in the "remote" path since it's actually a local path.
+        dest = os.path.expanduser(remote_path)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        cmd = ["rsync", "-az", "--checksum"]
+        if delete:
+            cmd.append("--delete")
+        cmd += [src, dest]
+        subprocess.run(cmd, check=True)
+        return
     cmd = [
         "rsync", "-az", "--checksum",
         "-e", f"ssh -i {SSH_KEY_PATH} -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
@@ -3675,15 +3699,18 @@ def _run_non_interactive(seed_path: Path) -> None:
         console.print("[yellow]--dry-run: no files written, no services started.[/yellow]")
         return
 
-    if not MINI_FQDN or not MINI_USER:
+    if not LOCAL_MODE and (not MINI_FQDN or not MINI_USER):
         console.print(
             "[red]OPENDECLAWED_MINI_FQDN and OPENDECLAWED_MINI_USER must be set "
-            "before the non-interactive path can reach the Mini.[/red]"
+            "before the non-interactive path can reach the Mini "
+            "(or pass --local to run directly on the Mini).[/red]"
         )
         sys.exit(1)
 
     if not remote_ok("true"):
-        console.print(f"[red]Cannot reach Mini at {MINI_FQDN}. Check Tailscale + SSH key.[/red]")
+        target = "locally" if LOCAL_MODE else f"Mini at {MINI_FQDN}"
+        console.print(f"[red]Cannot reach {target}. "
+                      f"{'Check bash is on PATH.' if LOCAL_MODE else 'Check Tailscale + SSH key.'}[/red]")
         sys.exit(1)
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -3770,6 +3797,14 @@ def main() -> None:
         help="Ignore any existing wizard-state.json and start fresh.",
     )
     parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Run the wizard directly on the target Mini instead of driving "
+             "it over SSH. remote_run/remote_output/remote_upload all execute "
+             "locally. Used for dress-rehearsal rebuilds on the Mini itself "
+             "and for single-machine installs where there is no admin MacBook.",
+    )
+    parser.add_argument(
         "--generate-missing",
         dest="generate_missing",
         action="store_true",
@@ -3784,6 +3819,18 @@ def main() -> None:
         help="Refuse to generate missing internal secrets — fail instead.",
     )
     args = parser.parse_args()
+
+    global LOCAL_MODE, MINI_FQDN, MINI_USER
+    if args.local or MINI_FQDN.lower() in ("local", "localhost", ""):
+        LOCAL_MODE = True
+        # Auto-populate sentinel values so downstream code that formats
+        # strings like f"{MINI_USER}@{MINI_FQDN}" still produces something
+        # readable (nothing uses it for SSH in LOCAL_MODE anyway).
+        if not MINI_FQDN or MINI_FQDN.lower() in ("local", "localhost"):
+            MINI_FQDN = "localhost"
+        if not MINI_USER:
+            import getpass
+            MINI_USER = getpass.getuser()
 
     if args.specialist:
         if not args.config:
