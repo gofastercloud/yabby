@@ -263,7 +263,13 @@ if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
   info "Blog stack enabled (GHOST_URL set) — including docker-compose.blog.yml"
 fi
 
-docker compose "${COMPOSE_ARGS[@]}" up -d
+# --remove-orphans ensures containers / networks from a previous run that
+# have since been removed from the compose file (e.g. mcp-searxng in H6) get
+# cleaned up instead of being left as dangling orphans on every restart. This
+# also resolves "container name already in use" conflicts when a prior run
+# crashed mid-create and left partial state behind — those dead containers
+# get swept out before the fresh create.
+docker compose "${COMPOSE_ARGS[@]}" up -d --remove-orphans
 ok "docker compose up -d complete"
 
 # ── 8. Wait for all containers healthy ───────────────────────────────────────
