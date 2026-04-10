@@ -18,7 +18,7 @@ Nothing here has been pushed, forked, or filed yet — these are drafts.
 | # | Directory | Upstream repo | Version | One-line |
 |---|---|---|---|---|
 | 1 | [`01-mlx-lm-gemma4-empty-match/`](01-mlx-lm-gemma4-empty-match/) | [`ml-explore/mlx-lm`](https://github.com/ml-explore/mlx-lm) | `v0.31.2` | `mlx_lm/tool_parsers/gemma4.py::parse_tool_call` raises `ValueError("No function provided.")` on empty regex match, crashing the HTTP handler. |
-| 2 | [`02-mlx-vlm-streaming-toolcall-leak/`](02-mlx-vlm-streaming-toolcall-leak/) | [`Blaizzy/mlx-vlm`](https://github.com/Blaizzy/mlx-vlm) | `0.9.0` | `mlx_vlm/server.py` streaming chat-completions path forwards raw `<\|tool_call>…<tool_call\|>` markup as content deltas *and* emits parsed `tool_calls` in the final chunk, so OpenAI-compatible clients see both. |
+| 2 | [`02-mlx-vlm-streaming-toolcall-leak/`](02-mlx-vlm-streaming-toolcall-leak/) | [`Blaizzy/mlx-vlm`](https://github.com/Blaizzy/mlx-vlm) | `0.4.4` | `mlx_vlm/server.py` streaming chat-completions path forwards raw `<\|tool_call>…<tool_call\|>` markup as content deltas *and* emits parsed `tool_calls` in the final chunk, so OpenAI-compatible clients see both. |
 
 ## Each bug directory contains
 
@@ -29,7 +29,7 @@ Nothing here has been pushed, forked, or filed yet — these are drafts.
   motivation, changes, test plan, backwards compatibility, related issues.
 - `patch.diff` — a unified diff against the respective upstream file,
   `git apply`-able. Line numbers and context are taken from the installed
-  `v0.31.2` / `0.9.0` copies under `~/.local/share/uv/tools/…`.
+  `v0.31.2` / `0.4.4` copies under `~/.local/share/uv/tools/…`.
 
 ## How to submit (per bug)
 
@@ -76,7 +76,7 @@ Same pattern for `02-mlx-vlm-streaming-toolcall-leak/` against `Blaizzy/mlx-vlm`
 ### General
 
 - **Version drift.** The patches were authored against `mlx-lm v0.31.2` and
-  `mlx-vlm 0.9.0` on 2026-04-10. Newer releases may have already fixed one or
+  `mlx-vlm 0.4.4` on 2026-04-10. Newer releases may have already fixed one or
   both bugs, or may have moved the surrounding code. `git apply --check` will
   tell you if the hunks still land — if not, port by hand.
 - **Verify the upstream repo layout.** For bug #2, confirm on the GitHub repo
@@ -118,7 +118,7 @@ Same pattern for `02-mlx-vlm-streaming-toolcall-leak/` against `Blaizzy/mlx-vlm`
   will break. We believe no serious OpenAI-compatible client does that, but
   flag this in the PR and let the maintainer weigh in.
 - **Verify the `tool_parser_type` / `tool_module` symbol names.** These are
-  local variables in the streaming handler scope in `mlx_vlm 0.9.0`; if the
+  local variables in the streaming handler scope in `mlx_vlm 0.4.4`; if the
   upstream refactors the server module they may be renamed. Grep before
   pushing.
 - **Upstream CI may not cover streaming tool-calls.** If there's no existing

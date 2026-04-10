@@ -1,6 +1,6 @@
 # Performance — inference backend and measured baselines
 
-Production inference for OpenDeclawed runs on **`mlx_vlm.server` 0.9.0** serving
+Production inference for OpenDeclawed runs on **`mlx_vlm.server` 0.4.4** serving
 **`mlx-community/gemma-4-26b-a4b-it-4bit`** (Gemma 4 26B-A4B, 4-bit weights,
 3.8B active params on each forward pass) with **TurboQuant 3-bit KV cache
 compression**. Target hardware: Apple Silicon Mac Mini, M4 Pro, 24 GB unified
@@ -210,7 +210,7 @@ policy (`maxHistoryShare: 0.3`, `keepRecentTokens: 4000`).
   the ceiling was real and roughly 1.5–2.5× away.
 - **Why `mlx-vlm` and not `mlx-lm`.** `mlx_lm.server` in v0.31.2 does **not**
   expose `--kv-bits` / `--kv-quant-scheme` as CLI flags. Its sibling
-  `mlx_vlm.server` 0.9.0 **does** — verified via `mlx_vlm.server --help`:
+  `mlx_vlm.server` 0.4.4 **does** — verified via `mlx_vlm.server --help`:
   `--kv-bits KV_BITS`, `--kv-quant-scheme {uniform,turboquant}`. Without KV
   quantisation, the fp16 KV cache at 21k+ prompt tokens OOMs Metal before
   prefill completes (see the 4.92 GB row in the KV-footprint table above).
@@ -258,7 +258,7 @@ policy (`maxHistoryShare: 0.3`, `keepRecentTokens: 4000`).
 ### 1. Install mlx-vlm from scratch
 
     uv tool install mlx-vlm               # ~200 MB of deps
-    uv tool run --from mlx-vlm python -c "import mlx_vlm; print(mlx_vlm.__version__)"  # expect 0.9.0
+    uv tool run --from mlx-vlm python -c "import mlx_vlm; print(mlx_vlm.__version__)"  # expect 0.4.4
 
 ### 2. Apply the upstream patches (idempotent)
 
@@ -335,11 +335,11 @@ Things we didn't do but could, roughly in order of effort-to-payoff:
    runtime-only because the `fs`/`sessions`/`web` groups inflate the prompt
    past our current floor. Needs a prompt-size audit first — the RECOMMENDATION
    lists this as follow-up #3.
-3. **Speculative decoding via a draft model.** Not available in mlx-vlm 0.9.0
+3. **Speculative decoding via a draft model.** Not available in mlx-vlm 0.4.4
    — `mlx_vlm.server --help` has no `--draft-model` flag. Gated on an
    upstream feature; worth watching.
 4. **Activation quantisation (`--quantize-activations` / `-qa`).** Not in
-   mlx-vlm 0.9.0 server either (`--help` lists `--kv-bits`, `--kv-group-size`,
+   mlx-vlm 0.4.4 server either (`--help` lists `--kv-group-size`, `--kv-bits`,
    `--max-kv-size`, `--prefill-step-size`, nothing activation-side). Gated
    upstream.
 5. **Revisit Qwen3-30B-A3B-Instruct-2507 when `mlx_lm.server` ships

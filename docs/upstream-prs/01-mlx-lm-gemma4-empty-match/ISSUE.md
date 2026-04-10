@@ -15,10 +15,10 @@ well as broken in practice.
 
 ## Environment
 
-- `mlx-lm` **v0.31.2** (installed via `uv tool install mlx-vlm==0.9.0`,
+- `mlx-lm` **v0.31.2** (installed via `uv tool install mlx-vlm`,
   which bundles `mlx-lm` as a dependency; the parser is also present in a
   direct `uv tool install mlx-lm==0.31.2`).
-- `mlx-vlm` 0.9.0 (for the server — same parser codepath via
+- `mlx-vlm` 0.4.4 (for the server — same parser codepath via
   `mlx_lm.tool_parsers`).
 - Python 3.13.
 - Hardware: Apple M4 Pro Mac Mini, 24 GB unified memory.
@@ -47,7 +47,7 @@ Actual: raises `ValueError: No function provided.`
 Server-level repro:
 
 ```sh
-uv tool install mlx-vlm==0.9.0
+uv tool install mlx-vlm==0.4.4
 mlx_vlm.server \
   --model mlx-community/gemma-4-26b-a4b-it-4bit \
   --host 127.0.0.1 --port 11435 \

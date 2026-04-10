@@ -17,7 +17,7 @@ streaming branch.
 
 ## Environment
 
-- `mlx-vlm` **0.9.0** (installed via `uv tool install mlx-vlm==0.9.0`).
+- `mlx-vlm` **0.4.4** (installed via `uv tool install mlx-vlm==0.4.4`).
 - `mlx-lm` bundled dependency providing `mlx_lm.tool_parsers.gemma4`.
 - Python 3.13.
 - Hardware: Apple M4 Pro Mac Mini, 24 GB unified memory.
@@ -28,7 +28,7 @@ streaming branch.
 ## Steps to reproduce
 
 ```sh
-uv tool install mlx-vlm==0.9.0
+uv tool install mlx-vlm==0.4.4
 mlx_vlm.server \
   --model mlx-community/gemma-4-26b-a4b-it-4bit \
   --host 127.0.0.1 --port 11435 \
@@ -145,7 +145,7 @@ the diff is attached to this issue's accompanying PR.
 
 Detect the tool-call start marker mid-stream and suppress further content
 deltas. Specifically, in the `stream_generator` coroutine in
-`mlx_vlm/server.py` (around L1134–L1195 in 0.9.0):
+`mlx_vlm/server.py` (around L1134–L1195 in 0.4.4):
 
 1. Before the main `for chunk in token_iterator` loop, resolve the
    tool-call start marker from the active tool parser module:
