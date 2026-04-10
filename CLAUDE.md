@@ -33,11 +33,11 @@ Networks:
 
 **Radicale for CalDAV, not Stalwart:** Stalwart's MTA/IMAP roles are gone — Resend handles inbound+outbound. Radicale provides CalDAV only, backed by plain `.ics` files on disk under `~/.opendeclawed/radicale/data/` (trivial to `restic` backup). Auth is htpasswd/bcrypt with `rights = owner_only`.
 
-**Resend for outbound AND inbound:** Most residential IPs are on Spamhaus PBL even with static IPs, so outbound goes through Resend's REST API (`POST /emails`, DKIM signed). Inbound also goes through Resend: MX on the user's domain points at Resend's ingestion endpoint, Resend parses the message, and `scripts/resend-inbound-poll.sh` polls `GET /emails/receiving` every 5 minutes via launchd. New messages are written as maildir `.eml` files to `~/.opendeclawed/inbox/new/`, which OpenClaw reads. No port 25, no self-hosted MTA, no webhooks, no public HTTPS endpoint required.
+**Resend for outbound AND inbound:** Most residential IPs are on Spamhaus PBL even with static IPs, so outbound goes through Resend's REST API (`POST /emails`, DKIM signed). Inbound also goes through Resend: MX on the user's domain points at Resend's ingestion endpoint, Resend parses the message, and `scripts/resend-inbound-poll.sh` polls `GET /emails/receiving` every 5 minutes via launchd. New messages are written as maildir `.eml` files to `~/.opendeclawed/inbox/new/`, which OpenClaw reads. No port 25, no self-hosted MTA, no webhooks, no public HTTPS endpoint required. The wizard enables receiving on the domain via `PATCH /domains/{id}` after domain verification.
 
 **Resend free tier reality check:** Free plan is 3000/month, 100/day. Both sent **and received** emails count against the same quota (confirmed in Resend's pricing FAQ, April 2026). At ~50 outbound/day, headroom on the daily cap depends entirely on inbound volume (Gmail forwarding, newsletters, etc.). If total traffic pushes past 100/day or 3000/month, first paid tier is ~$20/month. Monitor `x-resend-monthly-quota` response headers and revisit if we cross the free ceiling.
 
-**Read-only calendar via iCal URLs:** No CalDAV sync credentials for upstream providers. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Radicale. No OAuth.
+**Read-only calendar via iCal URLs:** No CalDAV sync credentials for upstream providers. iCloud/Google/M365 each expose a private iCal URL; vdirsyncer polls them into Radicale. No OAuth. The wizard materializes `~/.config/vdirsyncer/config` from collected iCal URLs and creates target calendar collections on Radicale via MKCALENDAR at install time.
 
 **Tailscale replaces Caddy:** Dozzle bound to 127.0.0.1, exposed via `tailscale serve`. No auth layer needed — Tailscale is the auth layer.
 
