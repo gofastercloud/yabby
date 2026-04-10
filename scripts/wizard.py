@@ -941,8 +941,61 @@ def detect_external_volumes() -> list[Path]:
 # Prompt helpers
 # ---------------------------------------------------------------------------
 
+def _ni_lookup(label: str) -> tuple[bool, Any]:
+    """Find a non-interactive answer for a prompt label.
+
+    Matches substrings in NI_ANSWERS against the label — first hit wins.
+    Values may be either literal strings or zero-arg callables (for lazy
+    lookups against secrets.env / state). Returns (found, value).
+    """
+    for needle, answer in NI_ANSWERS.items():
+        if needle in label:
+            if callable(answer):
+                try:
+                    return True, answer()
+                except Exception as exc:
+                    raise SeedError(
+                        f"Non-interactive lookup failed for prompt {label!r}: {exc}"
+                    ) from exc
+            return True, answer
+    return False, None
+
+
+def _ni_confirm_lookup(label: str) -> tuple[bool, bool | None]:
+    """Same as _ni_lookup but for yes/no confirmations."""
+    for needle, answer in NI_CONFIRMS.items():
+        if needle in label:
+            return True, bool(answer)
+    return False, None
+
+
 def prompt(label: str, default: str = "", password: bool = False) -> str:
-    """Prompt the user, with optional default. Never echoes passwords."""
+    """Prompt the user, with optional default. Never echoes passwords.
+
+    In non-interactive mode (NON_INTERACTIVE=True), consult NI_ANSWERS
+    first; if the label matches, return that value without touching the
+    terminal. If nothing matches and a default is provided, return the
+    default. Otherwise raise SeedError so the caller gets a loud, named
+    failure instead of blocking on stdin.
+    """
+    if NON_INTERACTIVE:
+        found, value = _ni_lookup(label)
+        if found:
+            # None / empty answers are legitimate (optional iCal fields,
+            # skip-volume-picker) — fall through to default handling so
+            # the step's own "empty means skip" logic still fires.
+            if value is None:
+                value = ""
+            if value == "" and default:
+                return default
+            return str(value)
+        if default:
+            return default
+        raise SeedError(
+            f"Non-interactive mode: no seed answer for prompt {label!r} "
+            f"and no default. Add an entry to NI_ANSWERS or set a default."
+        )
+
     if password:
         import getpass
         display = f"{label}"
@@ -955,10 +1008,22 @@ def prompt(label: str, default: str = "", password: bool = False) -> str:
 
 
 def confirm(label: str, default: bool = True) -> bool:
+    """Yes/no confirmation. In non-interactive mode: consult NI_CONFIRMS,
+    else return the function's default — never prompt."""
+    if NON_INTERACTIVE:
+        found, value = _ni_confirm_lookup(label)
+        if found:
+            console.print(f"[dim][ni] confirm {label!r} → {value}[/dim]")
+            return value
+        console.print(f"[dim][ni] confirm {label!r} → default={default}[/dim]")
+        return default
     return Confirm.ask(label, default=default, console=console)
 
 
 def wait_for_enter(msg: str = "Press Enter to continue") -> None:
+    """No-op in non-interactive mode; otherwise block until the user hits Enter."""
+    if NON_INTERACTIVE:
+        return
     Prompt.ask(f"\n[dim]{msg}[/dim]", default="", console=console)
 
 
@@ -1495,7 +1560,8 @@ def step_agent_name(state: dict) -> None:
     )
 
     default_name = state["data"].get("agent_name", "Declawed")
-    name = Prompt.ask("Agent name", default=default_name).strip()
+    # Use the wrapper so non-interactive mode can source this from the seed.
+    name = prompt("Agent name", default=default_name).strip()
     if not name:
         name = default_name
 
@@ -2684,7 +2750,8 @@ def step_blog_setup(state: dict) -> None:
         )
     )
 
-    if not Confirm.ask("Set up blog now?", default=False):
+    # Use the wrapper so non-interactive mode can gate this on GHOST_URL.
+    if not confirm("Set up blog now?", default=False):
         console.print("[dim]Skipping blog setup. Run wizard step again later to add it.[/dim]")
         mark_complete(state, 20)
         return
@@ -3457,8 +3524,174 @@ def run_specialist(config_path: str) -> None:
         sys.exit(1)
 
 
+def _ni_prime_answers(state: dict[str, Any]) -> None:
+    """Populate NI_ANSWERS / NI_CONFIRMS for the non-interactive run.
+
+    Called AFTER seed_config_to_state + apply_seed_secrets, so secrets.env
+    and state["data"] are already populated. The lookups are substring
+    matches against the live prompt labels — keep this list in sync with
+    the step_* functions if you ever add / rename a prompt.
+    """
+    assert SEED is not None  # guarded by the caller
+
+    def from_secret(key: str):
+        return lambda: get_secret(key) or ""
+
+    NI_ANSWERS.clear()
+    NI_ANSWERS.update({
+        # ── step_install_dir ─────────────────────────────────────────────
+        "Install directory on Mini": lambda: state["data"].get("mini_install_dir") or "~/opendeclawed",
+        # ── step_mlx_model ───────────────────────────────────────────────
+        "MLX model id": lambda: state["data"].get("mlx_model_id") or DEFAULT_MLX_MODEL_ID,
+        # ── step_agent_name (via prompt() wrapper after our earlier fix) ─
+        "Agent name": lambda: state["data"].get("agent_name") or "Declawed",
+        # ── step_domain_email ────────────────────────────────────────────
+        "What domain": lambda: state["data"]["domain"],
+        "Assistant email address": lambda: state["data"]["assistant_email"],
+        "Your email address": lambda: state["data"]["owner_email"],
+        # ── step_cloudflare_dns: password prompt for the CF token ────────
+        "Cloudflare API token": from_secret("CLOUDFLARE_TOKEN"),
+        # ── step_resend ──────────────────────────────────────────────────
+        "Resend API key": from_secret("RESEND_API_KEY"),
+        # ── step_telegram ────────────────────────────────────────────────
+        "Telegram bot token": from_secret("TELEGRAM_BOT_TOKEN"),
+        "Telegram numeric user ID": from_secret("TELEGRAM_USER_ID"),
+        # ── step_calendars ───────────────────────────────────────────────
+        "iCloud calendar URL": lambda: get_secret("ICAL_ICLOUD") or "",
+        "Google Calendar iCal URL": lambda: get_secret("ICAL_GOOGLE") or "",
+        "Work calendar iCal URL": lambda: get_secret("ICAL_M365") or "",
+        # ── step_backup: force the "number" picker to fall through to the
+        #    explicit-path branch, then provide BACKUP_DEST from the seed.
+        "Use which volume": lambda: "",
+        "Backup destination path on Mini": lambda: state["data"].get("backup_dest") or "",
+    })
+
+    # Confirms — match the exact substring in the wizard's labels.
+    blog_enabled = bool(SEED["external_optional"].get("GHOST_URL"))
+    NI_CONFIRMS.clear()
+    NI_CONFIRMS.update({
+        "Resume from where you left off":               False,  # ignored — --force nukes state
+        "Continue anyway":                              False,
+        "Skip Tailscale setup":                         True,   # tolerate missing tailscale
+        "hosted on Cloudflare":                         True,
+        "Use Resend for reliable outbound email":       True,
+        "Open Google Calendar settings":                False,
+        "Apply macOS defaults on Mini":                 True,
+        "Install dotfiles on Mini":                     True,
+        "Set this Mac as a Tailscale exit node":        True,
+        "Use this volume for backups":                  True,
+        "Apply hardened sshd config to Mini":           True,
+        "Set up blog now":                              blog_enabled,
+    })
+
+
+def _run_non_interactive(seed_path: Path) -> None:
+    """Non-interactive entry point: parse seed, seed secrets.env, run wizard."""
+    global SEED, NON_INTERACTIVE
+
+    console.print(
+        Panel(
+            f"[bold cyan]OpenDeclawed — non-interactive setup[/bold cyan]\n\n"
+            f"  Seed file     : [cyan]{seed_path}[/cyan]\n"
+            f"  Dry run       : {DRY_RUN}\n"
+            f"  Force fresh   : {FORCE}\n"
+            f"  Gen missing   : {GENERATE_MISSING}\n",
+            title="Non-interactive Mode",
+            border_style="cyan",
+        )
+    )
+
+    SEED = load_seed(seed_path)
+    validate_seed(SEED)
+    console.print("[green]Seed validated.[/green]")
+
+    if DRY_RUN:
+        console.print(
+            Panel(
+                "\n".join([
+                    f"[bold]Would configure:[/bold]",
+                    f"  Domain          : {SEED['config']['DOMAIN']}",
+                    f"  Agent name      : {SEED['config']['AGENT_NAME']}",
+                    f"  Owner email     : {SEED['config']['OWNER_EMAIL']}",
+                    f"  Assistant email : {SEED['config']['ASSISTANT_EMAIL']}",
+                    f"  MLX model       : {SEED['config'].get('MLX_MODEL_ID') or DEFAULT_MLX_MODEL_ID}",
+                    f"  Backup dest     : {SEED['config'].get('BACKUP_DEST') or '(none)'}",
+                    "",
+                    f"[bold]External secrets (will be written to secrets.env):[/bold]",
+                    *[f"  {k}: provided" for k in SEED_FIELDS_EXTERNAL_REQUIRED],
+                    "",
+                    f"[bold]Optional (skipped if null):[/bold]",
+                    *[f"  {k}: {'set' if SEED['external_optional'].get(k) else 'skipped'}"
+                      for k in SEED_FIELDS_EXTERNAL_OPTIONAL],
+                    "",
+                    f"[bold]Internal (will be generated if null):[/bold]",
+                    *[f"  {k}: {'provided' if SEED['internal_generated'].get(k) else 'would generate'}"
+                      for k in SEED_FIELDS_INTERNAL_GENERATED],
+                ]),
+                title="Dry Run Summary",
+                border_style="yellow",
+            )
+        )
+        console.print("[yellow]--dry-run: no files written, no services started.[/yellow]")
+        return
+
+    if not MINI_FQDN or not MINI_USER:
+        console.print(
+            "[red]OPENDECLAWED_MINI_FQDN and OPENDECLAWED_MINI_USER must be set "
+            "before the non-interactive path can reach the Mini.[/red]"
+        )
+        sys.exit(1)
+
+    if not remote_ok("true"):
+        console.print(f"[red]Cannot reach Mini at {MINI_FQDN}. Check Tailscale + SSH key.[/red]")
+        sys.exit(1)
+
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Fresh wizard state when --force; otherwise load any existing state
+    # but don't trip the resume prompt (NI_CONFIRMS covers it anyway).
+    if FORCE and STATE_FILE.exists():
+        STATE_FILE.unlink()
+        console.print("[dim]--force: removed existing wizard-state.json[/dim]")
+    state = load_state()
+
+    # Prime state["data"] and secrets.env from the seed BEFORE priming the
+    # NI lookup tables — the lookups read from both.
+    seed_config_to_state(SEED, state)
+    apply_seed_secrets(SEED)
+    _ni_prime_answers(state)
+    NON_INTERACTIVE = True
+    save_state(state)
+
+    total_steps = len(STEPS)
+    try:
+        for step_num, step_name, step_fn in STEPS:
+            if is_complete(state, step_num) and step_num != 0:
+                console.print(f"[dim]Step {step_num} ({step_name}): already complete — skipping.[/dim]")
+                continue
+            step_fn(state)
+    except SeedError as exc:
+        console.print(f"\n[red]Seed error: {exc}[/red]")
+        sys.exit(1)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Non-interactive run interrupted. Progress saved.[/yellow]")
+        sys.exit(1)
+    finally:
+        CONFIG_FILE.touch(exist_ok=True)
+
+    done = len([s for s in state["completed_steps"]])
+    console.print(
+        f"\n[bold green]Non-interactive setup complete: "
+        f"{done}/{total_steps} steps, "
+        f"{len(NI_GENERATED_SECRETS)} generated secrets, "
+        f"{len(NI_SKIPPED_OPTIONAL)} skipped optional fields.[/bold green]"
+    )
+
+
 def main() -> None:
     import argparse
+
+    global NON_INTERACTIVE, DRY_RUN, FORCE, GENERATE_MISSING
 
     parser = argparse.ArgumentParser(
         description="OpenDeclawed setup wizard",
@@ -3474,6 +3707,42 @@ def main() -> None:
         metavar="PATH",
         help="Path to specialist config env file (required with --specialist)",
     )
+    parser.add_argument(
+        "--seed",
+        metavar="FILE",
+        help="Path to a seed JSON file. Implies --non-interactive. "
+             "See docs/seed-file.md for the schema.",
+    )
+    parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Run without any TTY prompts. Requires --seed.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Parse+validate the seed and print what would happen, without "
+             "writing secrets.env or starting any services.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Ignore any existing wizard-state.json and start fresh.",
+    )
+    parser.add_argument(
+        "--generate-missing",
+        dest="generate_missing",
+        action="store_true",
+        default=None,
+        help="Generate fresh values for null internal_generated fields "
+             "(default: on when --seed is set).",
+    )
+    parser.add_argument(
+        "--no-generate-missing",
+        dest="generate_missing",
+        action="store_false",
+        help="Refuse to generate missing internal secrets — fail instead.",
+    )
     args = parser.parse_args()
 
     if args.specialist:
@@ -3481,6 +3750,22 @@ def main() -> None:
             console.print("[red]--specialist requires --config /path/to/specialist-config.env[/red]")
             sys.exit(1)
         run_specialist(args.config)
+        return
+
+    # Non-interactive / seed path.
+    if args.seed or args.non_interactive:
+        if not args.seed:
+            console.print("[red]--non-interactive requires --seed PATH[/red]")
+            sys.exit(1)
+        DRY_RUN = bool(args.dry_run)
+        FORCE = bool(args.force)
+        # Default on when --seed is set unless --no-generate-missing.
+        GENERATE_MISSING = True if args.generate_missing is None else bool(args.generate_missing)
+        try:
+            _run_non_interactive(Path(args.seed).expanduser())
+        except SeedError as exc:
+            console.print(f"[red]Seed error: {exc}[/red]")
+            sys.exit(1)
         return
 
     # Normal (primary) wizard — requires Mini env vars from install.sh
