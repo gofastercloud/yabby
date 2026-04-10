@@ -18,6 +18,171 @@ where `0.MINOR.PATCH` bumps indicate:
 
 Nothing yet.
 
+## [0.3.0] — 2026-04-10
+
+Dogfood release. Every component was tested end-to-end on a live Mac Mini
+over Tailscale — 23 bugs found and fixed, agent tool calling unblocked, and
+the agent now has real skills (email, blog, calendar, web search, research).
+
+### Highlights
+
+- **Agent can act**: send-email, post-blog, list-calendar, and research
+  skills with hardened wrapper scripts as security boundaries. Web search
+  via SearXNG through an MCP bridge. Shell exec via the gateway container.
+- **Modelfile template fixed**: the Ollama model had no chat template at
+  all — every structured chat call returned empty. This one bug silently
+  broke the entire agent surface.
+- **Resend inbound enabled**: receiving was disabled on the domain; the
+  poller had a Python syntax bug that made every poll a silent no-op.
+  Both fixed — emails to `assistant@<domain>` now land in the maildir.
+- **Blog deployed**: Ghost CMS + Cloudflare Tunnel, live at
+  `blog.<domain>`, with agent-callable posting via the Ghost Admin API.
+
+### Added
+
+- **Agent skills** (`openclaw/skills/`): `send-email`, `post-blog`,
+  `calendar`, `research` — AgentSkills-compatible SKILL.md files loaded
+  via `skills.load.extraDirs`. Each describes when to use the tool and
+  the exact bash command to invoke.
+- **Agent tool wrappers** (`openclaw/agent-tools/bin/`):
+  - `send-email.sh`: Resend API, **hardcoded recipient** as a defence
+    against prompt-injection-driven exfiltration. Changing the recipient
+    requires editing the script (git audit trail).
+  - `post-blog.sh`: Ghost Admin API with HS256 JWT signing in stdlib
+    Python. Defaults to draft; `--publish` only when explicitly approved.
+  - `list-calendar.sh`: stdlib-only RRULE expansion (DAILY/WEEKLY/
+    MONTHLY/YEARLY + INTERVAL/COUNT/UNTIL/BYDAY) with TZID→zoneinfo
+    handling. No external Python packages needed in the container.
+- **SearXNG MCP bridge** (`configs/mcp-searxng/Dockerfile` +
+  `docker-compose.yml`): wraps `mcp-searxng` (stdio) with `supergateway`
+  (SSE) so OpenClaw's SSE-only MCP client can discover the search tool.
+  Pre-baked into a local Docker image to beat the 30s MCP init timeout.
+- **Ghost blog stack** (`docker-compose.blog.yml`): Ghost CMS on an
+  internal-only network + Cloudflare Tunnel on a public network. Blog
+  setup automated via Cloudflare REST API (tunnel + CNAME + ingress).
+- **Gemma chat template** in `configs/Modelfile`: proper
+  `<start_of_turn>`/`<end_of_turn>` formatting with system prompt
+  prepend (Gemma has no native system role), tool injection, and stop
+  tokens. Without this, the model returned empty responses on every call.
+- **Tailscale serve** configured for Dozzle (`:18443`) and OpenClaw
+  control UI (`:18444`), port-based to avoid subpath stripping issues.
+
+### Changed
+
+- **Resend inbound polling interval**: 5 min → 60 seconds. Resend's rate
+  limit is 5 req/sec/team; 1 list call per minute uses 1.7% of that.
+- **OpenClaw config template** (`openclaw/openclaw.json`) fully
+  regenerated against the OpenClaw 2026.4.9 schema. Old keys that no
+  longer validate (provider, websocket, sandbox, specialists, email,
+  calendar, search, logging.format, etc.) mapped to the new structure:
+  `models.providers.ollama`, `gateway.{mode,port,bind,auth}`,
+  `agents.{defaults,list}`, `tools.{profile,allow,deny,exec}`,
+  `channels.telegram`, `memory.backend`, `mcp.servers`, `skills`.
+- **Tool policy**: `tools.profile=minimal` + `allow=[group:runtime,
+  group:fs, group:sessions, group:web]`. Removed `exec` from deny list
+  (was blocking all shell-driven skills). `tools.exec.host=gateway`
+  bypasses the broken acpx/codex-acp sandbox runtime.
+- **Agent timeouts**: `llm.idleTimeoutSeconds=300`,
+  `timeoutSeconds=600`, `bootstrapMaxChars=4000` — tuned for 26B model
+  on a memory-pressured 24 GB Mac Mini.
+- **`docker-compose.yml`**: gateway `--allow-unconfigured` flag removed
+  (config now validates). `--bind lan --port 18789` CLI args removed
+  (now in config). `OPENDECLAWED_SECRETS_FILE` env var added so wrapper
+  scripts find secrets after bind-mount path translation.
+- **Blocky**: removed two dead cryptomining blocklist URLs
+  (nicehash/NoCoin + zerodot1/CoinBlockerLists, both 403/404 since 2026).
+  Cryptomining coverage provided by hagezi pro list under `threats`.
+- **Egress firewall**: gateway→searxng ACCEPT rule corrected from TCP
+  8888 (host-side port mapping) to 8080 (actual in-container listener).
+- **Wizard calendar keys**: `ICAL_ICLOUD_URL` → `ICAL_ICLOUD` (and
+  siblings). Auto-rewrites `webcal://` → `https://` at prompt time.
+
+### Fixed
+
+23 bugs discovered and fixed during the dogfood session:
+
+1. **blocky `prefetchExpiration`**: regression from a merge-conflict
+   resolution that silently reverted a prior fix.
+2–6. **docker-compose.yml** (5 bugs): `OPENCLAW_DIR` vs
+   `OPENCLAW_CONFIG_DIR` env_file fallback, Radicale internal-only
+   network (Docker silently drops port publishing), gateway bind-mount
+   target (`/home/node/.opendeclawed` → `/home/node/.openclaw`),
+   gateway OOM at 512m (bumped to 1280m + NODE_OPTIONS), config mount
+   `:ro` → `:rw` for OpenClaw 2026.4 atomic config writes.
+7. **Radicale health htpasswd**: static `health:health` password, not
+   the generated `$RADICALE_HEALTH_PASSWORD`.
+8. **`resend-inbound-poll.sh` flock**: macOS doesn't ship `flock(1)`;
+   the script returned 127 and misinterpreted it as "another poller
+   running". Every poll has been a silent no-op. Replaced with
+   mkdir-based lock + stale-pid reclamation.
+9. **`~/.opendeclawed/config`** never created by wizard (skipped backup
+   branch) — `backup.sh` and `health-check.sh` failed on missing file.
+10. **`backup.sh`** dead `openclaw-data` Docker volume tar step (volume
+    no longer exists after the `:rw` mount change).
+11. **launchd plists** used `/bin/bash` (macOS 3.2); `start.sh` requires
+    bash 5. All 11 plists switched to `${BREW_PREFIX}/bin/bash`.
+12. **tailscale agent** ran `tailscale up` without all flags → "re-run
+    with --reset". Switched to `tailscale set` which is idempotent.
+13. **`TELEGRAM_CHAT_ID`** missing from secrets.env; scripts failed.
+    Added fallback: `TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID}}"`.
+14. **Ghost healthcheck** followed the 301 redirect to the public URL,
+    then failed DNS inside the internal-only network. Replaced with a
+    node one-liner that accepts any non-5xx.
+15. **Dozzle `DOZZLE_ADDR=127.0.0.1:9999`**: bound to container loopback,
+    unreachable via Docker port mapping. Changed to `0.0.0.0:9999`.
+16. **Dozzle internal-only network**: same port-publishing gotcha as
+    Radicale. Added to `openclaw-egress` (with egress-firewall catch-all
+    DROP already covering it).
+17. **Egress firewall searxng rule**: wrong port (8888 → 8080).
+18. **Resend inbound poller Python syntax error**: `${LAST_ID:+repr('$LAST_ID')}`
+    expanded to bare `last_id =` (SyntaxError) on every fresh install;
+    swallowed by `2>/dev/null || true`. Every inbound poll was a no-op.
+19. **Resend receiving disabled**: domain's `capabilities.receiving` was
+    `disabled` in Resend. Enabled via API PATCH.
+20. **Modelfile missing TEMPLATE** (critical): Ollama defaulted to the
+    no-op `{{ .Prompt }}` template. Every structured chat call from
+    OpenClaw produced an empty response. Added proper Gemma chat template.
+21. **`exec` in deny list**: legacy from the stale template; blocked
+    all shell-driven skills including bundled weather/healthcheck.
+22. **ACPX runtime**: needs npm install of codex-acp, which fails on
+    read-only fs. Bypassed with `tools.exec.host=gateway`.
+23. **Wizard `ICAL_ICLOUD_URL` → `ICAL_ICLOUD`**: key name mismatch
+    between wizard and consuming scripts.
+
+### Security
+
+- **Hardcoded email recipient** in `send-email.sh` as a defence against
+  prompt-injection-driven exfiltration. The recipient is set in the script
+  source — changing it requires a code edit, never CLI args.
+- **`tools.exec.host=gateway`**: shell commands run inside the gateway
+  container (already isolated — bind-mounts only config + skills dirs,
+  egress-firewalled, DNS-filtered). No acpx/codex-acp sandbox needed.
+- **`tools.exec.security=full`**: appropriate inside the container
+  boundary. Will tighten to `allowlist` when the wizard generates a
+  curated safe-command list.
+- **Resend inbound receiving** enabled — MX was already correct (AWS SES
+  endpoint that Resend uses for ap-northeast-1).
+
+### Migration notes (0.2.0 → 0.3.0)
+
+1. **Re-run `ollama create opendeclawed -f configs/Modelfile`** — the
+   chat template fix is critical. Without it the agent returns empty
+   responses.
+2. **Re-run `scripts/install-launchd.sh`** — picks up bash 5 fix,
+   tailscale set, resend-inbound 60s interval.
+3. **Pull the latest `docker-compose.yml`** and `docker compose up -d`
+   — picks up all container fixes + mcp-searxng sidecar.
+4. **Enable Resend receiving** on your domain if not already done:
+   ```bash
+   curl -X PATCH "https://api.resend.com/domains/<id>" \
+     -H "Authorization: Bearer $RESEND_API_KEY" \
+     -d '{"capabilities":{"receiving":"enabled"}}'
+   ```
+5. **Ghost Admin API key**: visit `blog.<domain>/ghost` → Settings →
+   Integrations → Add custom integration → copy the Admin API key →
+   append `GHOST_ADMIN_API_KEY='<id>:<secret>'` to secrets.env. Blocks
+   agent blog posting until done.
+
 ## [0.2.0] — 2026-04-10
 
 This is a large architectural release. The email stack is rebuilt from scratch,
@@ -261,6 +426,7 @@ Known issues in 0.1.0 (all fixed in 0.2.0):
 
 ---
 
-[Unreleased]: https://github.com/gofastercloud/opendeclawed/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/gofastercloud/opendeclawed/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gofastercloud/opendeclawed/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gofastercloud/opendeclawed/releases/tag/v0.2.0
 [0.1.0]: https://github.com/gofastercloud/opendeclawed/releases/tag/v0.1.0
