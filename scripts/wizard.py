@@ -2028,14 +2028,21 @@ def step_generate_configs(state: dict) -> None:
     model_tag = state["data"].get("model_tag", "gemma4:26b")
     install_dir = state["data"].get("opendeclawed_dir", str(PROJECT_DIR))
 
-    # Generate SearXNG secret
-    searxng_secret = run_output(["openssl", "rand", "-hex", "32"])
-    store_secret("SEARXNG_SECRET", searxng_secret)
+    # SearXNG secret — honour any value that's already in secrets.env
+    # (e.g. from the non-interactive seed flow, which pre-generates these
+    # via generate_internal_secret). Only mint a fresh one if nothing exists.
+    searxng_secret = get_secret("SEARXNG_SECRET")
+    if not searxng_secret:
+        searxng_secret = run_output(["openssl", "rand", "-hex", "32"])
+        store_secret("SEARXNG_SECRET", searxng_secret)
     store_remote_secret("SEARXNG_SECRET", searxng_secret)
 
-    # Gateway token
-    gateway_token = run_output(["openssl", "rand", "-hex", "32"])
-    store_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
+    # Gateway token — same pattern: reuse any existing value so the seed
+    # path doesn't rotate tokens behind the user's back on every re-run.
+    gateway_token = get_secret("OPENCLAW_GATEWAY_TOKEN")
+    if not gateway_token:
+        gateway_token = run_output(["openssl", "rand", "-hex", "32"])
+        store_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
     store_remote_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
 
     # Persist env vars
@@ -2110,6 +2117,19 @@ def step_tailscale(state: dict) -> None:
     connected = tailscale_connected()
     if not connected:
         console.print("[yellow]Tailscale not connected.[/yellow]")
+        if NON_INTERACTIVE:
+            # First-time tailscale auth needs a browser round-trip — we
+            # can't drive that from a headless run. Warn, mark the step
+            # complete, and move on. The rehearsal presumes the admin
+            # MacBook is already on the tailnet (otherwise remote_ok()
+            # against MINI_FQDN would have failed earlier in main()).
+            console.print(
+                "[yellow]Non-interactive mode: skipping `tailscale up` "
+                "(no TTY for browser auth). Run the step manually if this "
+                "MacBook is not yet on the tailnet.[/yellow]"
+            )
+            mark_complete(state, 11)
+            return
         open_browser("https://login.tailscale.com/start")
         console.print("A browser window has opened — log in and authenticate this device.")
         console.print("Then run [bold]tailscale up[/bold] if prompted, or authenticate in the browser.\n")
@@ -2427,7 +2447,12 @@ def step_start_stack(state: dict) -> None:
     # one message. Poll getUpdates to confirm the handshake happened.
     tg_token = get_secret("TELEGRAM_BOT_TOKEN")
     bot_username = state["data"].get("telegram_bot_username", "your_bot")
-    if tg_token:
+    if NON_INTERACTIVE and tg_token:
+        console.print(
+            "[dim]Non-interactive mode: skipping Telegram handshake polling. "
+            "Send the bot a /start manually after setup completes.[/dim]"
+        )
+    elif tg_token:
         console.print(
             Panel(
                 f"Your bot is running. To complete Telegram setup:\n\n"
@@ -2491,7 +2516,14 @@ def step_backup(state: dict) -> None:
     external_vols = [v.strip() for v in vols_raw.splitlines() if v.strip()]
     backup_dest: str | None = None
 
-    if external_vols:
+    # Non-interactive / resume path: if BACKUP_DEST is already in state
+    # (e.g. from the seed file), honour it directly and skip the picker.
+    seeded_dest = state["data"].get("backup_dest")
+    if seeded_dest:
+        backup_dest = seeded_dest
+        write_config("BACKUP_DEST", backup_dest)
+        console.print(f"[green]Backup destination (from state): {backup_dest}[/green]")
+    elif external_vols:
         console.print("External volumes on Mini:")
         for i, vol in enumerate(external_vols):
             size_info = remote_output(f"df -k /Volumes/{shlex.quote(vol)} 2>/dev/null | tail -1 | awk '{{print $4\" KiB free of \"$2\" KiB\"}}'")
