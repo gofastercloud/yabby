@@ -90,12 +90,17 @@
         "idleTimeoutSeconds": 300
       },
       "timeoutSeconds": 600,
-      // The default bootstrap pulls 7 workspace files (~13k chars) into the
-      // system prompt. With our skills + tool catalog that grows past 25k
-      // chars, and prefill on a memory-pressured 24 GB Mac Mini takes
-      // multiple minutes per turn. Cap workspace bootstrap aggressively.
-      "bootstrapMaxChars": 4000,
-      "bootstrapTotalMaxChars": 12000
+      // Workspace bootstrap budget. The earlier 4000/12000 cap was set
+      // when the only concern was prefill latency on a memory-pressured
+      // 24 GB Mini, but it truncated the project's hand-crafted SOUL.md
+      // (~13.5k) and AGENTS.md (~7.8k) at half their length — gutting
+      // the prompt-injection defences and the agent-handover protocol
+      // exactly when they're needed. Bumped to 16384/32768 so SOUL,
+      // HEARTBEAT, AGENTS, and TOOLS all land intact. Total system
+      // prompt is still well inside the 32k context window of gemma4:26b
+      // (and any larger MLX-served replacement).
+      "bootstrapMaxChars": 16384,
+      "bootstrapTotalMaxChars": 32768
       // Note: do NOT set agents.defaults.skills here. Per OpenClaw docs,
       // omitting it gives the agent the unrestricted set of discovered
       // skills (bundled + extraDirs + ~/.openclaw/skills). Setting an
