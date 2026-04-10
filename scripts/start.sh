@@ -56,6 +56,50 @@ OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
 printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
 
+# ── Concurrency lock ──────────────────────────────────────────────────────────
+# start.sh can legitimately be invoked from multiple paths simultaneously:
+#   - the `com.opendeclawed.start` launchd plist (RunAtLoad=true)
+#   - the wizard's step_start_stack via tmux_run_job
+#   - a manual invocation by the operator
+# Without a lock the parallel runs race on `docker compose down/up`, and
+# whichever instance loses the race fails with "container name already in
+# use". Pattern copied from scripts/resend-inbound-poll.sh:58 (H2 concurrency
+# guard), but with a wait loop instead of immediate exit because the wizard
+# expects start.sh to return only after the stack is actually up.
+mkdir -p "${HOME}/.opendeclawed"
+LOCK_DIR="${HOME}/.opendeclawed/start.sh.lock.d"
+MAX_WAIT=300  # 5 minutes
+WAITED=0
+while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+  if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
+    warn "Stale start.sh lock (owner dead) — reclaiming"
+    rm -rf "$LOCK_DIR"
+    continue
+  fi
+  if (( WAITED >= MAX_WAIT )); then
+    die "Another start.sh instance has held the lock for ${MAX_WAIT}s — giving up"
+  fi
+  if (( WAITED == 0 )); then
+    info "Another start.sh instance is running; waiting for it to finish..."
+  fi
+  sleep 5
+  WAITED=$((WAITED + 5))
+done
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
+
+# If we waited for another instance, it likely just brought the stack up.
+# Rather than bounce it uselessly, check liveness and exit early on success.
+if (( WAITED > 0 )); then
+  info "Lock acquired after ${WAITED}s wait — verifying stack state..."
+  if curl -sf -m 5 http://127.0.0.1:11435/v1/models >/dev/null 2>&1 \
+     && docker ps --format '{{.Names}}' | grep -q 'opendeclawed-openclaw-gateway-1'; then
+    ok "Stack already running (brought up by the other start.sh) — exiting cleanly"
+    exit 0
+  fi
+  info "Stack not fully up — proceeding with start.sh work"
+fi
+
 # Ensure wiki directory exists (created on first start, populated by wiki-compile.sh)
 mkdir -p "${HOME}/.opendeclawed/wiki"/{threats,vulnerabilities,actors,concepts,context}
 
