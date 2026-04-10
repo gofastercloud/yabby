@@ -10,7 +10,7 @@ Target hardware: Apple Silicon Mac Mini (M2+), 16GB+ RAM, macOS 14+.
 
 ```
 Host (macOS)
-├── Ollama (native)         — LLM inference, MLX backend, gemma4:26b default
+├── Ollama (native)         — LLM inference, Metal backend (ollama-engine), gemma4:26b
 ├── Tailscale (native)      — WireGuard mesh VPN, optional exit node
 ├── restic (native)         — Hourly encrypted backups to external NVMe
 │
@@ -28,6 +28,8 @@ Networks:
 ```
 
 ## Key Design Decisions
+
+**Inference backend — Metal, not MLX (despite the marketing):** Ollama 0.20.4 ships an MLX runner, but inspection of the 0.20.4 binary on 2026-04-10 confirmed it lives under `x/imagegen/mlx` and is gated by `use_imagegen_runner` / `--imagegen-engine`: the runner is advertised as "image generation only" and text-model routing through it is behind an experimental flag (not production-safe). All Gemma 4 text inference runs through the `--ollama-engine` runner with `library=Metal` (Apple's Metal/MPS), not MLX. Measured baseline on an M4 Pro 24GB with `gemma4:26b` Q4_K_M, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q4_0`: **~51 tok/s decode, ~200-680 tok/s prefill (warm)**. Community MLX-native numbers of 85-134 tok/s on similar hardware remain aspirational until Ollama ships a general-purpose MLX runner for LLMs (or we switch to `mlx-lm.server` as a drop-in). Full repro steps and numbers in `docs/performance.md`.
 
 **Email via Resend (no local MTA):** Outbound mail is sent through the Resend HTTPS API; inbound mail is also handled by Resend's receive pipeline. There is no Stalwart, no IMAP, no SMTP relay container. This eliminates ~400MB of MTA surface area and the need for an internet-reachable port 25.
 
@@ -100,6 +102,6 @@ Networks:
 ## Roadmap
 
 - **Specialist nodes** (`--specialist` flag): satellite sub-agent on RPi5/Mac, delegates via OpenClaw sessions API, SSH bootstrap via LAN then reconnect via Tailscale. See `docs/specialist-nodes.md`.
-- **Ollama v0.19 MLX stable:** Switch default when v0.19 exits preview (~Q2 2026). ~2x decode speedup.
+- **General-purpose MLX LLM runner in Ollama:** Currently the MLX runner in 0.20.4 is image-generation only (`x/imagegen/mlx`). Revisit when Ollama exposes a non-experimental MLX engine for text models — community MLX benchmarks on Gemma 4 26B show ~85-134 tok/s vs our ~51 tok/s on Metal, so the ceiling is real. Short-term alternative: run `mlx-lm.server` on port 11435 and repoint `openclaw.json` `api_base` at it (see `docs/performance.md`).
 - **Apple Containers:** Revisit when v1.0 ships Docker Compose support (~12-18 months).
 - **email-oauth2-proxy sidecar:** If Google kills app passwords for personal Gmail, add as an optional container.
