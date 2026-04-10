@@ -1,6 +1,6 @@
 ---
 name: calendar
-description: "List the owner's upcoming calendar events from the local Radicale CalDAV server (which mirrors iCloud + Google + work calendars). Use when: the user asks 'what's on my calendar', 'do I have anything tomorrow', 'when's my next meeting', or when assembling a daily/weekly digest."
+description: "List the owner's upcoming calendar events from the local Radicale CalDAV server. Use when the user asks 'what's on my calendar', 'am I free tomorrow', 'when's my next meeting', or when assembling a daily digest. Read-only — there is no write/create tool."
 metadata:
   {
     "openclaw":

@@ -175,15 +175,15 @@
   },
 
   // ── Custom skills ────────────────────────────────────────────────────────
-  // Mount our skill markdown files alongside the bundled /app/skills.
-  // OpenClaw watches this directory and surfaces each SKILL.md to the agent.
-  // limits.maxSkillsInPrompt is bumped because the default keeps the agent
-  // in the dark about anything past the first few alphabetical bundled
-  // entries — our send-email/post-blog/calendar/research skills never made
-  // it into the system prompt without this.
+  // Custom skills live in the workspace at
+  //   /home/node/.openclaw/workspace/skills/
+  // which is the highest-precedence skill location per OpenClaw's lookup
+  // order. install.sh seeds that directory from openclaw/skills/ in the
+  // repo. No extraDirs needed — OpenClaw discovers workspace skills
+  // automatically. limits.maxSkillsInPrompt is bumped because the default
+  // otherwise clips custom skills out of the prompt.
   "skills": {
     "load": {
-      "extraDirs": ["/home/node/.openclaw/skills"],
       "watch": true
     },
     "limits": {

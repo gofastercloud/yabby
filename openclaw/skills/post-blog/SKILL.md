@@ -1,6 +1,6 @@
 ---
 name: post-blog
-description: "Publish a post to the owner's Ghost blog at blog.bordersquirrel.io. Use when: the user explicitly asks for a blog post, or a scheduled job is producing a long-form public-facing piece. Posts are created as DRAFTS by default — pass --publish only when the user has explicitly approved publishing."
+description: "Create a post on the owner's Ghost blog via the Admin API. Use when the user says 'blog this' or 'post to the blog'. Creates DRAFTS by default — pass --publish only when the user has explicitly approved publishing live."
 metadata:
   {
     "openclaw":

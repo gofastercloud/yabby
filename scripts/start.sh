@@ -49,6 +49,29 @@ printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
 # Ensure wiki directory exists (created on first start, populated by wiki-compile.sh)
 mkdir -p "${HOME}/.opendeclawed/wiki"/{threats,vulnerabilities,actors,concepts,context}
 
+# ── Seed workspace skills (idempotent) ────────────────────────────────────────
+# OpenClaw looks for skills in <workspace>/skills/ (highest precedence per
+# the skill lookup order). Copy the canonical skill definitions from the repo
+# into the workspace on every start so updates pulled via `git pull` flow to
+# the workspace without a wizard re-run. The workspace is bind-mounted into
+# the gateway container at /home/node/.openclaw/workspace.
+WORKSPACE_DIR="${HOME}/.opendeclawed/workspace"
+mkdir -p "$WORKSPACE_DIR/skills"
+if [[ -d "${OPENDECLAWED_DIR}/openclaw/skills" ]]; then
+  # rsync would be ideal but isn't guaranteed on every Mac — use cp -R with
+  # per-file overwrite. Skills are small so the extra work is negligible.
+  for skill_dir in "${OPENDECLAWED_DIR}/openclaw/skills"/*/; do
+    [[ -d "$skill_dir" ]] || continue
+    skill_name="$(basename "$skill_dir")"
+    mkdir -p "$WORKSPACE_DIR/skills/$skill_name"
+    cp -R "$skill_dir"/. "$WORKSPACE_DIR/skills/$skill_name/"
+  done
+fi
+# Seed TOOLS.md template if the workspace doesn't have its own yet.
+if [[ -f "${OPENDECLAWED_DIR}/openclaw/workspace/TOOLS.md" ]] && [[ ! -f "$WORKSPACE_DIR/TOOLS.md" ]]; then
+  cp "${OPENDECLAWED_DIR}/openclaw/workspace/TOOLS.md" "$WORKSPACE_DIR/TOOLS.md"
+fi
+
 # ── 1. OrbStack ───────────────────────────────────────────────────────────────
 info "Checking OrbStack..."
 if ! pgrep -q "OrbStack"; then

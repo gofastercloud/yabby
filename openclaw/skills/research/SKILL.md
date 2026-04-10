@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Multi-step research workflow: search the web for a topic, read the most promising results, synthesise a written summary, and (optionally) deliver it via email or post it as a blog draft. Use when: the user asks 'research X for me', 'find out about Y and email me', 'write a blog draft about Z'."
+description: "Research a topic by chaining web_search, synthesise a summary, and optionally deliver via send-email or post-blog. Use when the user asks 'research X', 'find out about Y and email me', or 'write a blog draft about Z'."
 metadata:
   {
     "openclaw":
