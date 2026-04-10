@@ -11,14 +11,16 @@ The goal of this directory is to let a human submit either or both bugs
 upstream in roughly ten minutes: copy `ISSUE.md`, open a new issue, copy
 `PR.md`, open a PR with the included `patch.diff` applied on a branch.
 
-Nothing here has been pushed, forked, or filed yet — these are drafts.
+## Status (as of 2026-04-11)
 
-## The two bugs
+Both bugs are now tracked upstream. **Do not re-submit either of these** — see the links below.
 
-| # | Directory | Upstream repo | Version | One-line |
-|---|---|---|---|---|
-| 1 | [`01-mlx-lm-gemma4-empty-match/`](01-mlx-lm-gemma4-empty-match/) | [`ml-explore/mlx-lm`](https://github.com/ml-explore/mlx-lm) | `v0.31.2` | `mlx_lm/tool_parsers/gemma4.py::parse_tool_call` raises `ValueError("No function provided.")` on empty regex match, crashing the HTTP handler. |
-| 2 | [`02-mlx-vlm-streaming-toolcall-leak/`](02-mlx-vlm-streaming-toolcall-leak/) | [`Blaizzy/mlx-vlm`](https://github.com/Blaizzy/mlx-vlm) | `0.4.4` | `mlx_vlm/server.py` streaming chat-completions path forwards raw `<\|tool_call>…<tool_call\|>` markup as content deltas *and* emits parsed `tool_calls` in the final chunk, so OpenAI-compatible clients see both. |
+| # | Directory | Upstream repo | Version | Upstream status | One-line |
+|---|---|---|---|---|---|
+| 1 | [`01-mlx-lm-gemma4-empty-match/`](01-mlx-lm-gemma4-empty-match/) | [`ml-explore/mlx-lm`](https://github.com/ml-explore/mlx-lm) | `v0.31.2` | **PR [#1142](https://github.com/ml-explore/mlx-lm/pull/1142) open** (fixes issue [#1125](https://github.com/ml-explore/mlx-lm/issues/1125)) — submitted by us 2026-04-11. **Narrower scope than PR.md drafted:** keeps the asymmetric `dict`/`list` return type intact so `test_tool_parsing.py::test_gemma4` doesn't need changes. | `mlx_lm/tool_parsers/gemma4.py::parse_tool_call` raises `ValueError("No function provided.")` on empty regex match, crashing the HTTP handler. |
+| 2 | [`02-mlx-vlm-streaming-toolcall-leak/`](02-mlx-vlm-streaming-toolcall-leak/) | [`Blaizzy/mlx-vlm`](https://github.com/Blaizzy/mlx-vlm) | `0.4.4` | **PR [#974](https://github.com/Blaizzy/mlx-vlm/pull/974) open** (filed independently by `@michaelstingl` 2026-04-09, supersedes closed issue [#900](https://github.com/Blaizzy/mlx-vlm/issues/900)). **Their fix is strictly better than ours** — a `_streamable_prefix` helper using `process_tool_calls` + a monotonic `streamed_len` counter that handles three chunk-boundary edge cases our `suppress_content` flag misses. We left a supportive comment with our reproduction; retire our local `apply-mlx-patches.sh` bug #2 patch once #974 merges. | `mlx_vlm/server.py` streaming chat-completions path forwards raw `<\|tool_call>…<tool_call\|>` markup as content deltas *and* emits parsed `tool_calls` in the final chunk, so OpenAI-compatible clients see both. |
+
+The historical draft artefacts (`ISSUE.md`, `PR.md`, `patch.diff`) are preserved below for reference but should not be re-used to submit new reports.
 
 ## Each bug directory contains
 
