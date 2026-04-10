@@ -161,7 +161,7 @@ services:
     # Pinned by digest per the project's "all images SHA256-pinned" rule.
     # Refresh: docker pull tomsquest/docker-radicale:latest && \
     #   docker inspect tomsquest/docker-radicale:latest --format '{{.RepoDigests}}'
-    image: tomsquest/docker-radicale@sha256:e7c9dc5ef144a95e010afdbe49b87c7a1bd4e771ffa7c2e19f35382828fd0855
+    image: tomsquest/docker-radicale@sha256:56cb1ccf67380f5182429b3f2c5cb41e233c73e94af76aacd2d90ad6786a02f4
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -204,8 +204,13 @@ services:
       - 172.27.0.53
     healthcheck:
       # Probe the discovery root with a known-good health user (in /config/users).
-      # 200/207/302/401 all indicate Radicale is responding; -f only fails on 5xx.
-      test: ["CMD", "curl", "-sf", "-u", "health:health", "http://127.0.0.1:5232/"]
+      # The wizard generates a random RADICALE_HEALTH_PASSWORD and writes it
+      # into the htpasswd file; start.sh sources secrets.env before running
+      # docker compose so the password is available for compose-time env
+      # substitution here. Falls back to literal "health" only for the
+      # pathological case of a fresh install with no secrets — that's
+      # a setup bug, not a runtime fallback we intend to ship.
+      test: ["CMD", "curl", "-sf", "-u", "health:${RADICALE_HEALTH_PASSWORD:-health}", "http://127.0.0.1:5232/"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -264,7 +269,7 @@ services:
   # web_search tool. UWSGI_WORKERS=1 conserves RAM; four threads handle
   # concurrent engine queries within that single worker.
   searxng:
-    image: searxng/searxng@sha256:6a89a150d0163877caab1982b7a20d0a03fd4b39401a0d3f26f61ad205949442
+    image: searxng/searxng@sha256:3f5b549ebdcf17305f34f4f708cb44d96cfda7208c7ad0dba356db488ca505e7
     read_only: true
     security_opt:
       - no-new-privileges:true
