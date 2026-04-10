@@ -8,7 +8,10 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
+        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
+        <string>--channel</string>
+        <string>telegram</string>
+        <string>--deliver</string>
         <string>Send me my calendar summary for today via Telegram. Include: all events with their time, location or join link if present, and any back-to-back conflicts. Flag anything that starts within 2 hours. If the day is clear, say so briefly.</string>
     </array>
 

@@ -8,8 +8,12 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
-        <string>--wait</string>
+        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
+        <string>--channel</string>
+        <string>telegram</string>
+        <string>--deliver</string>
+        <string>--timeout</string>
+        <string>1200</string>
         <string>Write and publish a blog post based on today's security news. Use the feed cache at ~/.opendeclawed/feed-cache/ for context and supplement with web research. Target: 800-1200 words, technical security audience. After writing, publish to the Ghost blog using scripts/post-to-blog.sh. Confirm via Telegram when published.</string>
     </array>
 

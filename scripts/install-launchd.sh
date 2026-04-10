@@ -425,6 +425,9 @@ write_plist "com.opendeclawed.blog-post" "<?xml version=\"1.0\" encoding=\"UTF-8
 
 # ── 7. com.opendeclawed.calendar-summary ─────────────────────────────────────
 # Posts calendar summary task at 07:55 local time daily.
+# Uses agent-exec.sh (not trigger-task.sh) because OpenClaw 2026.4.x removed
+# the /api/sessions HTTP endpoint trigger-task.sh targets. agent-exec.sh
+# shells into the gateway container and runs `openclaw agent` directly.
 write_plist "com.opendeclawed.calendar-summary" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -434,7 +437,10 @@ write_plist "com.opendeclawed.calendar-summary" "<?xml version=\"1.0\" encoding=
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/trigger-task.sh</string>
+        <string>${OPENDECLAWED_DIR}/scripts/agent-exec.sh</string>
+        <string>--channel</string>
+        <string>telegram</string>
+        <string>--deliver</string>
         <string>Send me my calendar summary for today via Telegram. Include all events with time, location or join link if present, and any back-to-back conflicts. Flag anything starting within 2 hours. If the day is clear, say so briefly.</string>
     </array>
     <key>StartCalendarInterval</key>
@@ -448,6 +454,76 @@ write_plist "com.opendeclawed.calendar-summary" "<?xml version=\"1.0\" encoding=
     <string>${LOG_DIR}/calendar-summary.log</string>
     <key>StandardErrorPath</key>
     <string>${LOG_DIR}/calendar-summary.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>"
+
+# ── 7b. com.opendeclawed.email-prioritize ────────────────────────────────────
+# Triage any new messages that resend-inbound-poll dropped into the maildir.
+# Runs every 15 minutes between 06:00 and 22:00 local time. Moves processed
+# messages from inbox/new/ → inbox/cur/ with a Seen flag.
+write_plist "com.opendeclawed.email-prioritize" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.email-prioritize</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/email-prioritize.sh</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>900</integer>
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/email-prioritize.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/email-prioritize.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>"
+
+# ── 7c. com.opendeclawed.rss-summarize ───────────────────────────────────────
+# Daily 07:45 local time: LLM summary of the last 24h of advisory feeds,
+# delivered via email (not Telegram — Telegram already gets per-item alerts).
+write_plist "com.opendeclawed.rss-summarize" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.rss-summarize</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/rss-summarize.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>7</integer>
+        <key>Minute</key>
+        <integer>45</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/rss-summarize.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/rss-summarize.log</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
@@ -551,6 +627,8 @@ printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min\n
 printf "  com.opendeclawed.calendar-summary — calendar digest at 07:55 daily\n"
 printf "  com.opendeclawed.news-digest      — news digest at 10:00 daily\n"
 printf "  com.opendeclawed.blog-post        — automated blog post at 10:30 daily\n"
+printf "  com.opendeclawed.email-prioritize — LLM inbox triage every 15 min\n"
+printf "  com.opendeclawed.rss-summarize    — advisory summary email 07:45 daily\n"
 printf "  com.opendeclawed.wiki-compile     — LLM wiki compile Sun 04:00 (lint monthly)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n${BOLD}Logs:${RESET} %s\n" "$LOG_DIR"
