@@ -769,21 +769,37 @@ def tmux_run_job(window: str, cmd: str) -> int:
         f"'tmux attach -t {TMUX_SESSION}'[/dim]"
     )
 
-    # Wait for log to appear, then tail it in a background thread
-    tail_proc = subprocess.Popen(
-        _ssh_base() + [
-            f"bash -c 'until [ -f {log_file} ]; do sleep 0.2; done; "
-            f"tail -n 9999 -F {log_file}'"
-        ],
-        stdin=subprocess.DEVNULL,
-    )
+    # Wait for log to appear, then tail it in a background thread.
+    # LOCAL_MODE skips SSH and uses a local bash subprocess so the tail
+    # streams directly from the filesystem on this machine.
+    if LOCAL_MODE:
+        tail_proc = subprocess.Popen(
+            ["bash", "-c",
+             f"until [ -f {shlex.quote(log_file)} ]; do sleep 0.2; done; "
+             f"tail -n 9999 -F {shlex.quote(log_file)}"],
+            stdin=subprocess.DEVNULL,
+        )
+    else:
+        tail_proc = subprocess.Popen(
+            _ssh_base() + [
+                f"bash -c 'until [ -f {log_file} ]; do sleep 0.2; done; "
+                f"tail -n 9999 -F {log_file}'"
+            ],
+            stdin=subprocess.DEVNULL,
+        )
 
     try:
         while True:
-            r = subprocess.run(
-                _ssh_base() + [f"cat {exit_file} 2>/dev/null"],
-                capture_output=True, text=True,
-            )
+            if LOCAL_MODE:
+                r = subprocess.run(
+                    ["bash", "-c", f"cat {shlex.quote(exit_file)} 2>/dev/null"],
+                    capture_output=True, text=True,
+                )
+            else:
+                r = subprocess.run(
+                    _ssh_base() + [f"cat {exit_file} 2>/dev/null"],
+                    capture_output=True, text=True,
+                )
             if r.returncode == 0 and r.stdout.strip().isdigit():
                 break
             time.sleep(2)
