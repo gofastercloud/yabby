@@ -17,7 +17,38 @@ Chronological, listed with the permanent home of each:
 | 2 | TurboQuant shape-check fix on top of PR #995 | Inline replacement in `scripts/apply-mlx-patches.sh::patch_mlx_vlm_prompt_cache` (step 2) | Same function, right after step 1 — idempotent via `LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant` marker string |
 | 3 | Tightened `session.maintenance` (maxEntries 30, pruneAfter 48h, rotateBytes 1mb, maxDiskBytes 200mb) | `openclaw/openclaw.json` | `wizard.py::step_generate_configs` renders the template into `~/.opendeclawed/openclaw.json`; gateway reads it on boot |
 | 4 | `agent-exec.sh` fresh-session-per-call default | `scripts/agent-exec.sh` | Every scheduled cron script calls `agent-exec.sh` directly; workspace-based skills that need the agent invoke it too |
-| 5 | Weather skill HTTPS override | `openclaw/skills/weather/SKILL.md` | `scripts/start.sh` copies every `openclaw/skills/*` dir into `~/.opendeclawed/workspace/skills/` on every run; workspace path has highest precedence in OpenClaw's skill lookup order so the bundled `/app/skills/weather/` is shadowed |
+| 5 | Port 80 allowed outbound from the gateway egress-firewall source | `configs/egress-firewall.sh` — iptables rule added to section 3 alongside the existing 11435 and 443 ACCEPTs | `opendeclawed-egress-firewall-1` container re-runs `sh /firewall.sh` every 60 s inside a while loop; on any reload or docker compose recreate it re-applies the iptables rules from the bind-mounted script |
+
+### On fix #5 — why a firewall rule and not a skill override
+
+The initial approach was a workspace-level weather skill override forcing
+`https://wttr.in/...`, on the theory that the OpenClaw bundled skill's
+plain `curl wttr.in/...` form was "wrong". That approach was wrong for
+two reasons that became clear on review:
+
+1. Every bundled skill that hits any HTTP-first service would need the
+   same treatment. Weather today; something else on the next container
+   image upgrade. That's an O(N) maintenance tax that grows with every
+   upstream skill release.
+2. The egress firewall's port-80 block was never a deliberate TLS
+   enforcement decision — it was a side effect of "modern web is HTTPS
+   so we didn't bother". The `searxng` source has had both 80 and 443
+   open from day one. The `gateway` source was inconsistent with that
+   posture, and the inconsistency was load-bearing only for maintenance
+   pain, not for security.
+
+The fix: add `ipt -s "$GW_IP" -p tcp --dport 80 -j ACCEPT` to section 3
+of `configs/egress-firewall.sh`, in addition to the existing 11435 and
+443 rules. The `opendeclawed-egress-firewall-1` container re-runs the
+script every 60 seconds and picks up the change automatically on the
+next sweep. No container restart required for future deploys.
+
+Threat-model justification is in the inline comment of the config file:
+deny-by-default is maintained, malicious-destination filtering happens
+upstream via blocky and the `block_doh_resolver_ips` /
+`block_direct_dns` rules on the same chain, port 443 is already open
+to any destination so exfiltration capability is unchanged, and
+passive eavesdropping on plaintext HTTP is not in the threat model.
 
 Every single one is tracked in git, so `git pull && bash
 scripts/reset-local-state.sh --execute --i-know-what-im-doing` followed
@@ -67,14 +98,18 @@ Walking through the sequence:
    - `start.sh` runs its workspace-seeding loop at the top, which
      copies every directory under `openclaw/skills/` into
      `~/.opendeclawed/workspace/skills/` with envsubst for the
-     skill-level template variables. The new `openclaw/skills/weather/`
-     directory lands at
-     `~/.opendeclawed/workspace/skills/weather/SKILL.md` and
-     overrides the bundled OpenClaw weather skill.
+     skill-level template variables. No weather override lives here
+     anymore — the bundled OpenClaw weather skill works directly
+     once the firewall rule below is in place.
    - `start.sh` brings up the gateway container which bind-mounts
      `~/.opendeclawed/` into `/home/node/.openclaw/`, including the
-     freshly-rendered `openclaw.json` with the tighter session config
-     and the workspace skills dir with the weather override.
+     freshly-rendered `openclaw.json` with the tighter session config.
+   - `start.sh`'s `docker compose up -d` brings up the
+     `opendeclawed-egress-firewall-1` container, which on start reads
+     the bind-mounted `configs/egress-firewall.sh` (now with the
+     port-80 ACCEPT rule for the gateway source) and installs the
+     iptables rules. The 60-second refresh loop then keeps them
+     alive across any subsequent iptables flush.
 
 5. **First agent call.**
    - `scripts/agent-exec.sh "hello"` now uses its new default: a

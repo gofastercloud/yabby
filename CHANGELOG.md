@@ -106,27 +106,41 @@ baseline.
   state tips it over. Pruning harder prevents the transcript ever
   reaching that prompt size in the first place. Mode stays `enforce`.
 
-- **`openclaw/skills/weather/SKILL.md`** (new workspace override).
-  The bundled OpenClaw weather skill at `/app/skills/weather/SKILL.md`
-  inside the gateway container uses `curl "wttr.in/..."` which
-  defaults to **HTTP (port 80)**. The `opendeclawed-egress-firewall`
-  container's ruleset blocks outbound port 80 from the gateway source
-  — only 11435 (mlx-vlm) and 443 (HTTPS) are allowed. Every plain-HTTP
-  weather query timed out. Workspace override forces `https://wttr.in/...`
-  in every example command, with an in-file note warning future
-  maintainers not to drop the `https://` because the firewall will
-  reject it. Workspace path has the highest precedence in OpenClaw's
-  skill lookup order, so the override loads instead of the bundled
-  copy automatically on every start.sh re-seed.
+- **`configs/egress-firewall.sh`** now allows **port 80 outbound from
+  the gateway** (in addition to port 443). The bundled OpenClaw weather
+  skill at `/app/skills/weather/SKILL.md` uses `curl "wttr.in/..."`
+  which defaults to HTTP — the firewall was blocking that, causing
+  every weather call to time out. Initial fix was a workspace-level
+  override at `openclaw/skills/weather/SKILL.md` forcing `https://`,
+  but Dave correctly pushed back that this would require a per-skill
+  override for every bundled OpenClaw skill that hits an HTTP-first
+  service — an O(N) maintenance tax that re-inflicts itself on every
+  container image upgrade. Reverted to the firewall-level fix, which
+  is a single rule change that handles all current and future
+  bundled skills at once.
+
+  **Threat-model rationale** (inline in the config file too): the
+  egress firewall is a deny-by-default allowlist, not a TLS
+  enforcement policy. Port 443 is already open to any destination,
+  so exfiltration capability is unchanged. Passive eavesdropping on
+  plaintext HTTP is not in our threat model (user's home ISP /
+  Tailscale exit path). Malicious-destination filtering still fires
+  via blocky's DNS block lists and the chain's
+  `block_doh_resolver_ips` / `block_direct_dns` rules. The searxng
+  source has had port 80 open from day one for the same reasons;
+  this change brings the gateway source into alignment with that
+  posture.
 
 ### Verified (2026-04-11, live stack, post-fixes)
 
 - **Read tool:** `read(path=USER.md)` returned `# USER.md - About Your
   Human` in 104 s cold / ~14 s warm (via `agent-exec.sh` with fresh
   session).
-- **Weather skill:** `agent-exec.sh "What's the weather in Sydney?"`
-  returned `The weather in Sydney is currently clear with a
-  temperature of 22°C` in 13.9 s.
+- **Weather skill (bundled, no override):** `agent-exec.sh
+  "weather in Sydney"` via the unmodified OpenClaw bundled weather
+  skill returned `22°C, Clear` in 95 s (cold prefill + tool
+  dispatch) after the firewall allowed port 80 on the gateway
+  source.
 - **Prompt cache:** cold 25 906 tok → 144 708 ms; warm (same prefix)
   → 5 949 ms. ~24× speedup, ~100× on prefill rate.
 - **Telegram DM allowlist:** earlier fix (`9e6ef61`) baking
