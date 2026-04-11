@@ -17,23 +17,61 @@ prompts will not fit in 16 GB even with TurboQuant compression.)
 ## Branch workflow (strict)
 
 ```
-feature/*  →  development  →  main  (= release, auto-tagged on merge)
+feature/*  →  main  (= release, auto-tagged on merge when version bumped)
 ```
 
-- **Never commit directly to `main` or `development`.** Both are
-  GitHub-protected. Dave is admin bypass on `main`; external PRs
-  need a review.
-- Every push to `main` runs `.github/workflows/release.yml`, which
-  reads `version` from `pyproject.toml`, extracts the matching
-  `## [X.Y.Z]` section from `CHANGELOG.md`, and creates an annotated
-  tag + GitHub Release. **Release PRs to `main` MUST bump both the
-  version and the changelog**, or the workflow fails loudly.
-- Docs-only pushes to `main` can skip the release with
-  `[skip release]` in the commit message, but that's rare —
-  CHANGELOG entries are how users find out what happened.
-- Feature PRs target `development`, not `main`.
+`main` is the only long-lived branch. Feature branches PR directly
+to `main`. Branch protection requires all four CI checks
+(`lint-and-secrets`, `shellcheck`, `python-syntax`, `pytest`), 1
+review for external contributors, linear history, and blocks force
+push + direct push. Dave has admin bypass on `main` and self-merges
+own PRs via `gh pr merge --squash --admin --delete-branch` once CI
+is green.
+
+Every merge to `main` runs `.github/workflows/release.yml`, which
+reads `version` from `pyproject.toml`, extracts the matching
+`## [X.Y.Z]` section from `CHANGELOG.md`, and creates an annotated
+tag + GitHub Release. **Feature PRs that don't bump the version
+MUST include `[skip-release]` in the PR title** (exact sigil,
+square brackets + hyphen) or release.yml will fail looking for a
+changelog section that doesn't exist. Feature-pack releases work by
+merging N `[skip-release]` PRs, then opening one final release PR
+that bumps version + rolls up the changelog.
 
 Full workflow details: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Why we dropped development
+
+Before v0.4.5 the flow was `feature → development → main` with both
+branches protected. It got dropped on 2026-04-11 for concrete
+reasons, not taste:
+
+- **Drift cost was paid, benefit never was.** For four consecutive
+  releases (v0.4.1, v0.4.2, v0.4.3, v0.4.4) the release PR
+  required manual reconciliation — `development` never received
+  the `pyproject.toml` version bump or the CHANGELOG section, so
+  every release needed a `git checkout origin/main -- pyproject.toml
+  CHANGELOG.md` dance to unbreak the drift. Meanwhile `development`
+  never once served its nominal purpose of batching features for
+  staging. Four paid costs, zero captured benefits.
+- **Double branch protection is a maintenance tax.** Two sets of
+  required checks, two sets of rules to keep in sync, two places a
+  contributor can get confused about the base branch.
+- **External contributors don't need it.** Every other public OSS
+  project on GitHub takes PRs directly against `main` with branch
+  protection doing the gatekeeping. There is nothing `development`
+  added for that audience that `main` protection doesn't already.
+- **Main-only flow maps cleanly onto release PRs.** Feature PRs
+  carry `[skip-release]`, the final release PR bumps version +
+  changelog. No parallel-branch reconciliation. No "which branch is
+  ahead of which" confusion.
+
+If a future agent or contributor proposes reintroducing a
+`development` branch: push back. The drift problem is a
+specification of the staging-branch pattern, not a bug in our
+particular implementation of it. Solo maintainer + occasional
+contributors + automated release-on-merge is the wrong shape for a
+staging branch.
 
 ## Load-bearing design decisions
 
