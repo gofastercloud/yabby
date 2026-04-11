@@ -145,11 +145,89 @@ If it conflicts with a user-level rule, user-level wins.
 - **Secrets live in `secrets.env`**, not environment variables
   baked into files. Scripts source via
   `set -a; source ~/.opendeclawed/secrets.env; set +a`.
-- **The `openclaw cron` path is preferred over launchd for
-  LLM-invoking jobs** (v0.4.0 migration — see `wizard.py::step_register_cron_jobs`).
-  Each cron job runs with `--session isolated --light-context`.
-  launchd is still used for non-LLM jobs (health-check, backup,
-  inbound mail poll, start.sh).
+## Scheduled work: `openclaw cron` is the default, launchd is the exception
+
+**The rule**: anything that **fetches external data**, **touches the
+LLM**, or **produces operator-visible results** runs via
+`openclaw cron` — the agent is the orchestrator, its tools do the
+work, and `cron.delivery.channel = telegram` (or `email`) is how
+results reach the operator. **launchd is reserved for system
+primitives** that have to run *around* the agent rather than *inside*
+it: the agent runtime supervisor itself, boot, health checks,
+backups, the mesh VPN, system updates.
+
+**Why**: Dave's stated principle is "no magic happening outside the
+openclaw ecosystem if we can avoid it". Concretely:
+
+- Every parallel scheduled pipeline on launchd is a second place to
+  look when something goes wrong. Unifying on openclaw cron means
+  the agent's own diagnostics + delivery channels are the single
+  source of truth for "what ran, what it produced, who got told".
+- Delivery is free: openclaw cron already supports
+  `delivery.channel: telegram` (and `email`, and `announce` to the
+  workspace). A launchd pipeline that wants to Telegram has to
+  hand-roll the curl invocation, source `secrets.env`, handle
+  failure-vs-success modes, and risk dumping creds with
+  `bash -x` (the project's single biggest no-no — see
+  `feedback_no_trace_secrets.md`).
+- Observability is free: the agent's session transcript, tool
+  traces, and structured output are all captured in one place
+  when the work runs inside a cron-triggered agent turn.
+- Evolution is free: when the wizard or the schedule or the
+  delivery target changes, the change is one `openclaw cron`
+  field away, not a rewrite of a plist + a wrapper script + a
+  delivery helper.
+
+### What goes where
+
+| Job | Runtime | Why |
+|---|---|---|
+| `com.opendeclawed.mlx-vlm` / `mlx-vlm-restart` | **launchd** | Supervises the agent runtime binary itself. openclaw cron can't run before mlx-vlm is up. |
+| `com.opendeclawed.start` | **launchd** | Boots the Docker stack at login. Pre-agent. |
+| `com.opendeclawed.health` | **launchd** | `scripts/health-check.sh` — system primitive probes, no LLM, no external data fetch. |
+| `com.opendeclawed.backup` | **launchd** | `restic` to external NVMe. System primitive. |
+| `com.opendeclawed.tailscale` | **launchd** | Mesh VPN. System primitive. |
+| `com.opendeclawed.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
+| `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Gemma 4 summary → Telegram). |
+| `blog-post` | **openclaw cron** | LLM-invoking (daily blog publish). |
+| `email-prioritize` | **openclaw cron** | LLM-invoking (inbox triage). |
+| `rss-summarize` | **openclaw cron** | LLM-invoking (narrative summary of advisory feeds). |
+| `calendar-summary` | **openclaw cron** | LLM-invoking (daily agenda). |
+| `wiki-compile` | **openclaw cron** | LLM-invoking (weekly knowledge base build). |
+
+### What's still wrong (follow-up work)
+
+These jobs are currently on launchd but **should** be migrated to
+openclaw cron under the rule above:
+
+- **`com.opendeclawed.advisory-check`** — `scripts/check-advisories.sh`
+  polls CISA / MS-ISAC / HIBP RSS feeds every 30 min and sends raw
+  Telegram alerts on new items. No LLM, but it's **external data
+  crawling** and should run via an agent `web_fetch` + cron
+  delivery channel. Tracked for migration.
+- **`com.opendeclawed.scan-images`** — the grype scanner shipped in
+  PR #16 (v0.4.3+). Runs a local binary (grype) but the result is
+  "read external data, decide if it's newsworthy, report to the
+  operator" — same shape as every openclaw cron job. Tracked for
+  migration (same task as advisory-check).
+- **`com.opendeclawed.resend-inbound`** — polls Resend API every
+  5 min, writes `.eml` to `~/.opendeclawed/inbox/new/`. External
+  data fetch. Arguable because it has to write to the agent's
+  own inbox dir, which is a subtle self-loop. Worth a prototype
+  as part of the same migration. If the prototype is ugly, leave
+  on launchd with a note explaining why.
+- **`com.opendeclawed.vdirsyncer-sync`** — iCloud/Google/M365 iCal
+  → Radicale. Uses the external `vdirsyncer` binary for HTTP +
+  ICS parsing. Replicating in the agent means `web_fetch` + a
+  new ICS parser skill. More work for less benefit. Punt unless
+  the resend-inbound prototype is trivial.
+
+When adding any NEW scheduled work, it **must** default to openclaw
+cron. If you think your new job needs launchd, stop and justify it
+against the table above. If the justification is "the agent can't
+run my work" (e.g. it has to run before the agent exists, or it's
+supervising the agent itself), launchd is correct. Otherwise, use
+openclaw cron.
 
 ## Where to look
 

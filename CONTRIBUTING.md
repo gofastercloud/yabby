@@ -91,6 +91,18 @@ are how users find out what happened.
   `com.opendeclawed.update`), which runs `git pull` to fetch
   reviewed pin updates and then re-pins via `install-launchd.sh`.
   See `CLAUDE.md` for the full reasoning.
+- **New launchd plists for work the agent could do itself.** The
+  default scheduler for any new work that fetches external data,
+  touches the LLM, or produces operator-visible results is
+  **`openclaw cron`**, not launchd. launchd is reserved for system
+  primitives that have to run *around* the agent (the runtime
+  supervisor itself, boot, health checks, backups, the mesh VPN,
+  updates). If you think your new job needs a launchd plist, stop
+  and justify it against the `CLAUDE.md § Scheduled work` table.
+  The principle is "no magic outside the openclaw ecosystem". See
+  also the existing `wizard.py::step_register_cron_jobs` pattern
+  and the `cron.delivery.channel` mechanism that ships results to
+  Telegram / email for free.
 
 ## Code style
 
