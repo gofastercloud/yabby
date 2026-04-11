@@ -2,7 +2,7 @@
 # scripts/wiki-compile.sh — Weekly LLM knowledge base compilation.
 #
 # Implements Karpathy's "LLM Knowledge Base" pattern for infosec:
-#   feed-cache/ (raw) → mlx-vlm.server 26B (librarian) → ~/.opendeclawed/wiki/*.md
+#   feed-cache/ (raw) → mlx-vlm.server 26B (librarian) → ~/.yabby/wiki/*.md
 #
 # Architecture note: this script calls mlx-vlm DIRECTLY via its OpenAI-compat
 # /v1/chat/completions endpoint (not via the OpenClaw gateway).
@@ -18,10 +18,10 @@
 #   compile (default) — process new articles, create/update wiki pages
 #   lint              — monthly consistency pass on existing wiki
 #
-# Runs: Sunday 04:00 via launchd (com.opendeclawed.wiki-compile)
+# Runs: Sunday 04:00 via launchd (com.yabby.wiki-compile)
 # Lint: automatically runs on the first Sunday of each month.
 #
-# Output: ~/.opendeclawed/wiki/
+# Output: ~/.yabby/wiki/
 #   threats/          — attack campaigns, malware families, TTPs
 #   vulnerabilities/  — notable CVEs, zero-days
 #   actors/           — threat actor profiles
@@ -39,16 +39,16 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 MODE="${1:-compile}"
 
 # ── Directories ───────────────────────────────────────────────────────────────
 # Allow env var overrides so test-wiki.sh can use temp dirs without touching
-# the real ~/.opendeclawed/ state.
-WIKI_DIR="${WIKI_DIR:-${HOME}/.opendeclawed/wiki}"
-FEED_CACHE_DIR="${FEED_CACHE_DIR:-${HOME}/.opendeclawed/feed-cache}"
-STATE_FILE="${STATE_FILE:-${HOME}/.opendeclawed/wiki-processed-articles.txt}"
-LOG_DIR="${LOG_DIR:-${HOME}/Library/Logs/opendeclawed}"
+# the real ~/.yabby/ state.
+WIKI_DIR="${WIKI_DIR:-${HOME}/.yabby/wiki}"
+FEED_CACHE_DIR="${FEED_CACHE_DIR:-${HOME}/.yabby/feed-cache}"
+STATE_FILE="${STATE_FILE:-${HOME}/.yabby/wiki-processed-articles.txt}"
+LOG_DIR="${LOG_DIR:-${HOME}/Library/Logs/yabby}"
 LOG_FILE="${LOG_DIR}/wiki-compile.log"
 
 mkdir -p "$WIKI_DIR"/{threats,vulnerabilities,actors,concepts,context}
@@ -64,10 +64,10 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 printf "\n${BOLD}=== Wiki Compile — $(date '+%Y-%m-%d %H:%M:%S %Z') [mode: ${MODE}] ===${RESET}\n"
 
 # ── Pre-flight ────────────────────────────────────────────────────────────────
-# Load MLX_* overrides from ~/.opendeclawed/secrets.env if present. secrets.env
+# Load MLX_* overrides from ~/.yabby/secrets.env if present. secrets.env
 # is the canonical env file in this repo (stop/news-digest/rss-summarize all
 # read it with the same pattern). Permissions are enforced to 600 by the wizard.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
   if [[ "$PERMS" == "600" ]]; then
@@ -476,8 +476,8 @@ if index_match:
     )
 
     with open(index_dir, "w", encoding="utf-8") as fh:
-        fh.write(f"# OpenDeclawed Security Wiki\n\n")
-        fh.write(f"*Compiled by OpenDeclawed. Auto-updated weekly.*  \n")
+        fh.write(f"# yabby Security Wiki\n\n")
+        fh.write(f"*Compiled by yabby. Auto-updated weekly.*  \n")
         fh.write(f"*Last compiled: {today_iso} | Pages: {total_pages}*\n\n")
         for cat in categories:
             if sections[cat]:

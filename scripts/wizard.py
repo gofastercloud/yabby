@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""OpenDeclawed setup wizard.
+"""yabby setup wizard.
 
-Interactive Rich TUI that guides the user through the full OpenDeclawed
+Interactive Rich TUI that guides the user through the full yabby
 setup: system checks, Ollama + model, domain/email, DNS, SMTP, Telegram,
 calendars, config generation, Tailscale, image digest pinning, macOS
 defaults, dotfiles, stack start, and backup.
 
-State is persisted to ~/.opendeclawed/wizard-state.json so the wizard
+State is persisted to ~/.yabby/wizard-state.json so the wizard
 can resume after interruption.
 """
 
@@ -93,7 +93,7 @@ except ImportError as exc:  # pragma: no cover
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = Path(__file__).parent.resolve()
 PROJECT_DIR = SCRIPT_DIR.parent
-CONFIG_DIR = Path.home() / ".opendeclawed"
+CONFIG_DIR = Path.home() / ".yabby"
 STATE_FILE = CONFIG_DIR / "wizard-state.json"
 CONFIG_FILE = CONFIG_DIR / "config"
 ENV_FILE = CONFIG_DIR / ".env"
@@ -131,7 +131,7 @@ def is_complete(state: dict[str, Any], step: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Secrets helpers — ~/.opendeclawed/secrets.env (mode 0600)
+# Secrets helpers — ~/.yabby/secrets.env (mode 0600)
 # ---------------------------------------------------------------------------
 #
 # We migrated off macOS Keychain because launchd jobs on a headless Mac Mini
@@ -261,7 +261,7 @@ def _write_secrets_file(entries: dict[str, str]) -> None:
     old_umask = os.umask(0o077)
     try:
         body_lines = [
-            "# OpenDeclawed secrets — managed by scripts/wizard.py",
+            "# yabby secrets — managed by scripts/wizard.py",
             "# File mode MUST remain 0600. FileVault provides at-rest encryption.",
             "# Source from bash with: set -a; source secrets.env; set +a",
             "",
@@ -276,14 +276,14 @@ def _write_secrets_file(entries: dict[str, str]) -> None:
 
 
 def store_secret(key: str, value: str) -> None:
-    """Idempotently write a secret to ~/.opendeclawed/secrets.env."""
+    """Idempotently write a secret to ~/.yabby/secrets.env."""
     entries = _read_secrets_file()
     entries[key] = value
     _write_secrets_file(entries)
 
 
 def get_secret(key: str) -> str:
-    """Read a secret from ~/.opendeclawed/secrets.env. '' if missing."""
+    """Read a secret from ~/.yabby/secrets.env. '' if missing."""
     return _read_secrets_file().get(key, "")
 
 
@@ -606,11 +606,11 @@ def run_ok(cmd: list[str]) -> bool:
 # Set by install.sh before exec'ing this script. All remote operations fail
 # fast if these are missing (checked in main()) — unless LOCAL_MODE is set, in
 # which case every remote_* call runs as a local bash subprocess.
-MINI_FQDN   = os.environ.get("OPENDECLAWED_MINI_FQDN", "")
-MINI_USER   = os.environ.get("OPENDECLAWED_MINI_USER", "")
-SSH_KEY_PATH = os.environ.get("OPENDECLAWED_SSH_KEY",
-               str(Path.home() / ".ssh" / "opendeclawed"))
-TMUX_SESSION = "opendeclawed"
+MINI_FQDN   = os.environ.get("YABBY_MINI_FQDN", "")
+MINI_USER   = os.environ.get("YABBY_MINI_USER", "")
+SSH_KEY_PATH = os.environ.get("YABBY_SSH_KEY",
+               str(Path.home() / ".ssh" / "yabby"))
+TMUX_SESSION = "yabby"
 
 # Local mode: wizard runs directly on the target Mini instead of driving it
 # over SSH from an admin MacBook. Toggled via --local or when MINI_FQDN is
@@ -721,8 +721,8 @@ def store_remote_secret(key: str, value: str) -> None:
     via `security add-generic-password`, but Keychain was explicitly rejected
     as a secret store (see CLAUDE.md + SECURITY.md) because launchd jobs
     can't reliably unlock it in a headless session. Every caller of this
-    function also writes the same key/value to ~/.opendeclawed/secrets.env or
-    ~/.opendeclawed/.env via store_secret/append_env, which IS where the rest
+    function also writes the same key/value to ~/.yabby/secrets.env or
+    ~/.yabby/.env via store_secret/append_env, which IS where the rest
     of the stack (start.sh, backup.sh, health-check.sh, the gateway config
     renderer) actually reads from. The Keychain write was additionally
     broken in non-interactive / headless contexts: the macOS Security API
@@ -736,7 +736,7 @@ def store_remote_secret(key: str, value: str) -> None:
 
 
 def ensure_tmux_session() -> None:
-    """Create the opendeclawed tmux session on Mini if it doesn't exist."""
+    """Create the yabby tmux session on Mini if it doesn't exist."""
     remote_run(f"tmux new-session -d -s {TMUX_SESSION} 2>/dev/null || true")
 
 
@@ -1416,7 +1416,7 @@ def local_ip() -> str:
 # ---------------------------------------------------------------------------
 
 def write_config(key: str, value: str) -> None:
-    """Append or update KEY=VALUE in ~/.opendeclawed/config."""
+    """Append or update KEY=VALUE in ~/.yabby/config."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     lines = []
     found = False
@@ -1442,11 +1442,11 @@ def read_config(key: str) -> str:
 
 
 def append_env(key: str, value: str) -> None:
-    """Append KEY=VALUE to ~/.opendeclawed/.env (creating it if needed).
+    """Append KEY=VALUE to ~/.yabby/.env (creating it if needed).
 
     Expands leading ~ and $HOME / $VAR references in the value before
     writing, because docker-compose's env-file parser does not do shell
-    expansion — a literal "$HOME/opendeclawed" would land in the file
+    expansion — a literal "$HOME/yabby" would land in the file
     and break downstream consumers. Values containing whitespace, #, or
     quote characters are double-quoted (with backslash escaping) so
     .env parsers can reconstruct them correctly.
@@ -1480,7 +1480,7 @@ def step_welcome(state: dict) -> None:
     console.print(
         Panel(
             "\n".join([
-                "[bold cyan]OpenDeclawed Setup Wizard[/bold cyan]",
+                "[bold cyan]yabby Setup Wizard[/bold cyan]",
                 "",
                 "This wizard will configure your local AI agent from scratch.",
                 "",
@@ -1591,7 +1591,7 @@ def step_install_dir(state: dict) -> None:
     console.rule("[bold]Step 2: Install Directory[/bold]")
 
     saved = state["data"].get("mini_install_dir", "")
-    default = saved or "~/opendeclawed"
+    default = saved or "~/yabby"
     install_dir = prompt("Install directory on Mini", default=default)
 
     state["data"]["mini_install_dir"] = install_dir
@@ -1695,8 +1695,8 @@ def step_mlx_model(state: dict) -> None:
             }
         },
     }
-    remote_run("mkdir -p ~/.opendeclawed/agents/assistant/agent", check=True)
-    auth_profile_path = "~/.opendeclawed/agents/assistant/agent/auth-profiles.json"
+    remote_run("mkdir -p ~/.yabby/agents/assistant/agent", check=True)
+    auth_profile_path = "~/.yabby/agents/assistant/agent/auth-profiles.json"
     # remote_write_file resolves ~ internally via _resolve_remote_path, so the
     # path is safe to pass as-is. The follow-up chmod must ALSO resolve ~
     # because bash's `chmod 600 '~/...'` does NOT expand a single-quoted
@@ -1845,7 +1845,7 @@ def step_cloudflare_dns(state: dict) -> None:
         cf_token_url = (
             "https://dash.cloudflare.com/profile/api-tokens/create"
             "?permissionGroupKeys=dns_records%3Aedit%2Czone%3Aread"
-            "&name=opendeclawed"
+            "&name=yabby"
         )
         console.print(
             Panel(
@@ -2281,7 +2281,7 @@ def step_generate_configs(state: dict) -> None:
     owner_email = state["data"]["owner_email"]
     agent_name = state["data"].get("agent_name", "Declawed")
     model_tag = state["data"].get("model_tag", "gemma4:26b")
-    install_dir = state["data"].get("opendeclawed_dir", str(PROJECT_DIR))
+    install_dir = state["data"].get("yabby_dir", str(PROJECT_DIR))
 
     # SearXNG secret — honour any value that's already in secrets.env
     # (e.g. from the non-interactive seed flow, which pre-generates these
@@ -2301,10 +2301,10 @@ def step_generate_configs(state: dict) -> None:
     store_remote_secret("OPENCLAW_GATEWAY_TOKEN", gateway_token)
 
     # Persist env vars
-    mini_install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    mini_install_dir = state["data"].get("mini_install_dir", "~/yabby")
     append_env("SEARXNG_SECRET", searxng_secret)
-    append_env("OPENDECLAWED_DIR", mini_install_dir)
-    append_env("OPENDECLAWED_CONFIG_DIR", "$HOME/.opendeclawed")
+    append_env("YABBY_DIR", mini_install_dir)
+    append_env("YABBY_CONFIG_DIR", "$HOME/.yabby")
     append_env("MLX_MODEL_ID", model_tag)
     append_env("OWNER_EMAIL", owner_email)
     append_env("ASSISTANT_EMAIL", assistant_email)
@@ -2383,7 +2383,7 @@ def step_generate_configs(state: dict) -> None:
 
     # Radicale config + users — was previously set up by hand during the
     # initial dogfood install and never codified. The radicale container
-    # bind-mounts ${HOME}/.opendeclawed/radicale/config:/config:ro and
+    # bind-mounts ${HOME}/.yabby/radicale/config:/config:ro and
     # expects /config/config (main config) + /config/users (htpasswd) to
     # exist, or it crash-loops with "Failed to load config file".
     #
@@ -2433,8 +2433,8 @@ def step_generate_configs(state: dict) -> None:
 
     # Rsync generated configs to Mini
     console.print("[cyan]Syncing configs to Mini...[/cyan]")
-    remote_run(f"mkdir -p ~/.opendeclawed")
-    remote_upload(CONFIG_DIR, "~/.opendeclawed/")
+    remote_run(f"mkdir -p ~/.yabby")
+    remote_upload(CONFIG_DIR, "~/.yabby/")
 
     console.print("[green]Configs generated and synced to Mini.[/green]")
     mark_complete(state, 10)
@@ -2606,7 +2606,7 @@ def step_pin_images(state: dict) -> None:
             progress.advance(task)
 
     # Rsync updated docker-compose.yml to Mini
-    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    install_dir = state["data"].get("mini_install_dir", "~/yabby")
     remote_upload(DOCKER_COMPOSE, f"{install_dir}/docker-compose.yml")
     console.print("[green]docker-compose.yml pinned and synced to Mini.[/green]")
     mark_complete(state, 12)
@@ -2724,16 +2724,16 @@ def step_start_stack(state: dict) -> None:
     """Step 15: Start the stack on Mini."""
     console.rule("[bold]Step 15: Start the Stack[/bold]")
 
-    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    install_dir = state["data"].get("mini_install_dir", "~/yabby")
     scripts_dir = f"{install_dir}/scripts"
 
-    # Pre-create ~/.opendeclawed/state on the Mini for the openclaw-gateway
-    # nested mount. docker-compose mounts ~/.opendeclawed read-only at
-    # /home/node/.opendeclawed, then mounts the openclaw-data volume on top
+    # Pre-create ~/.yabby/state on the Mini for the openclaw-gateway
+    # nested mount. docker-compose mounts ~/.yabby read-only at
+    # /home/node/.yabby, then mounts the openclaw-data volume on top
     # at .../state. Docker cannot create state/ inside a read-only parent
     # at runtime — it must already exist on the host. Defence in depth:
     # scripts/start.sh also does this.
-    remote_run("mkdir -p ~/.opendeclawed/state")
+    remote_run("mkdir -p ~/.yabby/state")
 
     # v0.6.0: the host-side guard.py dep install is gone. Injection
     # screening now runs inside the prompt-shield container, whose
@@ -2755,7 +2755,7 @@ def step_start_stack(state: dict) -> None:
         console.print("[green]launchd agents installed.[/green]")
 
     # Start the stack in a tmux window (may take several minutes on first run)
-    console.print("\n[cyan]Starting OpenDeclawed stack on Mini...[/cyan]")
+    console.print("\n[cyan]Starting yabby stack on Mini...[/cyan]")
     console.print("[dim]Running in tmux — first run pulls container images.[/dim]\n")
     rc = tmux_run_job("stack-start", f"bash {scripts_dir}/start.sh")
     if rc != 0:
@@ -2835,7 +2835,7 @@ def step_backup(state: dict) -> None:
     """Step 16: Restic backup setup."""
     console.rule("[bold]Step 16: Backup Setup[/bold]")
 
-    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    install_dir = state["data"].get("mini_install_dir", "~/yabby")
 
     # Detect external volumes on Mini
     console.print("[dim]Detecting external volumes on Mini...[/dim]")
@@ -2861,7 +2861,7 @@ def step_backup(state: dict) -> None:
         vol_choice = prompt("Use which volume for backups? (number, or Enter to skip)", default="")
         if vol_choice.isdigit() and int(vol_choice) < len(external_vols):
             chosen = external_vols[int(vol_choice)]
-            backup_dest = f"/Volumes/{chosen}/backups/opendeclawed"
+            backup_dest = f"/Volumes/{chosen}/backups/yabby"
             state["data"]["backup_dest"] = backup_dest
             write_config("BACKUP_DEST", backup_dest)
             console.print(f"[green]Backup destination: {backup_dest}[/green]")
@@ -2871,7 +2871,7 @@ def step_backup(state: dict) -> None:
         console.print("[dim]No external volumes detected on Mini.[/dim]")
         custom_dest = prompt(
             "Backup destination path on Mini (or Enter to skip)",
-            default="~/opendeclawed-backup",
+            default="~/yabby-backup",
         )
         if custom_dest.strip():
             backup_dest = custom_dest.strip()
@@ -2879,7 +2879,7 @@ def step_backup(state: dict) -> None:
             write_config("BACKUP_DEST", backup_dest)
 
     if not backup_dest:
-        console.print("[dim]Backup setup skipped — configure BACKUP_DEST in ~/.opendeclawed/config later.[/dim]")
+        console.print("[dim]Backup setup skipped — configure BACKUP_DEST in ~/.yabby/config later.[/dim]")
         mark_complete(state, 16)
         return
 
@@ -2945,13 +2945,13 @@ def step_backup(state: dict) -> None:
 def step_harden_ssh(state: dict) -> None:
     """Step 17: Harden SSH on Mini.
 
-    install.sh already created the key (~/.ssh/opendeclawed) and deposited it.
+    install.sh already created the key (~/.ssh/yabby) and deposited it.
     This step writes the hardened sshd config remotely and disables password auth.
     """
     console.rule("[bold]Step 17: SSH Hardening[/bold]")
 
-    BOOTSTRAP_CONF = "/etc/ssh/sshd_config.d/100-opendeclawed-bootstrap.conf"
-    HARDENED_CONF  = "/etc/ssh/sshd_config.d/200-opendeclawed-hardened.conf"
+    BOOTSTRAP_CONF = "/etc/ssh/sshd_config.d/100-yabby-bootstrap.conf"
+    HARDENED_CONF  = "/etc/ssh/sshd_config.d/200-yabby-hardened.conf"
 
     # Check if already hardened
     if remote_ok(f"test -f {HARDENED_CONF}"):
@@ -2992,8 +2992,8 @@ def step_harden_ssh(state: dict) -> None:
         return
 
     hardened_content = textwrap.dedent(f"""\
-        # OpenDeclawed — hardened sshd config
-        # Replaces 100-opendeclawed-bootstrap.conf (temporary password auth)
+        # yabby — hardened sshd config
+        # Replaces 100-yabby-bootstrap.conf (temporary password auth)
         #
         # Auth
         PasswordAuthentication no
@@ -3023,7 +3023,7 @@ def step_harden_ssh(state: dict) -> None:
     console.print("[green]SSH hardened on Mini — password auth disabled.[/green]")
     console.print(
         f"[dim]Connect with: ssh -i {SSH_KEY_PATH} {MINI_USER}@{MINI_FQDN}[/dim]\n"
-        f"[dim]Or via alias: ssh {os.environ.get('OPENDECLAWED_MINI_HOST', 'claw-ts')}[/dim]"
+        f"[dim]Or via alias: ssh {os.environ.get('YABBY_MINI_HOST', 'claw-ts')}[/dim]"
     )
     mark_complete(state, 17)
 
@@ -3043,7 +3043,7 @@ def _print_ssh_client_config(current_user: str) -> None:
         f"Host claw\n"
         f"    HostName {lan_ip}\n"
         f"    User {current_user}\n"
-        f"    IdentityFile ~/.ssh/opendeclawed\n"
+        f"    IdentityFile ~/.ssh/yabby\n"
         f"    # PQC-hybrid key exchange (degrades gracefully on older OpenSSH)\n"
         f"    KexAlgorithms {kex}\n"
         f"    # Multiplexing: reuse connection for 5 min after last session\n"
@@ -3060,7 +3060,7 @@ def _print_ssh_client_config(current_user: str) -> None:
         f"Host claw-ts\n"
         f"    HostName {ts_ip}\n"
         f"    User {current_user}\n"
-        f"    IdentityFile ~/.ssh/opendeclawed\n"
+        f"    IdentityFile ~/.ssh/yabby\n"
         f"    KexAlgorithms {kex}\n"
         f"    ControlMaster auto\n"
         f"    ControlPath ~/.ssh/cm-%r@%h:%p\n"
@@ -3094,7 +3094,7 @@ def step_blog_setup(state: dict) -> None:
     domain = state["data"].get("domain", "")
     blog_domain = f"blog.{domain}"
     agent_name = state["data"].get("agent_name", "Declawed")
-    install_dir = state["data"].get("mini_install_dir", "~/opendeclawed")
+    install_dir = state["data"].get("mini_install_dir", "~/yabby")
 
     console.print(
         Panel(
@@ -3214,7 +3214,7 @@ def step_blog_setup(state: dict) -> None:
     # ── Step 3: Create (or reuse) the tunnel via REST API ────────────────────
     # config_src=cloudflare → "remotely managed" tunnel (ingress config
     # served from Cloudflare's side; no tunnel config file needed in-container).
-    tunnel_name = "opendeclawed-blog"
+    tunnel_name = "yabby-blog"
     console.print(f"  Creating tunnel '{tunnel_name}'...")
 
     # Idempotency: check if a tunnel with this name already exists
@@ -3305,9 +3305,9 @@ def step_blog_setup(state: dict) -> None:
     ghost_url = f"https://{blog_domain}"
     quoted_url = shlex.quote(ghost_url)
     remote_run(
-        f"grep -q '^GHOST_URL=' ~/.opendeclawed/secrets.env 2>/dev/null && "
-        f"sed -i '' {shlex.quote(f's|^GHOST_URL=.*|GHOST_URL={ghost_url}|')} ~/.opendeclawed/secrets.env || "
-        f"(umask 077 && echo GHOST_URL={quoted_url} >> ~/.opendeclawed/secrets.env)"
+        f"grep -q '^GHOST_URL=' ~/.yabby/secrets.env 2>/dev/null && "
+        f"sed -i '' {shlex.quote(f's|^GHOST_URL=.*|GHOST_URL={ghost_url}|')} ~/.yabby/secrets.env || "
+        f"(umask 077 && echo GHOST_URL={quoted_url} >> ~/.yabby/secrets.env)"
     )
     console.print(f"  [green]GHOST_URL={ghost_url} written to secrets.env[/green]")
 
@@ -3317,7 +3317,7 @@ def step_blog_setup(state: dict) -> None:
     rc = tmux_run_job(
         "blog-start",
         f"cd {install_dir} && "
-        f"set -a && source ~/.opendeclawed/secrets.env && set +a && "
+        f"set -a && source ~/.yabby/secrets.env && set +a && "
         f"docker compose -f docker-compose.blog.yml up -d"
     )
     if rc != 0:
@@ -3332,7 +3332,7 @@ def step_blog_setup(state: dict) -> None:
     # account via the setup endpoint, mints an admin session cookie via
     # POST /ghost/api/admin/session (requires X-Forwarded-Proto: https and
     # security__staffDeviceVerification=false, both already wired into
-    # docker-compose.blog.yml), creates an "opendeclawed" custom integration,
+    # docker-compose.blog.yml), creates an "yabby" custom integration,
     # and writes GHOST_OWNER_PASSWORD + GHOST_ADMIN_API_KEY to secrets.env.
     # Idempotent: re-runs detect the existing key and verify it instead of
     # recreating.
@@ -3347,12 +3347,12 @@ def step_blog_setup(state: dict) -> None:
                 f"[yellow]Ghost was deployed but the headless setup script failed "
                 f"(exit={rc}).[/yellow]\n\n"
                 f"Check the log on the Mini:\n"
-                f"  [dim]ssh mini tail -50 ~/.opendeclawed/logs/ghost-setup.log[/dim]\n\n"
+                f"  [dim]ssh mini tail -50 ~/.yabby/logs/ghost-setup.log[/dim]\n\n"
                 f"Fallback (manual): visit https://{blog_domain}/ghost, create your\n"
                 f"admin account, then Settings → Integrations → Add custom integration\n"
                 f"and append the Admin API key to secrets.env on the Mini:\n"
                 f"  [dim]echo \"GHOST_ADMIN_API_KEY='<id>:<secret>'\" \\\n"
-                f"    >> ~/.opendeclawed/secrets.env[/dim]",
+                f"    >> ~/.yabby/secrets.env[/dim]",
                 title="Blog Ready (manual finish required)",
                 border_style="yellow",
             )
@@ -3387,7 +3387,7 @@ def step_blog_setup(state: dict) -> None:
             f"  Ghost   : running (Docker)\n"
             f"  Tunnel  : {tunnel_id[:8]}... connected\n\n"
             f"Owner password and Admin API key have been written to\n"
-            f"[dim]~/.opendeclawed/secrets.env[/dim] on the Mini.\n\n"
+            f"[dim]~/.yabby/secrets.env[/dim] on the Mini.\n\n"
             + ("[green]Admin login details have been sent to your Telegram.[/green]\n"
                if delivered else
                "[yellow]Admin login details could NOT be sent to Telegram — run\n"
@@ -3415,7 +3415,7 @@ def step_blog_setup(state: dict) -> None:
 # inside the container (persisted via the openclaw-data volume). All jobs
 # deliver their summary back to Telegram via the announce path.
 
-OPENCLAW_CONTAINER = "opendeclawed-openclaw-gateway-1"
+OPENCLAW_CONTAINER = "yabby-openclaw-gateway-1"
 
 CRON_JOBS: list[dict[str, str]] = [
     {
@@ -3428,7 +3428,7 @@ CRON_JOBS: list[dict[str, str]] = [
         # (Australia/Sydney) = 05:00 UTC. The agent invokes the existing
         # scripts/post-daily-blog.sh via its `exec` tool — the host
         # scripts/ directory is bind-mounted read-only into the gateway
-        # container at /opt/opendeclawed-scripts (see docker-compose.yml).
+        # container at /opt/yabby-scripts (see docker-compose.yml).
         #
         # This is deliberately routed through openclaw cron + an agent
         # turn rather than a standalone launchd plist, per the
@@ -3442,7 +3442,7 @@ CRON_JOBS: list[dict[str, str]] = [
         "message": (
             "Publish today's daily news roundup blog post. "
             "Use your `exec` tool to run: "
-            "`bash /opt/opendeclawed-scripts/post-daily-blog.sh`. "
+            "`bash /opt/yabby-scripts/post-daily-blog.sh`. "
             "The script is self-contained: it fetches the RSS feeds, "
             "enriches the top items via SearXNG, calls the local "
             "mlx-vlm server for the post body, publishes to Ghost, "
@@ -3459,7 +3459,7 @@ CRON_JOBS: list[dict[str, str]] = [
     {
         "name": "Email prioritize",
         "schedule": "*/15 * * * *",
-        "message": "Scan ~/.opendeclawed/inbox/new/ for unread email and classify each by urgency. Send a Telegram summary. Move processed messages to cur/ with a Seen flag.",
+        "message": "Scan ~/.yabby/inbox/new/ for unread email and classify each by urgency. Send a Telegram summary. Move processed messages to cur/ with a Seen flag.",
     },
     {
         "name": "RSS summarize",
@@ -3481,7 +3481,7 @@ CRON_JOBS: list[dict[str, str]] = [
         # "openclaw cron is the default" rule in CLAUDE.md § Scheduled
         # work. The agent invokes scripts/check-advisories.sh via its
         # `exec` tool (host scripts/ is bind-mounted at
-        # /opt/opendeclawed-scripts — see docker-compose.yml). The
+        # /opt/yabby-scripts — see docker-compose.yml). The
         # script sources secrets.env on the host and sends per-item
         # Telegram alerts itself (same pattern as post-daily-blog);
         # the cron delivery channel then relays a one-paragraph run
@@ -3493,7 +3493,7 @@ CRON_JOBS: list[dict[str, str]] = [
         "message": (
             "Run the advisory RSS poller. "
             "Use your `exec` tool to run: "
-            "`bash /opt/opendeclawed-scripts/check-advisories.sh`. "
+            "`bash /opt/yabby-scripts/check-advisories.sh`. "
             "The script polls CISA / MS-ISAC / HIBP / ACSC advisory "
             "feeds, diffs against its state file, and Telegrams any "
             "new items itself. It is idempotent: runs with no new "
@@ -3518,7 +3518,7 @@ CRON_JOBS: list[dict[str, str]] = [
         "message": (
             "Run the daily container image vulnerability scan. "
             "Use your `exec` tool to run: "
-            "`bash /opt/opendeclawed-scripts/scan-images.sh`. "
+            "`bash /opt/yabby-scripts/scan-images.sh`. "
             "The script runs grype against each SHA256-pinned compose "
             "image, compares against the previous baseline, and "
             "Telegrams directly only when there are NEW or RESOLVED "
@@ -3563,7 +3563,7 @@ def _register_cron(
         f'--to "${{TELEGRAM_USER_ID}}"'
     )
     remote_cmd = (
-        f"set -a && source ~/.opendeclawed/secrets.env && set +a && "
+        f"set -a && source ~/.yabby/secrets.env && set +a && "
         f"docker exec -e TZ -e TELEGRAM_USER_ID {OPENCLAW_CONTAINER} "
         f"sh -lc {shlex.quote(inner)}"
     )
@@ -3596,7 +3596,7 @@ def step_register_cron_jobs(state: dict) -> None:
     # gateway's own node runtime and remove any prior jobs whose names match
     # ours. Failures here are non-fatal — `cron add` below will still proceed
     # and the user can remove duplicates manually via `openclaw cron list`.
-    console.print("[cyan]Clearing any previously registered OpenDeclawed cron jobs...[/cyan]")
+    console.print("[cyan]Clearing any previously registered yabby cron jobs...[/cyan]")
     cleanup_js = (
         "let d='';"
         "process.stdin.on('data',c=>d+=c).on('end',()=>{"
@@ -3649,7 +3649,7 @@ def step_done(state: dict) -> None:
     ts_hostname = tailscale_hostname() or "your-tailscale-hostname"
 
     lines = [
-        "[bold green]OpenDeclawed is running![/bold green]",
+        "[bold green]yabby is running![/bold green]",
         "",
         "[bold]Access:[/bold]",
         f"  Dozzle (local):    http://127.0.0.1:9999",
@@ -3794,7 +3794,7 @@ def step_specialist_system_check(state: dict) -> None:
 
 
 def step_specialist_write_config(state: dict) -> None:
-    """Write ~/.opendeclawed/config and openclaw.json for the specialist node."""
+    """Write ~/.yabby/config and openclaw.json for the specialist node."""
     console.rule("[bold]Specialist — Writing Config[/bold]")
 
     specialist_name = os.environ.get("SPECIALIST_NAME", "specialist")
@@ -3803,9 +3803,9 @@ def step_specialist_write_config(state: dict) -> None:
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
-    # ~/.opendeclawed/config — sourced by start.sh / health-check.sh equivalents
+    # ~/.yabby/config — sourced by start.sh / health-check.sh equivalents
     config_content = textwrap.dedent(f"""\
-        # OpenDeclawed specialist config — generated by wizard.py --specialist
+        # yabby specialist config — generated by wizard.py --specialist
         SPECIALIST_MODE=true
         SPECIALIST_NAME={specialist_name}
         PRIMARY_TAILSCALE_FQDN={primary_fqdn}
@@ -3815,7 +3815,7 @@ def step_specialist_write_config(state: dict) -> None:
     config_file.write_text(config_content)
     console.print(f"  Written: {config_file}")
 
-    # ~/.opendeclawed/openclaw.json — mounted read-only into the gateway container.
+    # ~/.yabby/openclaw.json — mounted read-only into the gateway container.
     # Uses the local Ollama sidecar (http://ollama:11434/v1).
     # No Radicale / SearXNG / Resend — specialist nodes don't run those services;
     # they escalate to the primary Mac Mini over Tailscale when they need them.
@@ -3989,7 +3989,7 @@ def step_specialist_done(state: dict) -> None:
             f"  2. Health check: curl http://{ts_ip}:18789/healthz\n"
             "  3. Restart primary gateway to load new config\n\n"
             "Attach to logs:\n"
-            f"  ssh pi@{ts_ip} 'docker compose -f opendeclawed/docker-compose.specialist.yml logs -f'",
+            f"  ssh pi@{ts_ip} 'docker compose -f yabby/docker-compose.specialist.yml logs -f'",
             title="[green]Specialist Ready[/green]",
             border_style="green",
         )
@@ -4007,7 +4007,7 @@ def run_specialist(config_path: str) -> None:
 
     console.print(
         Panel(
-            "[bold cyan]OpenDeclawed Specialist Setup[/bold cyan]\n\n"
+            "[bold cyan]yabby Specialist Setup[/bold cyan]\n\n"
             "Configuring this device as a specialist sub-agent.\n"
             "Config sourced from: " + config_path,
             title="Specialist Mode",
@@ -4059,7 +4059,7 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
     NI_ANSWERS.clear()
     NI_ANSWERS.update({
         # ── step_install_dir ─────────────────────────────────────────────
-        "Install directory on Mini": lambda: state["data"].get("mini_install_dir") or "~/opendeclawed",
+        "Install directory on Mini": lambda: state["data"].get("mini_install_dir") or "~/yabby",
         # ── step_mlx_model ───────────────────────────────────────────────
         "MLX model id": lambda: state["data"].get("mlx_model_id") or DEFAULT_MLX_MODEL_ID,
         # ── step_agent_name (via prompt() wrapper after our earlier fix) ─
@@ -4133,7 +4133,7 @@ def _run_non_interactive(seed_path: Path) -> None:
 
     console.print(
         Panel(
-            f"[bold cyan]OpenDeclawed — non-interactive setup[/bold cyan]\n\n"
+            f"[bold cyan]yabby — non-interactive setup[/bold cyan]\n\n"
             f"  Seed file     : [cyan]{seed_path}[/cyan]\n"
             f"  Dry run       : {DRY_RUN}\n"
             f"  Force fresh   : {FORCE}\n"
@@ -4187,7 +4187,7 @@ def _run_non_interactive(seed_path: Path) -> None:
 
     if not LOCAL_MODE and (not MINI_FQDN or not MINI_USER):
         console.print(
-            "[red]OPENDECLAWED_MINI_FQDN and OPENDECLAWED_MINI_USER must be set "
+            "[red]YABBY_MINI_FQDN and YABBY_MINI_USER must be set "
             "before the non-interactive path can reach the Mini "
             "(or pass --local to run directly on the Mini).[/red]"
         )
@@ -4247,7 +4247,7 @@ def main() -> None:
     global NON_INTERACTIVE, DRY_RUN, FORCE, GENERATE_MISSING
 
     parser = argparse.ArgumentParser(
-        description="OpenDeclawed setup wizard",
+        description="yabby setup wizard",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -4346,12 +4346,12 @@ def main() -> None:
 
     if not MINI_FQDN or not MINI_USER:
         console.print(
-            "[red]OPENDECLAWED_MINI_FQDN and OPENDECLAWED_MINI_USER must be set.[/red]\n"
+            "[red]YABBY_MINI_FQDN and YABBY_MINI_USER must be set.[/red]\n"
             "Run the wizard via install.sh, which sets these automatically.\n\n"
             "For manual invocation:\n"
-            "  export OPENDECLAWED_MINI_FQDN=claw.your-tailnet.ts.net\n"
-            "  export OPENDECLAWED_MINI_USER=yourname\n"
-            "  export OPENDECLAWED_SSH_KEY=~/.ssh/opendeclawed\n"
+            "  export YABBY_MINI_FQDN=claw.your-tailnet.ts.net\n"
+            "  export YABBY_MINI_USER=yourname\n"
+            "  export YABBY_SSH_KEY=~/.ssh/yabby\n"
             "  uv run scripts/wizard.py"
         )
         sys.exit(1)

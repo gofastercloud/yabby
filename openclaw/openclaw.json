@@ -1,6 +1,6 @@
-// OpenDeclawed gateway configuration — OpenClaw 2026.4.9+ schema
+// yabby gateway configuration — OpenClaw 2026.4.9+ schema
 // JSON5 format: comments + trailing commas allowed.
-// All secrets sourced from ~/.opendeclawed/secrets.env via envsubst at install
+// All secrets sourced from ~/.yabby/secrets.env via envsubst at install
 // time. Never commit real values.
 //
 // Required env vars (populated by scripts/wizard.py into secrets.env):
@@ -37,7 +37,7 @@
   // Auth: the gateway enforces auth-profiles.json presence for any provider
   // name except "ollama" (hardcoded bypass). mlx-vlm.server itself ignores
   // the key. The wizard writes a dummy profile at:
-  //   ~/.opendeclawed/agents/assistant/agent/auth-profiles.json
+  //   ~/.yabby/agents/assistant/agent/auth-profiles.json
   "models": {
     "mode": "merge",
     "providers": {
@@ -242,7 +242,7 @@
   //
   // Capability restored vs the group:runtime-only status quo:
   //   - fs_read  → research skill reads skill files; email-prioritize
-  //                reads ~/.opendeclawed/inbox/new/*.eml
+  //                reads ~/.yabby/inbox/new/*.eml
   //   - fs_write/edit/apply_patch → post-blog drafts, config edits,
   //                rss-summarize writes its narrative output
   //   - web_search → news-digest, research skill, check-advisories
@@ -275,7 +275,7 @@
     // delegating to the acpx/codex-acp sandbox runtime, which requires an
     // npm install of @zed-industries/codex-acp on first use that fails on
     // a read-only fs. The gateway container is already isolated from the
-    // host (it bind-mounts only ~/.opendeclawed and the project skills/
+    // host (it bind-mounts only ~/.yabby and the project skills/
     // tools dirs); the agent's blast radius is whatever the container can
     // reach, which is appropriate for a deny-by-default deployment.
     "exec": {

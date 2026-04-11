@@ -8,10 +8,10 @@
 ## Framing (read this first)
 
 The Prompt Shield is **defence in depth**, not a load-bearing
-security control. The real security posture of OpenDeclawed comes
+security control. The real security posture of yabby comes
 from the existing stack: firewall allowlists per container,
 isolated-session cron, read-only rootfs, SHA256-pinned images,
-`~/.opendeclawed/secrets.env` mode 0600, FileVault. The Shield is a
+`~/.yabby/secrets.env` mode 0600, FileVault. The Shield is a
 cherry-on-top layer that closes three gaps:
 
 1. **Centralisation.** Pre-v0.6.0, `scripts/guard.py` was invoked
@@ -86,7 +86,7 @@ framing.
   unnecessary for this topology and was explicitly descoped from
   v0.6.0. Revisit if the dress rehearsal proves otherwise.
 - **Not standalone-ready.** The Shield ships inside the
-  OpenDeclawed repo under `prompt-shield/` and is configured for
+  yabby repo under `prompt-shield/` and is configured for
   this stack's topology. Extracting it into its own repo is a
   future exercise; do not add documentation or generalisation
   work for that now.
@@ -276,7 +276,7 @@ unchanged.
   # OpenAI-compatible endpoint at http://host.docker.internal:11435/v1
   # via the extra_hosts hijack on the gateway service below.
   prompt-shield:
-    image: opendeclawed/prompt-shield@sha256:DIGEST_SET_BY_install-launchd.sh
+    image: yabby/prompt-shield@sha256:DIGEST_SET_BY_install-launchd.sh
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -293,7 +293,7 @@ unchanged.
       # from secrets.env via the env_file directive below.
       PROMPT_SHIELD_ALERT_CHANNEL: "telegram"
     env_file:
-      - ${OPENDECLAWED_SECRETS_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/secrets.env}
+      - ${YABBY_SECRETS_ENV_FILE:-${YABBY_CONFIG_DIR:-$HOME/.yabby}/secrets.env}
     tmpfs:
       - /tmp:size=32m,mode=1777
     extra_hosts:
@@ -308,7 +308,7 @@ unchanged.
     # Docker's default and Dozzle watches every container on the socket.
     # The label below just surfaces it in Dozzle's UI with a readable name.
     labels:
-      dev.dozzle.group: "opendeclawed"
+      dev.dozzle.group: "yabby"
       dev.dozzle.name: "prompt-shield"
     healthcheck:
       # Internal /healthz endpoint: 200 when model is loaded and upstream
@@ -422,7 +422,7 @@ a caller concern.
 
 All deps are pinned to versions ≥ 14 days old per the project's
 supply-chain age gate
-([feedback_supply_chain.md](../../.claude/projects/-Users-dave-Code-projects-opendeclawed/memory/feedback_supply_chain.md)).
+([feedback_supply_chain.md](../../.claude/projects/-Users-dave-Code-projects-yabby/memory/feedback_supply_chain.md)).
 
 ### Request flow
 
@@ -571,7 +571,7 @@ scripts themselves stay):
 
 Dozzle picks up the container automatically via the Docker socket
 watch. The `dev.dozzle.group` + `dev.dozzle.name` labels surface it
-under the "opendeclawed" group in the UI. No extra config needed.
+under the "yabby" group in the UI. No extra config needed.
 
 ### Failure modes
 

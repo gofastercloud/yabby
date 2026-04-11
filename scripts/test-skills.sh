@@ -30,7 +30,7 @@ skip() { printf "${YELLOW}[SKIP]${RESET}  %s\n" "$*"; }
 fail() { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 LIVE_SEND=false
 SKIP_AGENT=false
@@ -62,7 +62,7 @@ TESTS=(
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 secrets_check() {
-  local f="${HOME}/.opendeclawed/secrets.env"
+  local f="${HOME}/.yabby/secrets.env"
   [[ -f "$f" ]] || { fail "secrets.env missing"; return 1; }
   # shellcheck disable=SC1090
   set -a; source "$f"; set +a
@@ -150,8 +150,8 @@ test_email_prioritize() {
     return
   fi
 
-  local inbox_new="${HOME}/.opendeclawed/inbox/new"
-  local inbox_cur="${HOME}/.opendeclawed/inbox/cur"
+  local inbox_new="${HOME}/.yabby/inbox/new"
+  local inbox_cur="${HOME}/.yabby/inbox/cur"
   mkdir -p "$inbox_new" "$inbox_cur"
 
   # Synth a test .eml — RFC822 minimal.
@@ -247,7 +247,7 @@ test_news_digest_dryrun() {
   # network path the real script uses is working.
   # Krebs is public and permissive; FeedBurner 403s without a full browser UA.
   local test_url="https://krebsonsecurity.com/feed/"
-  local ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 OpenDeclawed-Test/1.0"
+  local ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 yabby-Test/1.0"
   # Pipefail + head -c = SIGPIPE on curl. Fetch to a temp file instead.
   local tmp_feed
   tmp_feed="$(mktemp /tmp/test-skills-feed.XXXXXX.xml)"

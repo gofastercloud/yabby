@@ -1,4 +1,4 @@
-# OpenDeclawed end-to-end test plan
+# yabby end-to-end test plan
 
 **Purpose:** a runbook that exercises every agent skill, every scheduled
 launchd job, and every integration point (email in/out, RSS, blog, calendar,
@@ -12,7 +12,7 @@ or a future agent task driving a fresh-install verification.
   shows 9 healthy containers, `curl http://127.0.0.1:11435/v1/models` returns
   `mlx-community/gemma-4-26b-a4b-it-4bit`, `curl http://127.0.0.1:18789/healthz`
   returns 200)
-- Secrets loaded: `set -a; source ~/.opendeclawed/secrets.env; source ~/.opendeclawed/.env; set +a`
+- Secrets loaded: `set -a; source ~/.yabby/secrets.env; source ~/.yabby/.env; set +a`
 - OWNER_EMAIL, TELEGRAM_BOT_TOKEN, TELEGRAM_USER_ID, RESEND_API_KEY,
   DOMAIN, ASSISTANT_EMAIL all set in secrets.env
 - For blog tests: GHOST_URL, GHOST_ADMIN_API_KEY in secrets.env and the blog
@@ -58,7 +58,7 @@ curl -sf http://127.0.0.1:11435/v1/models | uv run python -m json.tool
 ```
 
 **Pass:** JSON with `data[0].id == "mlx-community/gemma-4-26b-a4b-it-4bit"`.
-**Fail triage:** `ps aux | grep mlx_vlm`, `tail -50 ~/Library/Logs/opendeclawed/mlx-vlm.err.log`,
+**Fail triage:** `ps aux | grep mlx_vlm`, `tail -50 ~/Library/Logs/yabby/mlx-vlm.err.log`,
 `launchctl list | grep mlx-vlm` (should show PID + exit code 0).
 
 ### 1.2 Gateway health
@@ -69,12 +69,12 @@ docker compose ps --format 'table {{.Name}}\t{{.Status}}' | head -12
 ```
 
 **Pass:** `/healthz` returns 200; all 9 containers `running (healthy)`.
-**Fail triage:** `docker logs opendeclawed-openclaw-gateway-1 --tail 50`.
+**Fail triage:** `docker logs yabby-openclaw-gateway-1 --tail 50`.
 
 ### 1.3 Egress firewall rule for 11435
 
 ```bash
-docker exec opendeclawed-egress-firewall-1 iptables -L DOCKER-USER -n \
+docker exec yabby-egress-firewall-1 iptables -L DOCKER-USER -n \
   | grep -E '172\.28\.0\.10.*dpt:11435' | head -1
 ```
 
@@ -86,7 +86,7 @@ rule idempotently), OR restart the firewall container.
 ### 1.4 Gateway → mlx-vlm reachability from inside the container
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 curl -sf -m 5 \
+docker exec yabby-openclaw-gateway-1 curl -sf -m 5 \
   http://host.docker.internal:11435/v1/models | head -c 200
 ```
 
@@ -97,8 +97,8 @@ inside the container (OrbStack-specific).
 ### 1.5 Auth profile present
 
 ```bash
-ls -la ~/.opendeclawed/agents/assistant/agent/auth-profiles.json
-uv run python -c "import json; d=json.load(open('$HOME/.opendeclawed/agents/assistant/agent/auth-profiles.json')); print(d['profiles']['mlx-lm:default']['provider'])"
+ls -la ~/.yabby/agents/assistant/agent/auth-profiles.json
+uv run python -c "import json; d=json.load(open('$HOME/.yabby/agents/assistant/agent/auth-profiles.json')); print(d['profiles']['mlx-lm:default']['provider'])"
 ```
 
 **Pass:** File exists with `-rw-------`, `mlx-lm:default.provider == "mlx-lm"`.
@@ -110,8 +110,8 @@ check.
 ### 1.6 Session directory sanity (post-compaction)
 
 ```bash
-du -sh ~/.opendeclawed/agents/assistant/sessions/
-wc -l ~/.opendeclawed/agents/assistant/sessions/*.jsonl 2>/dev/null
+du -sh ~/.yabby/agents/assistant/sessions/
+wc -l ~/.yabby/agents/assistant/sessions/*.jsonl 2>/dev/null
 ```
 
 **Pass:** Total under 5 MB; any individual JSONL under 200 lines.
@@ -128,7 +128,7 @@ Exercises the gateway's CLI and the agent loop with no third-party integrations.
 ### 2.1 Agent ping (pure generation, no tool call)
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Reply with exactly the word pong, no punctuation." \
   --timeout 200 --json \
   | uv run python -c "import json,sys; d=json.load(sys.stdin); print(d['result']['payloads'][0]['text'])"
@@ -136,14 +136,14 @@ docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
 
 **Pass:** output contains `pong`. Expected duration: 30-90 s (full system
 prompt prefill).
-**Fail triage:** `docker logs opendeclawed-openclaw-gateway-1 --tail 100`;
+**Fail triage:** `docker logs yabby-openclaw-gateway-1 --tail 100`;
 look for `LLM request timed out`, `No API key found`, `ValueError`, or
 `kIOGPUCommandBufferCallbackErrorOutOfMemory`.
 
 ### 2.2 Agent exec tool (single tool call round-trip)
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Run the bash command 'echo E2E_EXEC_OK' via your exec tool and reply with exactly the line you got back." \
   --timeout 300 --json \
   | uv run python -c "import json,sys; d=json.load(sys.stdin); print(d['result']['payloads'][0]['text'])"
@@ -157,7 +157,7 @@ markup, the mlx-vlm streaming tool-call patch is not applied — run
 ### 2.3 Agent fs_read tool
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Read the file /home/node/.openclaw/workspace/TOOLS.md and reply with the first heading you find." \
   --timeout 300 --json \
   | uv run python -c "import json,sys; d=json.load(sys.stdin); print(d['result']['payloads'][0]['text'][:300])"
@@ -171,7 +171,7 @@ actual H1 of TOOLS.md is.
 ### 2.4 Agent web_search tool (via SearXNG)
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Use your web_search tool to find the Wikipedia article about the M4 Pro chip. Reply with exactly the title of the top result." \
   --timeout 300 --json \
   | uv run python -c "import json,sys; d=json.load(sys.stdin); print(d['result']['payloads'][0]['text'][:300])"
@@ -186,15 +186,15 @@ config is wired up (if you migrated per the best-practices audit).
 
 ## 3. Skills — agent-invoked
 
-These tests invoke each of the four OpenDeclawed custom skills through the
+These tests invoke each of the four yabby custom skills through the
 agent loop (not directly via shell). Pre-rendered skill files live under
-`~/.opendeclawed/workspace/skills/<name>/scripts/<name>.sh` after start.sh has
+`~/.yabby/workspace/skills/<name>/scripts/<name>.sh` after start.sh has
 envsubst'd them.
 
 ### 3.1 send-email skill
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Send me an email with subject '[E2E-TEST] $(date -u +%H%M%S) send-email' and body containing 'This is a test from the E2E test plan — please ignore.'" \
   --timeout 300 --json > /tmp/e2e-send-email.json
 ```
@@ -217,16 +217,16 @@ docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
   handling.
 - `send-email: RESEND_API_KEY not set` in the output → secrets.env not
   sourced by agent-exec.sh. Verify with
-  `docker exec opendeclawed-openclaw-gateway-1 env | grep RESEND_API_KEY`.
+  `docker exec yabby-openclaw-gateway-1 env | grep RESEND_API_KEY`.
 - `send-email: ALLOWED_RECIPIENT does not match` → the envsubst'd copy of
   send-email.sh has the wrong value. Verify with
-  `grep ALLOWED_RECIPIENT ~/.opendeclawed/workspace/skills/send-email/scripts/send-email.sh`
+  `grep ALLOWED_RECIPIENT ~/.yabby/workspace/skills/send-email/scripts/send-email.sh`
   (should be the literal owner email, not `${OWNER_EMAIL}`).
 
 ### 3.2 post-blog skill (dry-run mode, NO publish)
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Using the post-blog skill, create a DRAFT blog post titled '[E2E-TEST] $(date -u +%Y%m%dT%H%M%S) post-blog test' with body 'This is a draft created by the E2E test plan. Please delete it manually.' Do NOT pass --publish." \
   --timeout 400 --json > /tmp/e2e-post-blog.json
 ```
@@ -242,17 +242,17 @@ docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
 
 **Failure modes:**
 - `GHOST_ADMIN_API_KEY not set` — missing from secrets.env. Set it and re-run.
-- `cloudflared tunnel not healthy` — check `docker logs opendeclawed-cloudflared-1`.
+- `cloudflared tunnel not healthy` — check `docker logs yabby-cloudflared-1`.
 - Agent uses `--publish` anyway → skill-level prompt-injection risk. File a
   bug and tighten the SKILL.md wording.
 
 ### 3.3 calendar skill (list-calendar.sh via fs_read or exec)
 
 Prereq: vdirsyncer has at least one calendar collection populated (from
-`com.opendeclawed.vdirsyncer-sync` launchd job running at least once).
+`com.yabby.vdirsyncer-sync` launchd job running at least once).
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "List my calendar events for the next 7 days using the calendar skill." \
   --timeout 300 --json > /tmp/e2e-calendar.json
 
@@ -274,7 +274,7 @@ uv run python -c "import json; d=json.load(open('/tmp/e2e-calendar.json')); prin
 ### 3.4 research skill (multi-step web_search + synthesise)
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Use the research skill to find and summarise three recent (2026) news items about Apple's M-series chips. Reply with the summary directly — do NOT send email or post to blog." \
   --timeout 600 --json > /tmp/e2e-research.json
 ```
@@ -310,7 +310,7 @@ This avoids the Resend API quota hit and the 60 s polling window.
 ```bash
 TS=$(date -u +%s)
 FNAME="${TS}.$$-e2e.localhost,S=256:2,"
-DEST="$HOME/.opendeclawed/inbox/new/$FNAME"
+DEST="$HOME/.yabby/inbox/new/$FNAME"
 cat > "$DEST" <<EMLEOF
 From: e2e-test@$DOMAIN
 To: $ASSISTANT_EMAIL
@@ -343,20 +343,20 @@ bash scripts/email-prioritize.sh 2>&1 | tee /tmp/e2e-email-prioritize.log
 3. Agent classifies the message as urgent / high-priority (visible in the log).
 4. Within 30 seconds, a Telegram message arrives on OWNER_EMAIL's Telegram
    chat summarising the test message.
-5. The `.eml` file has been moved from `~/.opendeclawed/inbox/new/` to
-   `~/.opendeclawed/inbox/cur/` with a `,S` Seen flag in the filename.
+5. The `.eml` file has been moved from `~/.yabby/inbox/new/` to
+   `~/.yabby/inbox/cur/` with a `,S` Seen flag in the filename.
 
 **Cleanup:**
 
 ```bash
-rm -f ~/.opendeclawed/inbox/cur/*e2e*
+rm -f ~/.yabby/inbox/cur/*e2e*
 ```
 
 **Known risks (from the 2026-04-10 forensic audit):**
 - **H2:** `email-prioritize.sh` has no concurrency lock. If a launchd run
   happens mid-test, both instances may process the same message. Either add
   the lock OR pause the launchd agent during this test with
-  `launchctl unload ~/Library/LaunchAgents/com.opendeclawed.email-prioritize.plist`
+  `launchctl unload ~/Library/LaunchAgents/com.yabby.email-prioritize.plist`
   and re-load after.
 
 ### 4.3 End-to-end Resend inbound (requires live API)
@@ -367,11 +367,11 @@ Only run if you want to exercise the actual Resend path and you have quota.
 # From an external mailbox, send an email to $ASSISTANT_EMAIL with subject
 # "[E2E-TEST] resend-inbound $(date)"
 # Wait up to 2 minutes for the next resend-inbound-poll.sh invocation.
-tail -f ~/Library/Logs/opendeclawed/resend-inbound-poll.log
+tail -f ~/Library/Logs/yabby/resend-inbound-poll.log
 ```
 
 **Pass:** the poller log shows the new message fetched, written to
-`~/.opendeclawed/inbox/new/`. Then 4.2 runs automatically within 15 minutes.
+`~/.yabby/inbox/new/`. Then 4.2 runs automatically within 15 minutes.
 
 ---
 
@@ -384,7 +384,7 @@ fallback for debugging when the agent path is broken.
 
 ```bash
 echo "Direct-invocation test body at $(date)" \
-  | bash ~/.opendeclawed/workspace/skills/send-email/scripts/send-email.sh \
+  | bash ~/.yabby/workspace/skills/send-email/scripts/send-email.sh \
     "[E2E-TEST] direct-invocation send-email"
 ```
 
@@ -422,7 +422,7 @@ bash scripts/check-advisories.sh 2>&1 | tee /tmp/e2e-check-advisories.log
    configured feed (CISA KEV, MITRE, NVD, OpenSSL, etc.).
 3. If any NEW advisory is present since the last run, a Telegram message
    arrives for each new item.
-4. `~/.opendeclawed/advisory-seen.txt` is updated (mtime within the last
+4. `~/.yabby/advisory-seen.txt` is updated (mtime within the last
    few seconds).
 
 **Known risks:**
@@ -444,7 +444,7 @@ bash scripts/rss-summarize.sh 2>&1 | tee /tmp/e2e-rss-summarize.log
 2. Log shows an LLM prompt being built from the last 24h of advisories.
 3. Log shows the agent invocation via `agent-exec.sh`.
 4. An email arrives at OWNER_EMAIL with subject like
-   `[OpenDeclawed] Daily security advisory summary` and a coherent
+   `[yabby] Daily security advisory summary` and a coherent
    narrative summary of the advisories.
 5. Expected duration: 3-8 minutes (dominated by the LLM turn).
 
@@ -497,7 +497,7 @@ logic, or reuse a small helper)
 ### 8.2 cloudflared tunnel active
 
 ```bash
-docker logs opendeclawed-cloudflared-1 --tail 20 | grep -E 'Registered tunnel|Connection [0-9]+ registered'
+docker logs yabby-cloudflared-1 --tail 20 | grep -E 'Registered tunnel|Connection [0-9]+ registered'
 ```
 
 **Pass:** at least one `Connection N registered` line in the recent log.
@@ -521,8 +521,8 @@ Covered in 3.3 (agent-invoked). Infrastructure checks:
 ### 9.1 vdirsyncer last sync
 
 ```bash
-ls -la ~/.opendeclawed/vdirsyncer/status/  # or wherever the status file is
-tail -20 ~/Library/Logs/opendeclawed/vdirsyncer-sync.log
+ls -la ~/.yabby/vdirsyncer/status/  # or wherever the status file is
+tail -20 ~/Library/Logs/yabby/vdirsyncer-sync.log
 ```
 
 **Pass:** most recent log entry is within the last 15 minutes and reports
@@ -542,7 +542,7 @@ curl -sf -u "$RADICALE_USER:$RADICALE_PASSWORD" \
 ### 9.3 list-calendar.sh direct invocation
 
 ```bash
-bash ~/.opendeclawed/workspace/skills/calendar/scripts/list-calendar.sh 7
+bash ~/.yabby/workspace/skills/calendar/scripts/list-calendar.sh 7
 ```
 
 **Pass:** prints upcoming events for the next 7 days, one per line.
@@ -556,7 +556,7 @@ Verify every scheduled plist is loaded and has run recently.
 ### 10.1 All agents loaded
 
 ```bash
-launchctl list | grep opendeclawed | wc -l
+launchctl list | grep yabby | wc -l
 ```
 
 **Pass:** count equals the number of plists installed by
@@ -566,21 +566,21 @@ plists). If different, run `bash scripts/install-launchd.sh` again.
 ### 10.2 None in a failure loop
 
 ```bash
-launchctl list | grep opendeclawed | awk '$2 != "0" && $2 != "-" {print}'
+launchctl list | grep yabby | awk '$2 != "0" && $2 != "-" {print}'
 ```
 
 **Pass:** empty output. Any non-zero non-dash in the second column means
 that job exited non-zero on its last run.
 **Common culprits:**
-- `com.opendeclawed.wiki-compile` — per the 2026-04-10 audit C2, this is
+- `com.yabby.wiki-compile` — per the 2026-04-10 audit C2, this is
   still hitting Ollama at :11434 and will fail until ported to mlx-vlm.
-- `com.opendeclawed.update` — per C1, sources the config file AND runs
+- `com.yabby.update` — per C1, sources the config file AND runs
   Ollama-era commands.
 
 ### 10.3 Log file freshness
 
 ```bash
-for log in ~/Library/Logs/opendeclawed/*.log; do
+for log in ~/Library/Logs/yabby/*.log; do
   mtime=$(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$log")
   printf '%-40s  %s\n' "$(basename $log)" "$mtime"
 done | sort
@@ -599,13 +599,13 @@ These tests deliberately break things and verify the stack notices.
 
 ```bash
 # In terminal A: start a slow agent turn
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Count slowly from 1 to 100, one number per line." \
   --timeout 600 --json > /tmp/e2e-kill-test.json &
 
 # In terminal B: 10 seconds later, kill mlx-vlm
 sleep 10
-launchctl kickstart -k gui/$(id -u)/com.opendeclawed.mlx-vlm
+launchctl kickstart -k gui/$(id -u)/com.yabby.mlx-vlm
 
 # Wait for terminal A to finish
 wait
@@ -621,14 +621,14 @@ restart succeeds.
 ```bash
 # Run 30 rapid agent turns in the same session.
 for i in $(seq 1 30); do
-  docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+  docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
     --agent assistant -m "Turn $i: reply with exactly the word ack." \
     --timeout 200 --json > /dev/null
 done
 
 # Check that compaction actually ran
-du -sh ~/.opendeclawed/agents/assistant/sessions/
-wc -l ~/.opendeclawed/agents/assistant/sessions/*.jsonl
+du -sh ~/.yabby/agents/assistant/sessions/
+wc -l ~/.yabby/agents/assistant/sessions/*.jsonl
 ```
 
 **Pass:** the JSONL file is bounded by the compaction config
@@ -638,7 +638,7 @@ with every turn. Expected size after 30 turns: <1 MB, <500 lines.
 ### 11.3 Stop one core container and verify health-check alerts
 
 ```bash
-docker stop opendeclawed-blocky-1
+docker stop yabby-blocky-1
 sleep 5
 bash scripts/health-check.sh 2>&1 | tee /tmp/e2e-health-fail.log
 # Did a Telegram alert arrive?
@@ -656,18 +656,18 @@ bash scripts/health-check.sh 2>&1 | tee /tmp/e2e-health-fail.log
 **Cleanup:**
 
 ```bash
-docker start opendeclawed-blocky-1
+docker start yabby-blocky-1
 ```
 
 ### 11.4 Break the egress firewall rule and verify gateway notices
 
 ```bash
 # Temporarily remove the 11435 allow rule
-docker exec opendeclawed-egress-firewall-1 \
+docker exec yabby-egress-firewall-1 \
   iptables -D DOCKER-USER -s 172.28.0.10 -p tcp --dport 11435 -j ACCEPT
 
 # Try an agent turn — should fail with a timeout
-docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
+docker exec yabby-openclaw-gateway-1 node dist/index.js agent \
   --agent assistant -m "Reply with ok." --timeout 120 --json \
   | uv run python -c "import json,sys; d=json.load(sys.stdin); print(d['result']['payloads'][0]['text'][:200])"
 ```
@@ -677,7 +677,7 @@ docker exec opendeclawed-openclaw-gateway-1 node dist/index.js agent \
 **Cleanup:**
 
 ```bash
-docker exec opendeclawed-egress-firewall-1 \
+docker exec yabby-egress-firewall-1 \
   iptables -I DOCKER-USER 1 -s 172.28.0.10 -p tcp --dport 11435 -j ACCEPT
 ```
 
@@ -694,16 +694,16 @@ After a full test run:
 # (manual — no automated cleanup for external services)
 
 # Clear the test maildir artefacts
-rm -f ~/.opendeclawed/inbox/new/*e2e* ~/.opendeclawed/inbox/cur/*e2e*
+rm -f ~/.yabby/inbox/new/*e2e* ~/.yabby/inbox/cur/*e2e*
 
 # Clear local /tmp logs
 rm -f /tmp/e2e-*.{json,log}
 
 # Verify session hasn't bloated
-du -sh ~/.opendeclawed/agents/assistant/sessions/
+du -sh ~/.yabby/agents/assistant/sessions/
 
 # Verify nothing leaked
-grep -rE '[Ee][2][Ee]-?[Tt][Ee][Ss][Tt]' ~/.opendeclawed/ 2>/dev/null | head -5
+grep -rE '[Ee][2][Ee]-?[Tt][Ee][Ss][Tt]' ~/.yabby/ 2>/dev/null | head -5
 # should be empty or very small
 ```
 
@@ -803,7 +803,7 @@ audit that WILL cause test failures if not addressed:
 1. **C1:** `scripts/update.sh` sources config file (T2 regression) + runs
    dead Ollama code paths. **Will fail test 10.2.**
 2. **C2:** `scripts/wiki-compile.sh` still calls Ollama. **Will fail test
-   10.2 for `com.opendeclawed.wiki-compile`.**
+   10.2 for `com.yabby.wiki-compile`.**
 3. **C3:** `scripts/health-check.sh` alert path dies on unset
    `SLACK_WEBHOOK`. **Will fail test 11.3** — the Telegram fallback never
    runs.

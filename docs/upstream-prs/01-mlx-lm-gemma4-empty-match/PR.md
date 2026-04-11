@@ -93,7 +93,7 @@ change can be dropped from this PR and applied separately — the `raise` →
   `ValueError('No function provided.')` on empty match, killing the HTTP
   connection".
 - Introduced by #1105 ("gemma4 tool parser", merged 2026-04-05).
-- Discovered downstream during the OpenDeclawed migration from Ollama to
+- Discovered downstream during the yabby migration from Ollama to
   `mlx_vlm.server` on 2026-04-10, see
-  https://github.com/openclaw/opendeclawed/blob/main/tests/skill-bench/RECOMMENDATION-2026-04-10.md
+  https://github.com/openclaw/yabby/blob/main/tests/skill-bench/RECOMMENDATION-2026-04-10.md
   for the full debugging story.

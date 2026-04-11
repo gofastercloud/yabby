@@ -11,7 +11,7 @@
 #     rename from `tmp/`. Falls back to a synthesised RFC-822 message built from
 #     html/text/headers if the raw download is unavailable.
 #   - Uses flock on the state file so concurrent invocations are safe.
-#   - Logs to ~/Library/Logs/opendeclawed/resend-inbound-poll.log.
+#   - Logs to ~/Library/Logs/yabby/resend-inbound-poll.log.
 #   - Exit 0 on success (including "no new messages"); non-zero only on transport
 #     or config errors so launchd can flag real failures.
 #
@@ -29,10 +29,10 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-CONFIG_DIR="${HOME}/.opendeclawed"
+CONFIG_DIR="${HOME}/.yabby"
 SECRETS_FILE="${CONFIG_DIR}/secrets.env"
 STATE_FILE="${CONFIG_DIR}/resend-inbound-state.txt"
 INBOX_DIR="${RESEND_INBOUND_DIR:-${CONFIG_DIR}/inbox}"
@@ -40,7 +40,7 @@ TMP_DIR="${INBOX_DIR}/tmp"
 NEW_DIR="${INBOX_DIR}/new"
 CUR_DIR="${INBOX_DIR}/cur"
 
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 mkdir -p "$LOG_DIR" "$CONFIG_DIR" "$TMP_DIR" "$NEW_DIR" "$CUR_DIR"
 
 printf "\n${BOLD}=== Resend inbound poll — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
@@ -82,7 +82,7 @@ LAST_ID=""
 
 API_BASE="https://api.resend.com"
 AUTH_HEADER="Authorization: Bearer ${RESEND_API_KEY}"
-UA_HEADER="User-Agent: opendeclawed-resend-poll/1.0"
+UA_HEADER="User-Agent: yabby-resend-poll/1.0"
 
 http_get() {
   # $1 = path, writes body to stdout, exits non-zero on HTTP >=400.

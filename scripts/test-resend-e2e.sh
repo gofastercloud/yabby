@@ -8,7 +8,7 @@
 #   1. Sends a test email via POST /emails to <testuser>@<domain> where
 #      <domain> is your verified receiving domain (RESEND_DOMAIN).
 #   2. Waits up to 120 seconds for resend-inbound-poll.sh to pick it up.
-#   3. Verifies the message appears in ~/.opendeclawed/inbox/new/ with a
+#   3. Verifies the message appears in ~/.yabby/inbox/new/ with a
 #      matching subject line.
 #
 # Usage: scripts/test-resend-e2e.sh [timeout_seconds]
@@ -23,7 +23,7 @@ die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-SECRETS_FILE="${HOME}/.opendeclawed/secrets.env"
+SECRETS_FILE="${HOME}/.yabby/secrets.env"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 # shellcheck disable=SC1090
 set -a; source "$SECRETS_FILE"; set +a
@@ -37,9 +37,9 @@ RESEND_FROM="${RESEND_FROM:-}"
 
 TIMEOUT="${1:-120}"
 NONCE="$(openssl rand -hex 8)"
-SUBJECT="opendeclawed-e2e-${NONCE}"
+SUBJECT="yabby-e2e-${NONCE}"
 TO="e2e-${NONCE}@${RESEND_DOMAIN}"
-INBOX_NEW="${HOME}/.opendeclawed/inbox/new"
+INBOX_NEW="${HOME}/.yabby/inbox/new"
 
 printf "\n${BOLD}=== Resend E2E test ===${RESET}\n"
 info "Sending to ${TO} with subject ${SUBJECT}..."
@@ -47,7 +47,7 @@ info "Sending to ${TO} with subject ${SUBJECT}..."
 RESP="$(curl -sS -X POST 'https://api.resend.com/emails' \
   -H "Authorization: Bearer ${RESEND_API_KEY}" \
   -H 'Content-Type: application/json' \
-  -H 'User-Agent: opendeclawed-e2e-test/1.0' \
+  -H 'User-Agent: yabby-e2e-test/1.0' \
   -d @- <<JSON
 {
   "from": "${RESEND_FROM}",

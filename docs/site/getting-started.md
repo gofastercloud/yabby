@@ -10,7 +10,7 @@ description: "Short, opinionated walk-through from freshly booted Mac to a Teleg
 
 Short, opinionated walk-through. For the full list of commands,
 architecture, and hardening details, read the
-[README](https://github.com/gofastercloud/opendeclawed#readme). This
+[README](https://github.com/gofastercloud/yabby#readme). This
 page is the thing to read **before** you run the installer.
 {: .fs-5 .fw-300 }
 
@@ -41,7 +41,7 @@ page is the thing to read **before** you run the installer.
 - Optional: iCal URLs from iCloud / Google / M365 for read-only calendar sync
 
 Full shopping-list table with pricing and links lives in the
-[README's Requirements section](https://github.com/gofastercloud/opendeclawed#requirements).
+[README's Requirements section](https://github.com/gofastercloud/yabby#requirements).
 Don't front-load all the sign-ups — the wizard opens the right browser
 tab at the right moment, and you'll forget which is which if you try
 to pre-register everything.
@@ -55,14 +55,14 @@ open source. Loading it means accepting Google's
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and
 [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
 
-**You**, the operator running OpenDeclawed on your own hardware, are
-the licensee. OpenDeclawed does not redistribute weights, does not
+**You**, the operator running yabby on your own hardware, are
+the licensee. yabby does not redistribute weights, does not
 mediate the licensing relationship, and does not warrant the model's
 behaviour. If that's not OK with you, there are Apache-2.0 fallbacks
 documented with their caveats.
 
 This is non-negotiable reading before you run the wizard:
-[**docs/MODELS.md**](https://github.com/gofastercloud/opendeclawed/blob/main/docs/MODELS.md).
+[**docs/MODELS.md**](https://github.com/gofastercloud/yabby/blob/main/docs/MODELS.md).
 
 ---
 
@@ -72,7 +72,7 @@ Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
 ```
 
 In roughly two minutes it installs Xcode CLT, Homebrew, Tailscale,
@@ -86,7 +86,7 @@ next. Write it down.
 On your MacBook:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
 ```
 
 This clones the repo, installs dependencies, deposits an SSH key on
@@ -95,7 +95,7 @@ the Mini remotely. Total time: ~15 minutes plus the model download
 (~18 GB from Hugging Face — pace yourself on a slow connection).
 
 Full flow with every prompt and what it means is in the
-[README's Quick Start section](https://github.com/gofastercloud/opendeclawed#quick-start).
+[README's Quick Start section](https://github.com/gofastercloud/yabby#quick-start).
 
 ---
 
@@ -120,6 +120,6 @@ bot handle, and health-check commands. What to expect next:
 If something doesn't work — and something always doesn't work the
 first time — file an issue. Include the output of
 `scripts/health-check.sh` and the last 50 lines of
-`~/Library/Logs/opendeclawed/mlx-vlm.out.log`.
+`~/Library/Logs/yabby/mlx-vlm.out.log`.
 
-[Open an issue](https://github.com/gofastercloud/opendeclawed/issues/new){: .btn .btn-primary }
+[Open an issue](https://github.com/gofastercloud/yabby/issues/new){: .btn .btn-primary }

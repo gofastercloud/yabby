@@ -24,7 +24,7 @@
 #   CF_TOKEN=xxx CF_DOMAIN=example.com bash scripts/test-cf-tunnel.sh
 #   bash scripts/test-cf-tunnel.sh --token TOKEN --domain DOMAIN
 #
-# All test resources use 'opendeclawed-test' prefix — cleaned up via EXIT trap.
+# All test resources use 'yabby-test' prefix — cleaned up via EXIT trap.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -62,9 +62,9 @@ ZONE_ID=""
 ACCOUNT_ID=""
 TUNNEL_ID=""
 CREATED_DNS_RECORDS=()
-TEST_TUNNEL_NAME="opendeclawed-test-$$"
-TEST_TXT_NAME="_opendeclawed-test-$$.${CF_DOMAIN}"
-TEST_CNAME_NAME="opendeclawed-test-$$.${CF_DOMAIN}"
+TEST_TUNNEL_NAME="yabby-test-$$"
+TEST_TXT_NAME="_yabby-test-$$.${CF_DOMAIN}"
+TEST_CNAME_NAME="yabby-test-$$.${CF_DOMAIN}"
 
 json_get() {
   # $1 = JSON string, $2 = python expression on `d`
@@ -138,7 +138,7 @@ pass "Account ID discovered: ${ACCOUNT_ID:0:16}..."
 # ── 2. DNS TXT record create + idempotency ────────────────────────────────────
 section "DNS Record Creation (Zone:DNS:Edit)"
 
-TXT_VALUE="opendeclawed-test-$(date +%s)"
+TXT_VALUE="yabby-test-$(date +%s)"
 CREATE_RESP="$(curl -sf --max-time 10 -X POST "${API}/zones/${ZONE_ID}/dns_records" "${AUTH[@]}" \
   -d "{\"type\":\"TXT\",\"name\":\"${TEST_TXT_NAME}\",\"content\":\"${TXT_VALUE}\",\"ttl\":60}" 2>/dev/null || echo '{}')"
 

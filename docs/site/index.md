@@ -7,7 +7,7 @@ permalink: /
 ---
 
 <p align="center">
-  <img src="{{ '/assets/logo.png' | relative_url }}" alt="OpenDeclawed" width="480">
+  <img src="{{ '/assets/logo.png' | relative_url }}" alt="yabby" width="480">
 </p>
 
 # Your AI agent. Off the grid. Under your roof.
@@ -23,9 +23,9 @@ asks for everything.
 <div class="code-example" markdown="1">
 
 [Getting Started](./getting-started.html){: .btn .btn-primary .fs-5 .mr-2 .mb-md-0 }
-[View on GitHub](https://github.com/gofastercloud/opendeclawed){: .btn .fs-5 .mr-2 .mb-md-0 }
-[Changelog](https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md){: .btn .fs-5 .mr-2 .mb-md-0 }
-[Security](https://github.com/gofastercloud/opendeclawed/blob/main/SECURITY.md){: .btn .fs-5 }
+[View on GitHub](https://github.com/gofastercloud/yabby){: .btn .fs-5 .mr-2 .mb-md-0 }
+[Changelog](https://github.com/gofastercloud/yabby/blob/main/CHANGELOG.md){: .btn .fs-5 .mr-2 .mb-md-0 }
+[Security](https://github.com/gofastercloud/yabby/blob/main/SECURITY.md){: .btn .fs-5 }
 
 </div>
 
@@ -35,9 +35,9 @@ asks for everything.
 
 Early beta. Two full dress-rehearsal rebuilds clean end-to-end. Expect
 to file an issue or two — that's the whole point. See
-[releases](https://github.com/gofastercloud/opendeclawed/releases)
+[releases](https://github.com/gofastercloud/yabby/releases)
 for the latest tag and
-[CHANGELOG](https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md)
+[CHANGELOG](https://github.com/gofastercloud/yabby/blob/main/CHANGELOG.md)
 for what landed when.
 
 ## The short version
@@ -47,5 +47,5 @@ tell, the easiest way to have one that nobody else can read, train on,
 throttle, deprecate, or turn off.
 
 For the full architecture, component table, and shopping list, read
-the [README](https://github.com/gofastercloud/opendeclawed#readme) on
+the [README](https://github.com/gofastercloud/yabby#readme) on
 GitHub. This site is just the welcome mat.

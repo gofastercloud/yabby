@@ -1,12 +1,12 @@
 # Seed file — non-interactive wizard runs
 
-The OpenDeclawed setup wizard (`scripts/wizard.py`) normally runs as an
+The yabby setup wizard (`scripts/wizard.py`) normally runs as an
 interactive Rich TUI. For CI, recovery, dress-rehearsal rebuilds, and any
 other scenario where a human can't answer prompts, the wizard also
 supports a fully non-interactive mode driven by a JSON **seed file**.
 
 ```bash
-uv run scripts/wizard.py --seed ~/.opendeclawed/seed.json
+uv run scripts/wizard.py --seed ~/.yabby/seed.json
 ```
 
 Every value the wizard would normally ask for comes from the seed; any
@@ -35,7 +35,7 @@ know what you want.
 | `--seed FILE`            | none    | Path to the seed JSON. Implies `--non-interactive`.                     |
 | `--non-interactive`      | off     | Alias for "no TTY prompts". Must be combined with `--seed`.             |
 | `--dry-run`              | off     | Parse+validate the seed and print a summary. Nothing is written.        |
-| `--force`                | off     | Ignore any existing `~/.opendeclawed/wizard-state.json` and start fresh.|
+| `--force`                | off     | Ignore any existing `~/.yabby/wizard-state.json` and start fresh.|
 | `--generate-missing`     | on      | Generate values for null `internal_generated` fields (default when `--seed` is set). |
 | `--no-generate-missing`  | off     | Refuse to generate missing internal secrets — fail hard instead.        |
 
@@ -53,7 +53,7 @@ plus a schema version.
     "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "assistant",
     "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
-    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/opendeclawed"
+    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/yabby"
   },
   "external_required": {
     "RESEND_API_KEY": "re_...",
@@ -198,21 +198,21 @@ First-time seed-driven install, producing fresh internal secrets:
 
 ```bash
 # 1. Copy the example template
-cp configs/seed.example.json ~/.opendeclawed/seed.json
-chmod 600 ~/.opendeclawed/seed.json
+cp configs/seed.example.json ~/.yabby/seed.json
+chmod 600 ~/.yabby/seed.json
 
 # 2. Edit in your real DOMAIN / EMAIL / tokens. Leave every
 #    internal_generated field as null.
-$EDITOR ~/.opendeclawed/seed.json
+$EDITOR ~/.yabby/seed.json
 
 # 3. Dry run — check the seed parses and validate the summary.
-uv run scripts/wizard.py --seed ~/.opendeclawed/seed.json --dry-run
+uv run scripts/wizard.py --seed ~/.yabby/seed.json --dry-run
 
 # 4. For real. --force nukes any leftover wizard-state.json from a
 #    previous interactive run so we start clean.
-export OPENDECLAWED_MINI_FQDN=claw.your-tailnet.ts.net
-export OPENDECLAWED_MINI_USER=dave
-uv run scripts/wizard.py --seed ~/.opendeclawed/seed.json --force
+export YABBY_MINI_FQDN=claw.your-tailnet.ts.net
+export YABBY_MINI_USER=dave
+uv run scripts/wizard.py --seed ~/.yabby/seed.json --force
 ```
 
 At the end you should see:
@@ -233,11 +233,11 @@ null out the `internal_generated` section and re-run with `--force`:
 
 ```bash
 # 1. Make a rotation-specific seed from your canonical one
-cp ~/.opendeclawed/seed.json /tmp/rotate-seed.json
+cp ~/.yabby/seed.json /tmp/rotate-seed.json
 
 # 2. Null out every internal_generated field
 jq '.internal_generated |= map_values(null)' \
-  ~/.opendeclawed/seed.json > /tmp/rotate-seed.json
+  ~/.yabby/seed.json > /tmp/rotate-seed.json
 chmod 600 /tmp/rotate-seed.json
 
 # 3. Stop the stack, re-run, start it back up. --force means the
@@ -259,7 +259,7 @@ the next stack start.
 > **Note on Restic:** rotating `RESTIC_PASSWORD` breaks access to the
 > existing backup repo. Either `restic key add` the new password first
 > and `restic key remove` the old one after, or accept that the repo
-> starts fresh. This is a restic property, not an OpenDeclawed one.
+> starts fresh. This is a restic property, not an yabby one.
 
 ## Security notes
 
@@ -267,7 +267,7 @@ the next stack start.
   `chmod 600` it immediately after writing, same as `secrets.env`.
 - **Never commit it.** `.gitignore` excludes `seed.json` (the example
   `configs/seed.example.json` is explicitly allowed). If you keep it
-  under `~/.opendeclawed/`, the directory is already outside the repo.
+  under `~/.yabby/`, the directory is already outside the repo.
 - **No shared filesystems.** Don't put the seed on iCloud Drive,
   Dropbox, or any sync target — FileVault protects it at rest on the
   local disk, cloud sync typically does not.

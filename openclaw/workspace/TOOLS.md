@@ -1,7 +1,7 @@
 # TOOLS.md - Local Setup
 
 This file lists the scripts and services available in THIS specific
-OpenDeclawed install. Skills describe the generic patterns; this file
+yabby install. Skills describe the generic patterns; this file
 tells you what's actually wired up here.
 
 ## Your Skills (workspace-local)
@@ -61,4 +61,4 @@ does not exist and never will.**
 - Secrets: `~/.openclaw/secrets.env` (owner-only, source before running)
 - Inbox maildir: `~/.openclaw/inbox/new/` (poller populates every 60 s)
 - Backup repo: `restic` to external NVMe (see `backup.sh`)
-- Logs: `~/Library/Logs/opendeclawed/` on the host
+- Logs: `~/Library/Logs/yabby/` on the host

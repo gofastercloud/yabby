@@ -8,7 +8,7 @@
 # 5. Runs health-check-specialist.sh
 #
 # Run manually:  bash scripts/update-specialist.sh
-# Scheduled via systemd timer (weekly):  opendeclawed-specialist-update.timer
+# Scheduled via systemd timer (weekly):  yabby-specialist-update.timer
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -23,11 +23,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Allow override from a persistent config file (written by the setup wizard).
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 
 # Read a single key=value pair from the config file. Never source the file.
 # Sourcing would allow arbitrary code execution if the agent were manipulated
-# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+# into writing shell code into ~/.yabby/config (Threat 2 in threat model).
 config_get() {
   [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
   grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
@@ -38,11 +38,11 @@ _ollama_host_override="$(config_get OLLAMA_HOST)"
 OLLAMA_HOST="${OLLAMA_HOST:-${_ollama_host_override:-127.0.0.1:11434}}"
 COMPOSE_FILE="${REPO_DIR}/docker-compose.specialist.yml"
 
-# Logs go to ~/Library/Logs/opendeclawed on macOS; fall back to ~/logs on Linux
+# Logs go to ~/Library/Logs/yabby on macOS; fall back to ~/logs on Linux
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+  LOG_DIR="${HOME}/Library/Logs/yabby"
 else
-  LOG_DIR="${HOME}/logs/opendeclawed"
+  LOG_DIR="${HOME}/logs/yabby"
 fi
 mkdir -p "$LOG_DIR"
 LOG_FILE="${LOG_DIR}/update-specialist-$(date '+%Y%m%d-%H%M%S').log"
@@ -50,7 +50,7 @@ LOG_FILE="${LOG_DIR}/update-specialist-$(date '+%Y%m%d-%H%M%S').log"
 # Tee all output to log file
 exec > >(tee -a "$LOG_FILE") 2>&1
 
-printf "\n${BOLD}=== OpenDeclawed Specialist — Update ($(date '+%Y-%m-%d %H:%M:%S %Z')) ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby Specialist — Update ($(date '+%Y-%m-%d %H:%M:%S %Z')) ===${RESET}\n\n"
 
 # ── 1. Git pull ────────────────────────────────────────────────────────────────
 info "Pulling latest from git..."

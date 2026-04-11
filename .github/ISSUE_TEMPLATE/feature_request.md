@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Something that would make OpenDeclawed better for you
+about: Something that would make yabby better for you
 title: "feat: "
 labels: enhancement
 assignees: ''
@@ -18,7 +18,7 @@ hypothetical. -->
 
 ## Scope check
 
-OpenDeclawed has a narrow scope — see
+yabby has a narrow scope — see
 [CONTRIBUTING.md § Scope](../../CONTRIBUTING.md#scope).
 Before opening, have you checked whether your request falls into any
 of the **out-of-scope** categories? These WILL be closed:

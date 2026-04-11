@@ -79,7 +79,7 @@ assistant message.
 
 The server's streaming path logs the exception and drops the connection.
 From the `mlx_vlm.server` stderr (verbatim, captured on 2026-04-10 during
-the OpenDeclawed migration):
+the yabby migration):
 
 ```
 Error during stream generation: No function provided.
@@ -103,11 +103,11 @@ replies hung the whole agent turn.
 
 ## Workaround
 
-We carry a local patch in OpenDeclawed that rewrites `parse_tool_call` to
+We carry a local patch in yabby that rewrites `parse_tool_call` to
 return `[]` on no-match, and to catch `ValueError`/`json.JSONDecodeError`
 on individual matches so one bad match can't poison the whole list. The
 patch is applied in-place against the `uv tool install`-ed package copy
-via [`scripts/apply-mlx-patches.sh`](https://github.com/openclaw/opendeclawed/blob/main/scripts/apply-mlx-patches.sh).
+via [`scripts/apply-mlx-patches.sh`](https://github.com/openclaw/yabby/blob/main/scripts/apply-mlx-patches.sh).
 The diff is in this PR (see below).
 
 ## Proposed fix

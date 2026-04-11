@@ -27,7 +27,7 @@
 #   On any agent-level failure exits non-zero with a message on stderr.
 set -euo pipefail
 
-CONTAINER="${OPENCLAW_CONTAINER:-opendeclawed-openclaw-gateway-1}"
+CONTAINER="${OPENCLAW_CONTAINER:-yabby-openclaw-gateway-1}"
 GATEWAY_URL="${OPENCLAW_GATEWAY_URL:-http://127.0.0.1:18789}"
 
 READ_STDIN=false
@@ -95,7 +95,7 @@ if [[ -z "${TASK// /}" ]]; then
 fi
 
 # Secrets are loaded so launchd callers get env like RESEND_API_KEY, etc.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   # shellcheck disable=SC1090
   set -a; source "$SECRETS_FILE"; set +a

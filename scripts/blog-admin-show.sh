@@ -3,7 +3,7 @@
 # to the owner's configured TELEGRAM_USER_ID.
 #
 # Reads the already-generated owner password + admin API key from
-# ~/.opendeclawed/secrets.env (both are written during ghost-setup.sh).
+# ~/.yabby/secrets.env (both are written during ghost-setup.sh).
 # This script NEVER regenerates, rotates, or modifies anything — it is
 # a pure read-and-deliver convenience for operators who need the login
 # details and don't want to grep the secrets file by hand.
@@ -19,7 +19,7 @@
 #   2  Telegram delivery failed
 #
 # Security model:
-#   - The credentials already live in ~/.opendeclawed/secrets.env (mode 0600)
+#   - The credentials already live in ~/.yabby/secrets.env (mode 0600)
 #     on a FileVault-encrypted host. Telegraming them to the owner's bot
 #     DM does not change their exposure materially: the bot is allow-listed
 #     to a single numeric user id, and the message travels over TLS to
@@ -30,7 +30,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-CONF_DIR="${HOME}/.opendeclawed"
+CONF_DIR="${HOME}/.yabby"
 SECRETS_FILE="${CONF_DIR}/secrets.env"
 ENV_FILE="${CONF_DIR}/.env"
 
@@ -68,7 +68,7 @@ URL:      ${ADMIN_URL}
 Username: ${OWNER_EMAIL}
 Password: ${GHOST_OWNER_PASSWORD}
 
-These are stored in ~/.opendeclawed/secrets.env (mode 0600) and can be
+These are stored in ~/.yabby/secrets.env (mode 0600) and can be
 re-sent with scripts/blog-admin-show.sh at any time.
 EOF
 )

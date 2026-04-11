@@ -3,7 +3,7 @@
 #
 # ┌───────────────────────────────────────────────────────────────────────┐
 # │  DRAFT — NOT VERIFIED. Reads live container bundle, writes patched    │
-# │  copy to $1 (default ~/.opendeclawed/patches/). Run from switch-fork. │
+# │  copy to $1 (default ~/.yabby/patches/). Run from switch-fork. │
 # └───────────────────────────────────────────────────────────────────────┘
 #
 # Extracts /app/dist/provider-attribution-*.js from the running openclaw
@@ -18,8 +18,8 @@
 
 set -euo pipefail
 
-OUT_DIR="${1:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/patches}"
-CONTAINER="opendeclawed-openclaw-gateway-1"
+OUT_DIR="${1:-${YABBY_CONFIG_DIR:-$HOME/.yabby}/patches}"
+CONTAINER="yabby-openclaw-gateway-1"
 
 mkdir -p "$OUT_DIR"
 

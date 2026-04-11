@@ -1,4 +1,4 @@
-# OpenDeclawed Brewfile — server/headless Mac
+# yabby Brewfile — server/headless Mac
 # Install: brew bundle --no-lock --file=Brewfile
 
 # ── Container runtime ────────────────────────────────────────
@@ -19,7 +19,7 @@ brew "wget"                         # File retrieval
 brew "httpie"                       # HTTP client
 
 # ── Shell & terminal ─────────────────────────────────────────
-# Bash 5+ is REQUIRED. Several OpenDeclawed scripts use heredocs inside
+# Bash 5+ is REQUIRED. Several yabby scripts use heredocs inside
 # $(...) command substitution and associative arrays, both of which are
 # broken in macOS-shipped bash 3.2. All scripts use `#!/usr/bin/env bash`
 # so they'll pick up the brew bash as long as /opt/homebrew/bin is

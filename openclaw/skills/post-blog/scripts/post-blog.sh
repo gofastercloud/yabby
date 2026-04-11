@@ -50,7 +50,7 @@ if [[ -z "${BODY// /}" ]]; then
 fi
 
 # ── Secrets + Ghost URL ──────────────────────────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   # shellcheck disable=SC1090
   set -a; source "$SECRETS_FILE"; set +a

@@ -101,7 +101,7 @@ jobs:
 
           # Write to a file so gh release can consume it with --notes-file.
           {
-            printf "## OpenDeclawed v%s\n\n" "$VERSION"
+            printf "## yabby v%s\n\n" "$VERSION"
             printf "%s\n" "$notes"
           } > /tmp/release-notes.md
 

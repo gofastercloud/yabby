@@ -2,7 +2,7 @@
 title: About
 layout: default
 nav_order: 3
-description: "Why OpenDeclawed exists, who it's for, and who it's very much not for."
+description: "Why yabby exists, who it's for, and who it's very much not for."
 ---
 
 # About
@@ -38,7 +38,7 @@ stack, the DNS layer, the backup tool, the mesh VPN are all already
 open source. The missing piece is the fifteen-minute install from
 "freshly booted Mac" to "Telegram bot that reads your inbox."
 
-That's OpenDeclawed. It's glue code and a wizard. The glue is
+That's yabby. It's glue code and a wizard. The glue is
 careful, the wizard asks for everything, and nothing is hardcoded.
 
 It is not the easiest way to have an AI agent. It is, as far as we
@@ -93,7 +93,7 @@ internal docs, but these are the ones that shape everything visible:
   Everything else is loopback or Tailscale-only. Port 25 is not
   open and is not coming back.
 - **FileVault is the at-rest boundary.** Secrets live in
-  `~/.opendeclawed/secrets.env` (mode 0600). No Keychain dance, no
+  `~/.yabby/secrets.env` (mode 0600). No Keychain dance, no
   env-vars-in-logs. The install hard-requires FileVault.
 
 ---
@@ -111,6 +111,6 @@ Tailscale is the auth layer for remote access.
 
 The full architecture diagram, component table, network segmentation
 map, and email/calendar/blog flow diagrams are in the
-[README on GitHub](https://github.com/gofastercloud/opendeclawed#architecture).
+[README on GitHub](https://github.com/gofastercloud/yabby#architecture).
 We don't repeat them here because ASCII diagrams drift out of sync
 with the thing they describe the moment you write them twice.

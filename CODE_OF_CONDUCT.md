@@ -1,6 +1,6 @@
 # Code of Conduct
 
-OpenDeclawed adopts the **Contributor Covenant, version 2.1**,
+yabby adopts the **Contributor Covenant, version 2.1**,
 as its project code of conduct.
 
 The full text lives here:
@@ -15,7 +15,7 @@ Translations:
 ## Scope
 
 This code of conduct applies to everyone interacting with the
-OpenDeclawed project — in its GitHub repository, issue tracker, pull
+yabby project — in its GitHub repository, issue tracker, pull
 requests, discussions, and any other public space where someone is
 representing the project or its community.
 
@@ -24,7 +24,7 @@ representing the project or its community.
 Please do **not** use a public GitHub issue to report a conduct
 concern. Instead, open a private GitHub security advisory:
 
-<https://github.com/gofastercloud/opendeclawed/security/advisories/new>
+<https://github.com/gofastercloud/yabby/security/advisories/new>
 
 Security advisories are visible only to the reporter and the
 maintainers, and are the same channel we use for private security

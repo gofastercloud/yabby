@@ -11,7 +11,7 @@ Spent ~25 min on research. Both the fork AND the gateway blocker are real and we
 
 - **Gateway issue real and open:** `https://github.com/openclaw/openclaw/issues/61671` — "feat: allow prompt cache key forwarding for custom/local OpenAI-compatible providers". Filed by `eloe`, 0 comments, no PR attached, no label, no assignee. Ships a one-line fix (`&& input.promptCache !== true`) and a concrete `sed` workaround.
 
-- **Workaround target confirmed on live container:** Line 321 of `/app/dist/provider-attribution-BlkKDy6k.js` inside `opendeclawed-openclaw-gateway-1` matches the issue's quoted source exactly. The bundle hash (`BlkKDy6k`) is version-specific and will change on OpenClaw upgrades.
+- **Workaround target confirmed on live container:** Line 321 of `/app/dist/provider-attribution-BlkKDy6k.js` inside `yabby-openclaw-gateway-1` matches the issue's quoted source exactly. The bundle hash (`BlkKDy6k`) is version-specific and will change on OpenClaw upgrades.
 
 - **Install.sh has a latent bug:** It pins `uv tool install "mlx-vlm==0.9.0"` but upstream Blaizzy/mlx-vlm's latest release is v0.4.4. The actual install on this machine is 0.4.4 — uv is silently resolving to the real latest. Not in scope for this team, but should be filed.
 
@@ -64,7 +64,7 @@ Spent ~25 min on research. Both the fork AND the gateway blocker are real and we
 services:
   openclaw-gateway:
     volumes:
-      - ~/.opendeclawed/patches/provider-attribution-BlkKDy6k.js:/app/dist/provider-attribution-BlkKDy6k.js:ro
+      - ~/.yabby/patches/provider-attribution-BlkKDy6k.js:/app/dist/provider-attribution-BlkKDy6k.js:ro
 ```
 
 The bundle hash (`BlkKDy6k`) will change on every OpenClaw image upgrade, so this override file has to be re-materialised whenever `install-launchd.sh` re-pins the image digest. That's exactly the same pattern as the existing SHA re-pinning, just extended to the gateway patch layer.
@@ -90,7 +90,7 @@ Research artefacts in `/tmp`:
 - Did NOT edit `scripts/apply-mlx-patches.sh`
 - Did NOT edit `install.sh`, `scripts/start.sh`, `scripts/install-launchd.sh`
 - Did NOT create `docker-compose.override.yml`
-- Did NOT touch `openclaw/openclaw.json` or the live `~/.opendeclawed/` config
+- Did NOT touch `openclaw/openclaw.json` or the live `~/.yabby/` config
 - Did NOT restart mlx-vlm or the gateway
 - Did NOT mark M2 as resolved in `tests/skill-bench/RECOMMENDATION-2026-04-10.md` — that document actually has no M2 item; the list is 1-6 (upstream patches, snapshot patches, tools.allow [resolved], needle test, kickstart cadence, timeout tuning). Prompt-prefix caching is not currently tracked there. The next session can either **add** it as item 7 "Prompt-prefix caching via eloe/mlx-vlm fork" once implemented, or file it as a standalone doc.
 
@@ -106,7 +106,7 @@ Research artefacts in `/tmp`:
 
 2. **Confirm the fork fixes (or preserves) the two bugs our `apply-mlx-patches.sh` currently patches:**
    - `mlx_lm/tool_parsers/gemma4.py` — does the fork's `mlx-lm` dep still raise `ValueError("No function provided.")` on empty tool-call matches? If the fork bumps `mlx-lm` too, it might already be fixed upstream.
-   - `mlx_vlm/server.py` streaming — does the fork already suppress content deltas after `tool_call_start`? The 2026-04-07 commit `debug: log tool call detection in streaming responses` suggests yes, but confirm by grepping `/tmp/eloe_server.py` for `tool_call_start` and comparing semantics to the OpenDeclawed patch.
+   - `mlx_vlm/server.py` streaming — does the fork already suppress content deltas after `tool_call_start`? The 2026-04-07 commit `debug: log tool call detection in streaming responses` suggests yes, but confirm by grepping `/tmp/eloe_server.py` for `tool_call_start` and comparing semantics to the yabby patch.
    - If the fork fixes both, our `apply-mlx-patches.sh` can be turned into a no-op on fork installs (detect via version or a fork marker).
 
 3. **Pin a specific fork commit and install into a SCRATCH uv tool location** (NOT overwriting the live one):

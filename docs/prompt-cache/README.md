@@ -56,7 +56,7 @@ See `switch-fork.sh` for the intended invocation. The steps are:
    `uv tool install --reinstall "git+https://github.com/eloe/mlx-vlm.git@eacb558"`
 2. **Re-run `scripts/apply-mlx-patches.sh`** — BUT: the existing snippets in that script were written against upstream 0.4.4 server.py. The fork has its own gemma4 handling and its own streaming-path rewrites (see commit `fix: normalize Responses API tool format for Jinja chat templates`), so our existing snippet-based patches will almost certainly fail the "expected pre-patch snippet not found" guard. That's a FEATURE — the script will warn and skip, alerting us to audit whether the fork already fixes the same bugs.
 3. **Bind-mount a patched `provider-attribution-*.js` into the OpenClaw gateway container.** The image is SHA-pinned and `read_only: true`, so in-container edits are impossible. The only supported path is a `docker-compose.override.yml` that mounts a host copy of the patched file over `/app/dist/provider-attribution-<hash>.js`.
-4. **Restart mlx-vlm (`launchctl kickstart -k gui/$UID/com.opendeclawed.mlx-vlm`) and the gateway (`docker compose restart openclaw-gateway`).**
+4. **Restart mlx-vlm (`launchctl kickstart -k gui/$UID/com.yabby.mlx-vlm`) and the gateway (`docker compose restart openclaw-gateway`).**
 5. **Run `verify-prompt-cache.sh`** to prove the second warm turn prefills at least 5× faster than the first. If it doesn't, roll back — something in the fork-vs-gateway wiring is mis-routing the key.
 
 ## Projected impact

@@ -18,19 +18,19 @@
 #
 # Safety notes (read before editing):
 #   - NEVER run this script under `bash -x` or `set -x`. It sources
-#     ~/.opendeclawed/secrets.env to pick up TELEGRAM_BOT_TOKEN — tracing
+#     ~/.yabby/secrets.env to pick up TELEGRAM_BOT_TOKEN — tracing
 #     would dump that credential into the transcript/log. The standard
 #     `set -a; source; set +a` pattern is used below, and that's the only
 #     pattern that should ever touch secrets.env in this codebase.
 #   - If grype is not installed, the script logs "grype not found, skipping"
 #     and exits 0. The scheduled job is advisory and must degrade gracefully.
 #
-# Schedule: daily 03:30 local time via launchd (com.opendeclawed.scan-images),
+# Schedule: daily 03:30 local time via launchd (com.yabby.scan-images),
 # sandwiched between backup :00 and the mlx-vlm kickstart at 04:00.
 #
 # Delta-mode (added task #32, v0.5.0):
 #   By default the scanner compares the CURRENT scan to a baseline file
-#   (~/.opendeclawed/state/scan-images-baseline.json) and only raises a
+#   (~/.yabby/state/scan-images-baseline.json) and only raises a
 #   Telegram alert when there are NEW critical CVEs — or when previously
 #   seen criticals have been RESOLVED. The full scan is still written to
 #   the log every run. Deduplication key is (image, cve), so one CVE
@@ -77,10 +77,10 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 2; }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Logging ──────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 LOG_FILE="${LOG_DIR}/scan-images.log"
 mkdir -p "$LOG_DIR"
 # Rotate >5 MB, matching the rss-summarize / check-advisories convention.
@@ -94,9 +94,9 @@ printf "\n${BOLD}=== scan-images — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}
 # ── Delta-mode state ─────────────────────────────────────────────────────
 # Persistent baseline: the previous run's findings, JSON-shaped to match
 # scripts/scan_images_helpers.py::parse_scan. Stored under
-# ~/.opendeclawed/state/ so it survives launchd restarts but can be
+# ~/.yabby/state/ so it survives launchd restarts but can be
 # trivially nuked via --reset-baseline (or manually by the operator).
-STATE_DIR="${OPENDECLAWED_STATE_DIR:-${HOME}/.opendeclawed/state}"
+STATE_DIR="${YABBY_STATE_DIR:-${HOME}/.yabby/state}"
 BASELINE_FILE="${STATE_DIR}/scan-images-baseline.json"
 mkdir -p "$STATE_DIR"
 
@@ -113,7 +113,7 @@ fi
 # ── Graceful degradation: grype is not a hard dep of the main stack ──────
 if ! command -v grype >/dev/null 2>&1; then
   warn "grype not found on PATH — skipping vulnerability scan"
-  warn "install via 'brew bundle --file=${OPENDECLAWED_DIR}/Brewfile' (DO NOT curl|sh)"
+  warn "install via 'brew bundle --file=${YABBY_DIR}/Brewfile' (DO NOT curl|sh)"
   exit 0
 fi
 
@@ -126,7 +126,7 @@ info "grype version: ${GRYPE_VERSION:-unknown}"
 
 # ── Secrets (Telegram) ───────────────────────────────────────────────────
 # NEVER trace this block. See supply-chain/safety notes at the top.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -138,8 +138,8 @@ fi
 
 # ── Collect pinned images ────────────────────────────────────────────────
 COMPOSE_FILES=(
-  "${OPENDECLAWED_DIR}/docker-compose.yml"
-  "${OPENDECLAWED_DIR}/docker-compose.blog.yml"
+  "${YABBY_DIR}/docker-compose.yml"
+  "${YABBY_DIR}/docker-compose.blog.yml"
 )
 
 declare -a IMAGES=()
@@ -151,14 +151,14 @@ for cf in "${COMPOSE_FILES[@]}"; do
   # `yq '.services[].image'` yields one image ref per line; strip nulls/blanks.
   while IFS= read -r ref; do
     [[ -z "$ref" || "$ref" == "null" || "$ref" == "---" ]] && continue
-    # Skip locally-built opendeclawed/* images: they're source-controlled
+    # Skip locally-built yabby/* images: they're source-controlled
     # in this repo and reviewed per-commit, so the grype scan shape
     # (which targets published registry digests) doesn't apply. Vuln
     # scanning of OUR own Python code happens via the 14-day age-gated
     # dependency pins in pyproject.toml + trufflehog + CI, not via
     # grype. Added in v0.6.0 alongside the prompt-shield image.
     case "$ref" in
-      opendeclawed/*) continue ;;
+      yabby/*) continue ;;
     esac
     IMAGES+=("$ref")
   done < <(yq '.services[].image' "$cf" 2>/dev/null || true)
@@ -349,7 +349,7 @@ fi
 warn "${TOTAL_CRIT} total crit / new=${NEW_CRIT} resolved=${RESOLVED_CRIT} — alerting (${ALERT_KIND})"
 
 # Build a message capped at ~3500 chars (Telegram ceiling is 4096).
-header="OpenDeclawed: container vuln scan — ${ALERT_KIND} alert
+header="yabby: container vuln scan — ${ALERT_KIND} alert
 host: $(hostname -s) | $(date '+%Y-%m-%d %H:%M %Z')
 totals: crit=${TOTAL_CRIT} high=${TOTAL_HIGH} med=${TOTAL_MED} low=${TOTAL_LOW}
 delta:  new_crit=${NEW_CRIT} resolved_crit=${RESOLVED_CRIT}

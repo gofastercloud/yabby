@@ -4,8 +4,8 @@
 # Run this on the PRIMARY Mac Mini after a specialist node is up and reachable on the
 # tailnet. It:
 #   1. Prompts for specialist details (name, Tailscale FQDN, gateway token)
-#   2. Appends the token to ~/.opendeclawed/secrets.env (mode 0600)
-#   3. Appends the FQDN to ~/.opendeclawed/config so start.sh exports it
+#   2. Appends the token to ~/.yabby/secrets.env (mode 0600)
+#   3. Appends the FQDN to ~/.yabby/config so start.sh exports it
 #   4. (start.sh sources secrets.env on boot — no extra steps needed)
 #   5. Prints a JSON5 block to paste into openclaw/openclaw.json specialists section
 #   6. Verifies connectivity to the specialist
@@ -21,10 +21,10 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
+CONFIG_FILE="${HOME}/.yabby/config"
 
-printf "\n${BOLD}=== OpenDeclawed — Register Specialist ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — Register Specialist ===${RESET}\n\n"
 
 # ── Gather details ────────────────────────────────────────────────────────────
 printf "Specialist name (lowercase, no spaces, e.g. rpi5-research): "
@@ -52,8 +52,8 @@ TOKEN_VAR="${ENV_NAME}_TOKEN"
 
 info "Registering as: ${ENV_NAME}"
 
-# ── Append token to ~/.opendeclawed/secrets.env ──────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Append token to ~/.yabby/secrets.env ──────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 info "Appending token to ${SECRETS_FILE}..."
 mkdir -p "$(dirname "$SECRETS_FILE")"
 umask 077
@@ -121,7 +121,7 @@ printf "\n${BOLD}─────────────────────
 
 # ── Restart gateway ───────────────────────────────────────────────────────────
 info "Restarting openclaw-gateway to load new specialist config..."
-cd "$OPENDECLAWED_DIR"
+cd "$YABBY_DIR"
 if docker compose ps openclaw-gateway 2>/dev/null | grep -q "running"; then
   docker compose restart openclaw-gateway
   ok "Gateway restarted"

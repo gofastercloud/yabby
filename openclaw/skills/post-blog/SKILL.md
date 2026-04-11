@@ -53,10 +53,10 @@ The `--publish` flag turns the post live. **Never pass it unless the user has ex
 
 ## Setup Requirement
 
-`GHOST_ADMIN_API_KEY` must be set in `~/.opendeclawed/secrets.env`. The owner generates this once via the Ghost UI:
+`GHOST_ADMIN_API_KEY` must be set in `~/.yabby/secrets.env`. The owner generates this once via the Ghost UI:
 1. Visit `${GHOST_URL}/ghost`
 2. Settings → Integrations → Add custom integration
 3. Copy the Admin API key
-4. Append `GHOST_ADMIN_API_KEY='<id>:<secret>'` to `~/.opendeclawed/secrets.env`
+4. Append `GHOST_ADMIN_API_KEY='<id>:<secret>'` to `~/.yabby/secrets.env`
 
 If the wrapper exits 3 with "GHOST_ADMIN_API_KEY not set", politely tell the user this setup step is needed.

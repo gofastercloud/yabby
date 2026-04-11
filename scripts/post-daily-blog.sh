@@ -35,15 +35,15 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { local code="$1"; shift; printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit "$code"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
+YABBY_DIR="${YABBY_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
 
 # Runtime state dir (lock file, log file). Same auto-detect logic as LOG_DIR
-# below: ~/.opendeclawed/ on the host, /home/node/.openclaw/ inside the
-# gateway container, /tmp/opendeclawed-state/ as a last resort.
+# below: ~/.yabby/ on the host, /home/node/.openclaw/ inside the
+# gateway container, /tmp/yabby-state/ as a last resort.
 for candidate_runtime_dir in \
-    "${HOME}/.opendeclawed" \
+    "${HOME}/.yabby" \
     "/home/node/.openclaw" \
-    "/tmp/opendeclawed-state"; do
+    "/tmp/yabby-state"; do
   if mkdir -p "$candidate_runtime_dir" 2>/dev/null && [[ -w "$candidate_runtime_dir" ]]; then
     RUNTIME_DIR="$candidate_runtime_dir"
     break
@@ -79,9 +79,9 @@ trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 # container-side agent exec invocation under the "Daily news roundup"
 # openclaw cron entry without choking on the path difference.
 for candidate_log_dir in \
-    "${HOME}/.opendeclawed/logs" \
+    "${HOME}/.yabby/logs" \
     "/home/node/.openclaw/logs" \
-    "/tmp/opendeclawed-logs"; do
+    "/tmp/yabby-logs"; do
   if mkdir -p "$candidate_log_dir" 2>/dev/null && [[ -w "$candidate_log_dir" ]]; then
     LOG_DIR="$candidate_log_dir"
     break
@@ -106,7 +106,7 @@ printf "\n${BOLD}=== post-daily-blog — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RE
 # This lets the script run BOTH directly on the host (for manual testing)
 # and inside the gateway container (when invoked by the openclaw cron
 # agent via its exec tool). The gateway container mounts the host
-# ~/.opendeclawed/ at /home/node/.openclaw/, so the secrets file is
+# ~/.yabby/ at /home/node/.openclaw/, so the secrets file is
 # at /home/node/.openclaw/secrets.env inside the container — the loop
 # below tries both.
 #
@@ -116,8 +116,8 @@ printf "\n${BOLD}=== post-daily-blog — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RE
 # (e.g. via docker-compose env_file directives for the gateway container),
 # we don't need the file at all.
 for candidate in \
-    "${OPENDECLAWED_SECRETS_FILE:-}" \
-    "${HOME}/.opendeclawed/secrets.env" \
+    "${YABBY_SECRETS_FILE:-}" \
+    "${HOME}/.yabby/secrets.env" \
     "/home/node/.openclaw/secrets.env"; do
   if [[ -n "$candidate" && -f "$candidate" ]]; then
     # BSD stat (macOS) first, then GNU stat (Linux container). The
@@ -141,8 +141,8 @@ for candidate in \
 done
 
 for candidate in \
-    "${OPENDECLAWED_ENV_FILE:-}" \
-    "${HOME}/.opendeclawed/.env" \
+    "${YABBY_ENV_FILE:-}" \
+    "${HOME}/.yabby/.env" \
     "/home/node/.openclaw/.env"; do
   if [[ -n "$candidate" && -f "$candidate" ]]; then
     # shellcheck disable=SC1090
@@ -161,7 +161,7 @@ done
 : "${GHOST_ADMIN_API_KEY:?GHOST_ADMIN_API_KEY not set}"
 [[ "$GHOST_ADMIN_API_KEY" == *:* ]] || die 1 "GHOST_ADMIN_API_KEY must be <id>:<secret>"
 
-BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME:-OpenDeclawed}}"
+BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME:-yabby}}"
 GHOST_URL="${GHOST_URL%/}"
 # mlx-vlm endpoint. Defaults to localhost — fine on the host, but when the
 # script runs INSIDE the openclaw-gateway container (via the exec tool
@@ -224,13 +224,13 @@ ghost_api() {
       -H "Authorization: Ghost ${jwt}" \
       -H "Content-Type: application/json" \
       -H "Accept-Version: v5.0" \
-      -H "User-Agent: opendeclawed-post-daily-blog/1.0" \
+      -H "User-Agent: yabby-post-daily-blog/1.0" \
       -d "$body"
   else
     curl -sf --max-time 60 -X "$method" "${GHOST_URL}${path}" \
       -H "Authorization: Ghost ${jwt}" \
       -H "Accept-Version: v5.0" \
-      -H "User-Agent: opendeclawed-post-daily-blog/1.0"
+      -H "User-Agent: yabby-post-daily-blog/1.0"
   fi
 }
 
@@ -289,7 +289,7 @@ FEEDS = [
     ("SANS ISC",                   "https://isc.sans.edu/rssfeed_full.xml"),
 ]
 
-UA = "Mozilla/5.0 OpenDeclawed-DailyBlog/1.0"
+UA = "Mozilla/5.0 yabby-DailyBlog/1.0"
 NS_ATOM = "http://www.w3.org/2005/Atom"
 DATE_FORMATS = [
     "%a, %d %b %Y %H:%M:%S %z",

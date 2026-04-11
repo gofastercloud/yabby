@@ -1,4 +1,4 @@
-# Dependabot configuration for OpenDeclawed.
+# Dependabot configuration for yabby.
 #
 # We keep the Python dependency updates narrow because this project is a
 # systems installer, not a library — every bump touches scripts that talk

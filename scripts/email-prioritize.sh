@@ -2,7 +2,7 @@
 # scripts/email-prioritize.sh — LLM-backed triage of unread maildir messages.
 #
 # Purpose:
-#   Scan the Resend inbound maildir at ~/.opendeclawed/inbox/new/, parse the
+#   Scan the Resend inbound maildir at ~/.yabby/inbox/new/, parse the
 #   From/Subject/first-N-lines of each unread .eml, ask the local agent to
 #   rank them by urgency, post a concise Telegram summary of anything
 #   HIGH/URGENT, and move processed files from new/ → cur/ so the next run
@@ -31,15 +31,15 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Concurrency guard ─────────────────────────────────────────────────────────
 # mkdir-based lock: portable (macOS ships no flock(1)), atomic, self-cleaning
 # via trap. Prevents launchd from double-firing this job when a heavy triage
 # run exceeds the 15-minute interval (both instances would otherwise race on
 # mv to cur/ and double-alert on Telegram).
-mkdir -p "${HOME}/.opendeclawed"
-LOCK_DIR="${HOME}/.opendeclawed/email-prioritize.lock.d"
+mkdir -p "${HOME}/.yabby"
+LOCK_DIR="${HOME}/.yabby/email-prioritize.lock.d"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
     printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
@@ -54,7 +54,7 @@ echo "$$" > "${LOCK_DIR}/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 LOG_FILE="${LOG_DIR}/email-prioritize.log"
 mkdir -p "$LOG_DIR"
 
@@ -68,7 +68,7 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 printf "\n${BOLD}=== Email prioritize — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
 # ── Secrets ───────────────────────────────────────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
@@ -80,7 +80,7 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 [[ -n "$TELEGRAM_CHAT_ID" ]] || die "TELEGRAM_CHAT_ID (or TELEGRAM_USER_ID) not set"
 
 # ── Paths ────────────────────────────────────────────────────────────────────
-INBOX_DIR="${RESEND_INBOUND_DIR:-${HOME}/.opendeclawed/inbox}"
+INBOX_DIR="${RESEND_INBOUND_DIR:-${HOME}/.yabby/inbox}"
 NEW_DIR="${INBOX_DIR}/new"
 CUR_DIR="${INBOX_DIR}/cur"
 mkdir -p "$NEW_DIR" "$CUR_DIR"

@@ -1,8 +1,8 @@
-# OpenDeclawed
+# yabby
 
 **Your AI agent. Off the grid. Under your roof.**
 
-[![CI](https://github.com/gofastercloud/opendeclawed/actions/workflows/ci.yml/badge.svg)](https://github.com/gofastercloud/opendeclawed/actions/workflows/ci.yml)
+[![CI](https://github.com/gofastercloud/yabby/actions/workflows/ci.yml/badge.svg)](https://github.com/gofastercloud/yabby/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Status: Beta](https://img.shields.io/badge/status-beta-orange.svg)](CHANGELOG.md)
 [![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-black.svg)](#requirements)
@@ -18,7 +18,7 @@ or identity anywhere. A guided wizard asks for everything.
 
 ```bash
 # On your Mac Mini, once:
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
 ```
 
 > **Status: early beta (v0.4.0).** Two full dress-rehearsal rebuilds
@@ -44,7 +44,7 @@ the same speed as the hosted alternatives. The model, the inference
 runtime, the container stack, the DNS layer, the backup tool, and the
 mesh VPN are all already open source. The missing piece is the
 fifteen-minute install from "freshly booted Mac" to "Telegram bot
-that reads your inbox." That's OpenDeclawed.
+that reads your inbox." That's yabby.
 
 It is not the easiest way to have an AI agent. It is, as far as I can
 tell, the easiest way to have one that nobody else can read, train on,
@@ -123,7 +123,7 @@ Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
 ```
 
 In roughly two minutes it:
@@ -142,7 +142,7 @@ command your MacBook will use next. Write it down.
 On your MacBook:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
 ```
 
 This clones the repo, installs dependencies, deposits an SSH key on the
@@ -199,7 +199,7 @@ Networks:
 
 ```text
 Outbound:  agent  → Resend HTTPS API → recipient   (DKIM signed)
-Inbound:   sender → Resend inbound   → poller      → ~/.opendeclawed/inbox/new/
+Inbound:   sender → Resend inbound   → poller      → ~/.yabby/inbox/new/
            (your iCloud/Gmail → auto-forward → you@yourdomain.com)
 ```
 
@@ -279,7 +279,7 @@ Full details in [SECURITY.md](SECURITY.md), but the headlines:
   boundary markers on external content, confirmation gates on
   destructive actions, plus a ProtectAI DeBERTa-v3 classifier pre-filter
   on everything the agent reads from the outside world.
-- **Secrets in `~/.opendeclawed/secrets.env`** (mode 0600, FileVault
+- **Secrets in `~/.yabby/secrets.env`** (mode 0600, FileVault
   encrypted at rest). No Keychain, no environment variables in logs.
 - **Pre-commit secret-scanning** (TruffleHog + custom patterns for
   Cloudflare / Resend / Tailscale / Telegram / HuggingFace / GitHub /
@@ -319,7 +319,7 @@ for the full list.
 
 ## Specialist Nodes
 
-OpenDeclawed supports a satellite-node architecture: a Raspberry Pi 5
+yabby supports a satellite-node architecture: a Raspberry Pi 5
 (8 GB, running Pi OS) or Pi 4 acts as a secondary OpenClaw instance
 with its own small Ollama sidecar (`gemma4:e2b` or `llama3.2:1b`). It
 handles routine tasks locally and escalates anything heavy back to the
@@ -394,12 +394,12 @@ Schneier, Troy Hunt, etc.) — edit them if that's not your thing.
 
 ## Thanks
 
-OpenDeclawed stands on a mountain of open-source work by other people.
+yabby stands on a mountain of open-source work by other people.
 See [THANKS.md](THANKS.md) for the full attribution — mlx-vlm, Radicale,
 SearXNG, Blocky, Ghost, Tailscale, restic, uv, Cloudflare's tunnel,
 Dozzle, and dozens of smaller libraries that do most of the actual work.
 
-The one thing OpenDeclawed does is glue them all together with a
+The one thing yabby does is glue them all together with a
 wizard.
 
 ---
@@ -407,7 +407,7 @@ wizard.
 ## Models and licensing
 
 The default model — Gemma 4 26B-A4B from Google — is **not** open source
-and **not** maintained by OpenDeclawed. Loading it implies accepting
+and **not** maintained by yabby. Loading it implies accepting
 Google's [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and
 [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
 
@@ -423,11 +423,11 @@ Gemma, read MODELS.md before running the wizard.
 
 Full history in [CHANGELOG.md](CHANGELOG.md). Current and previous
 releases (with notes) at
-[github.com/gofastercloud/opendeclawed/releases](https://github.com/gofastercloud/opendeclawed/releases).
+[github.com/gofastercloud/yabby/releases](https://github.com/gofastercloud/yabby/releases).
 
 ## License
 
-[MIT](LICENSE). OpenDeclawed's own code is MIT-licensed. It installs
+[MIT](LICENSE). yabby's own code is MIT-licensed. It installs
 and configures several upstream services under AGPL/GPL/etc licenses
 which run as independent network services in separate containers —
 see [THANKS.md](THANKS.md#license-notes-on-copyleft-services) for the

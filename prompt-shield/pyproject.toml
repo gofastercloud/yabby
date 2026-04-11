@@ -1,7 +1,7 @@
 [project]
-name = "opendeclawed-prompt-shield"
-version = "0.6.2"
-description = "Injection-screening proxy in front of mlx-vlm. Defence-in-depth layer for OpenDeclawed."
+name = "yabby-prompt-shield"
+version = "0.7.0"
+description = "Injection-screening proxy in front of mlx-vlm. Defence-in-depth layer for yabby."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -41,7 +41,7 @@ build-backend = "hatchling.build"
 packages = ["app"]
 
 [tool.uv]
-# Independent lock from the parent opendeclawed project — the Shield has its
+# Independent lock from the parent yabby project — the Shield has its
 # own dep surface and gets built in its own Docker image.
 package = true
 

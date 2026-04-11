@@ -40,7 +40,7 @@ AUTH=(-H "Authorization: Bearer ${CF_TOKEN}" -H "Content-Type: application/json"
 EPOCH="$(date +%s)"
 TEST_TUNNEL="od-e2e-${EPOCH}"
 TEST_SUBDOMAIN="od-e2e-${EPOCH}.${CF_DOMAIN}"
-EXPECTED_PAYLOAD="opendeclawed-tunnel-e2e-${EPOCH}-OK"
+EXPECTED_PAYLOAD="yabby-tunnel-e2e-${EPOCH}-OK"
 COMPOSE_PROJECT="od-tunnel-test-${EPOCH}"
 NETWORK_NAME="${COMPOSE_PROJECT}_tunnel"
 
