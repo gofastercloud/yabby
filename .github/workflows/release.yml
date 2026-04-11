@@ -1,0 +1,126 @@
+name: Release
+
+# Auto-tag + GitHub Release on every push to main.
+#
+# Every merge from `development` into `main` is considered a release.
+# The workflow reads `version` from `pyproject.toml`, confirms a matching
+# `## [X.Y.Z]` section exists in `CHANGELOG.md`, and creates an annotated
+# tag + GitHub Release with the changelog section as release notes.
+#
+# Guardrails:
+#   - If `v${version}` tag already exists, the workflow exits 0 (no dup).
+#   - If `## [${version}]` is missing from CHANGELOG, the workflow fails
+#     loudly — discipline: every dev→main merge MUST bump pyproject.toml
+#     AND add a matching changelog section.
+#   - The workflow never creates a release on a non-main branch.
+#
+# If you need to skip the release for a docs-only push to main, include
+# `[skip release]` in the merge commit message.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # required to create tags and releases
+
+jobs:
+  tag-and-release:
+    name: Tag + GitHub Release
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip release]')"
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version from pyproject.toml
+        id: version
+        run: |
+          set -e
+          version=$(grep -E '^version\s*=' pyproject.toml | head -1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not parse version from pyproject.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: v$version"
+
+      - name: Check if tag already exists
+        id: tag_check
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists — nothing to release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} does not exist — proceeding."
+          fi
+
+      - name: Extract changelog section
+        if: steps.tag_check.outputs.exists == 'false'
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -e
+          # Awk: print lines between "## [VERSION]" and the next "## [" header.
+          notes=$(awk -v ver="## [${VERSION}]" '
+            $0 ~ "^"ver {found=1; next}
+            found && /^## \[/ {exit}
+            found {print}
+          ' CHANGELOG.md)
+
+          if [[ -z "$(printf "%s" "$notes" | tr -d '[:space:]')" ]]; then
+            echo "::error::No changelog section found for ## [${VERSION}]. Every merge to main must bump pyproject.toml AND add a matching CHANGELOG section. Use '[skip release]' in the commit message for docs-only pushes."
+            exit 1
+          fi
+
+          # Write to a file so gh release can consume it with --notes-file.
+          {
+            printf "## OpenDeclawed v%s\n\n" "$VERSION"
+            printf "%s\n" "$notes"
+          } > /tmp/release-notes.md
+
+          echo "notes_file=/tmp/release-notes.md" >> "$GITHUB_OUTPUT"
+          echo "Release notes preview:"
+          head -40 /tmp/release-notes.md
+
+      - name: Configure git identity
+        if: steps.tag_check.outputs.exists == 'false'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Create annotated tag
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -e
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "${TAG}"
+
+      - name: Create GitHub Release
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES_FILE: ${{ steps.notes.outputs.notes_file }}
+        run: |
+          set -e
+          gh release create "${TAG}" \
+            --title "${TAG}" \
+            --notes-file "${NOTES_FILE}" \
+            --verify-tag
