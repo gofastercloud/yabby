@@ -18,6 +18,144 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.4.3] — 2026-04-11
+
+Dress-rehearsal release. Three full reset → rebuild → verify passes
+shipped 4 fix-forward bugs and surfaced two architectural gaps that
+this release closes.
+
+### Fixed — surfaced by dress-rehearsal Pass 1
+
+- **`scripts/rss-summarize.sh` only sourced `secrets.env`, not `.env`**.
+  `DOMAIN` lives in `.env`, so when `rss-summarize.sh` shelled out to
+  the workspace `send-email.sh`, the subshell had no `DOMAIN` and the
+  fallback `${DOMAIN:-example.com}` fired, constructing
+  `assistant@example.com` which Resend rejected with HTTP 403. The
+  pre-launch scrub in v0.4.1 (`bordersquirrel.io` → `example.com`)
+  exposed this pre-existing bug. Fixed: `rss-summarize.sh` now sources
+  both files and dies if `DOMAIN` is missing.
+- **`openclaw/skills/send-email/scripts/send-email.sh`** rewritten to
+  source `.env` alongside `secrets.env` and refuse to send if `DOMAIN`
+  is unset (`exit 4`). Fail loud, fail early — no more silent fallback
+  to an unverified domain. The wrapper is now robust to incomplete
+  caller environments.
+- **`scripts/ghost-setup.sh::apply_site_settings` was using the wrong
+  auth.** PR #6 (in v0.4.1) shipped a JWT-based version that returned
+  HTTP 501 every time against a live Ghost v5 server. Root cause:
+  Ghost v5's admin-api middleware
+  (`core/server/web/api/endpoints/admin/middleware.js`) has an
+  explicit allowlist of methods per resource for integration-token
+  auth — `settings: ['GET']`. Custom integrations can only READ
+  settings; PUT returns 501 unconditionally regardless of
+  `Accept-Version`, trailing slash, or body shape. The only way to
+  write settings is **session cookie auth** — the same login flow
+  the admin UI uses. Rewritten to use the existing `ghost_exec_node`
+  helper with a session login, then PUT `/ghost/api/admin/settings`
+  (no trailing slash — Ghost's router is literal). Verified live on
+  https://blog.bordersquirrel.io.
+
+### Fixed — surfaced by dress-rehearsal Pass 3
+
+- **`scripts/ghost-setup.sh::generate_welcome_post_body` curl probe
+  timeout was 5s.** mlx-vlm's `/v1/models` endpoint serializes behind
+  any in-flight chat-completion request, so a 5-second probe was
+  racing back-to-back generation calls and falsely returning
+  "mlx-vlm not reachable" when the server was just busy. Bumped to
+  30 seconds. 100% reproducible before, 100% green after.
+
+### Added — features
+
+- **`scripts/ghost-setup.sh::replace_default_welcome_post`** —
+  ghost-setup.sh now generates a fresh welcome post body via the
+  local LLM and replaces Ghost's seed `coming-soon` / `welcome` /
+  `start-here` post on every install. Idempotent — only matches
+  Ghost's known seed slugs, leaves operator-authored posts alone.
+  Skips gracefully if mlx-vlm is unreachable. Operators no longer
+  have to delete the default post by hand and rewrite the welcome
+  page in the admin UI.
+- **New seed field `GHOST_BLOG_MODE`** controls the
+  `step_blog_setup` 3-way picker in non-interactive mode:
+  - `"auto"` — generate the title + tagline + welcome post body via
+    the local LLM. Requires mlx-vlm running by step 20 (it always
+    is on a fresh install — mlx-vlm starts in step 14).
+  - `"manual"` — use the literal `GHOST_BLOG_TITLE` and
+    `GHOST_BLOG_DESCRIPTION` supplied in the seed.
+  - `"default"` — title is the agent name, tagline is empty.
+  - `null` / unset — implicit `"manual"` if `GHOST_BLOG_TITLE` is
+    set, otherwise `"default"`.
+
+  Previously every seeded install picked option 3 silently —
+  meaning the blog auto-gen path was invisible to non-interactive
+  installers and to the dress-rehearsal flow itself. Now operators
+  opt in via the seed without writing a wrapper script.
+  Implementation: new `_seed_blog_mode_to_picker()` helper in
+  `wizard.py`; `_ni_prime_answers()` points the
+  `"Choose 1/2/3"` lookup at it. `SEED_FIELDS_EXTERNAL_OPTIONAL`
+  gained the new field. `configs/seed.example.json` and
+  `docs/seed-file.md` document the schema.
+
+### Added — docs
+
+- **`docs/MODELS.md`** — full model licensing transparency + swap
+  guide. Covers the Gemma 4 26B-A4B default (with explicit links to
+  the Google Gemma Terms of Use and Prohibited Use Policy), the
+  OpenClaw upstream license, the "you are the licensee" framing,
+  hardware requirements per model, Apache-2.0 alternatives
+  (Qwen3-14B, Qwen3-30B-A3B-2507) with their tradeoffs, step-by-step
+  swap instructions, and what you give up by swapping. New section
+  in `THANKS.md` links to it. New section in `README.md` flags it
+  prominently before the wizard runs. Satisfies the "acknowledge
+  license terms to recipients" obligation in the Gemma Terms of
+  Use without putting Google or OpenAI on a friendly thank-you page
+  alongside the open-source maintainers we actually want to
+  celebrate.
+- **`docs/dress-rehearsal.md`** — new "What this rehearsal does NOT
+  exercise" appendix. Categorises gaps as critical / high / medium /
+  low and recommends a VM-based bootstrap rehearsal before any real
+  fresh-Mac install. The rehearsal validates wizard logic; the
+  bootstrap layer (`bootstrap.sh`, `install.sh` from MacBook,
+  Homebrew install, Xcode CLI tools, FileVault preflight, Tailscale
+  browser auth, macOS server defaults) is essentially untested
+  end-to-end and is the most likely place to hit fix-forwards on a
+  real install.
+- **`CLAUDE.md` + `CONTRIBUTING.md`** — new explicit out-of-scope
+  entry for **watchtower** and any auto-update-on-image-push tool.
+  SHA256 image pinning is a security invariant. The supported
+  update path is `scripts/update.sh`, already wired as the
+  `com.opendeclawed.update` launchd job: it runs `git pull` to
+  fetch reviewed pin updates, re-runs `install-launchd.sh` to
+  re-pin, and does a rolling restart. A human (or at least a
+  reviewed PR) sits between every upstream image push and the
+  running stack — combined with the 14-day age gate on
+  dependencies, this is the standing answer to "how do we stay
+  current without auto-merging supply chain attacks."
+
+### Changed — docs
+
+- **`README.md`** — stripped the manually-maintained "Current
+  released version" line. The auto-release workflow can't update
+  README on the same commit that creates the tag, so the line was
+  always going to be at least one release behind reality. Replaced
+  with a link to the GitHub releases page (which is always
+  authoritative and updated by the same workflow that creates the
+  tag).
+- **`configs/seed.example.json`** — finishes the personalisation
+  scrub: `BACKUP_DEST` placeholder updated from `/Volumes/EXTNVMESSD1`
+  to `/Volumes/YOUR_EXTERNAL_SSD` to match the rest of the
+  pre-launch sweep from v0.4.1.
+
+### Verified
+
+Three full reset → rebuild → verify passes against the live stack.
+Pass 1 surfaced 3 fix-forward bugs (PR #13). Pass 2 was clean. Pass 3
+was clean modulo the curl-timeout edge case (PR #14, this release).
+All scheduled skills, the cron canary, outbound email, the agent
+turn, the blog title/tagline auto-gen, and the welcome-post
+replacement were verified end-to-end. The dress rehearsal flow is
+now confirmed repeatable and the fixes shipped here are the first
+real product of the new feature → development → main release pipeline
+working as intended.
+
 ## [0.4.2] — 2026-04-11
 
 Hotfix release that unsticks the v0.4.1 auto-release path. v0.4.1

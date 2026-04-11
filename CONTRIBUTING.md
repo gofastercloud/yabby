@@ -85,6 +85,12 @@ are how users find out what happened.
 - **Features that require opening inbound ports beyond what's already
   here.** The only public surface is the blog tunnel (Cloudflare);
   port 25 is explicitly gone and will not come back.
+- **Watchtower or any other auto-update-on-image-push tool.** SHA256
+  image pinning is a security invariant. The supported update path
+  is `scripts/update.sh` (already wired as a launchd job
+  `com.opendeclawed.update`), which runs `git pull` to fetch
+  reviewed pin updates and then re-pins via `install-launchd.sh`.
+  See `CLAUDE.md` for the full reasoning.
 
 ## Code style
 

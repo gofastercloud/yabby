@@ -406,3 +406,82 @@ The gateway's process env doesn't have the secret referenced in
 sources `secrets.env` before running `docker compose up` (it should,
 but the early-load ordering was the subject of one of the fix-forward
 commits).
+
+
+---
+
+## What this rehearsal does NOT exercise
+
+The dress-rehearsal flow validates the **wizard logic** assuming the
+**bootstrap layer worked**. Several layers are deliberately preserved
+(or simply never touched) to make the rehearsal repeatable on a live
+system without re-doing every interactive auth flow. This appendix is
+the honest list of what a real fresh-Mac install will hit that the
+rehearsal does not.
+
+### Critical gaps (high probability of biting on a fresh Mac)
+
+| Gap | Why it matters |
+|-----|---------------|
+| **`bootstrap.sh` end-to-end** | The very first thing a user runs on a bare Mac. We have never executed it from cold. It installs Xcode Command Line Tools, Homebrew, runs `brew bundle`, configures macOS server defaults, signs into Tailscale, enables SSH. Each is a potential failure point. |
+| **`install.sh` from a MacBook over SSH** | We test `wizard.py --local` (running on the Mini directly). The real flow is admin MacBook → SSH key deposit → SSH-driven wizard with tmux jobs streaming over the network. Different code path, different failure modes. |
+| **Homebrew install + `brew bundle`** | Pulling 30+ formulas including `bash`, `uv`, `restic`, `gh`, `cloudflared`, `tailscale` — never tested cold. Any of them could be removed/renamed/broken upstream. |
+| **Xcode Command Line Tools install** | Apple's installer is interactive and can hang. `bootstrap.sh` tries to handle it but we have never seen it run on a clean Mac. |
+| **FileVault enforcement preflight** | `install.sh` hard-requires FileVault. Untested on a Mac that doesn't already have it enabled. |
+| **Tailscale device registration browser flow** | First-time `tailscale up` opens a browser and waits for the user to click "Authorize". Browser-driven, can't be automated, untested. |
+| **`macos/defaults.sh`** | Power settings, firewall, telemetry off, App Nap disable, fast key repeat — mostly idempotent `defaults write` commands but never run from-scratch on a fresh user account. |
+
+### High-risk gaps (likely to hit something)
+
+| Gap | Why it matters |
+|-----|---------------|
+| **First-time HF model download** | The HF cache (~15 GB) is preserved across rehearsals. A truly fresh install pulls it from Hugging Face — slow connection = 30+ min, and any HF outage during install = stuck mid-wizard. |
+| **First-time mlx-vlm wheel download** | uv pulls Python wheels for the exact Python version on the Mini. We test on Python 3.13; a fresh macOS 14 install may have a different default. |
+| **Cloudflare tunnel CREATE path** | Our wizard creates the tunnel via REST API on first run. Every rehearsal preserves the tunnel id, so we test the **idempotent reuse** path on every pass — we have not exercised the create-from-scratch path since v0.4.0. |
+| **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `bordersquirrel.io`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
+| **The interactive wizard (no `--seed`)** | Every rehearsal uses `--seed` non-interactive mode. The Rich TUI prompt code paths are completely untested in the rehearsal. |
+| **`transformers` + `torch` + DeBERTa guard model download** | ~500 MB on first `uv sync --extra guard`. Currently degrades fail-open if missing — verified during rehearsals — but the install path was never exercised. |
+
+### Medium-risk gaps
+
+| Gap | Why it matters |
+|-----|---------------|
+| **SSH key deposit between MacBook and Mini** | Handled by `install.sh`. Untested. |
+| **vdirsyncer initial sync with real iCal URLs** | Our seed has `ICAL_*` as null so no calendars get synced — a real install with iCloud / Google / M365 iCal URLs hits brand-new code paths. |
+| **External backup drive** | We use `/tmp/opendeclawed/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
+| **`scripts/restore.sh`** | Backups happen, restore has never been exercised. |
+| **`scripts/update.sh`** (the canonical update path) | Wired as a launchd job but the manual run + diff review hasn't been part of the rehearsal flow. |
+| **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail at the Gemma 4 model size — `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen model. |
+| **Different macOS versions** | Testing on macOS 14+; version differences may matter for `defaults write` semantics, launchd behaviour, and shell defaults. |
+
+### Low-risk (well-tested)
+
+Everything else — wizard step logic, container stack startup, mlx-vlm
+installation + patches, scheduled skills, blog provisioning, the
+release workflow, the unit-test suite. This is what the rehearsal
+**does** exercise, every iteration.
+
+### Recommendation: VM-based bootstrap rehearsal
+
+Before a real fresh-Mac install, the highest-value addition is a
+**macOS VM bootstrap test**:
+
+1. Spin up a clean macOS 14 VM in [UTM](https://mac.getutm.app/) or
+   [Tart](https://tart.run/).
+2. Run `bash <(curl -fsSL https://raw.githubusercontent.com/.../bootstrap.sh)`
+   from a fresh user account. Time it. Note every prompt that
+   surprises you. File issues for any prompts that aren't documented.
+3. From your admin MacBook, run `install.sh` against the VM via
+   SSH. This exercises the real two-machine flow (the rehearsal
+   only does single-machine `--local` mode).
+4. Use the **interactive wizard** (no `--seed`) for at least one VM
+   install. Every Rich TUI prompt path gets tested for the first
+   time.
+5. Watch the model download from a non-cached state. Make sure HF
+   doesn't 429 you on the way in.
+
+If a VM isn't an option: plan the real install for an afternoon
+when there's time to debug, and have a USB stick with a macOS
+installer ready as a recovery path. The first real fresh-Mac
+install will surface 2-3 fix-forward bugs in the bootstrap layer
+specifically — the rehearsal cannot prevent that.

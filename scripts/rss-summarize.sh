@@ -60,13 +60,20 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 
 printf "\n${BOLD}=== RSS summarize — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── Secrets ────────────────────────────────────────────────────────────────
+# ── Secrets + non-secret config ────────────────────────────────────────────
+# Source BOTH secrets.env (RESEND_API_KEY) AND .env (DOMAIN, AGENT_NAME).
+# The workspace send-email.sh wrapper we shell out to below constructs the
+# `From:` address from $DOMAIN/$AGENT_NAME — without .env sourced here,
+# those would be unset in our subshell and the wrapper refuses to send.
 SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+ENV_FILE="${OPENDECLAWED_ENV_FILE:-${HOME}/.opendeclawed/.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
+[[ -f "$ENV_FILE"     ]] || die "Env file not found: ${ENV_FILE}"
 # shellcheck disable=SC1090
-set -a; source "$SECRETS_FILE"; set +a
+set -a; source "$SECRETS_FILE"; source "$ENV_FILE"; set +a
 
 [[ -n "${RESEND_API_KEY:-}" ]] || die "RESEND_API_KEY missing from ${SECRETS_FILE}"
+[[ -n "${DOMAIN:-}"         ]] || die "DOMAIN missing from ${ENV_FILE}"
 
 WINDOW_HOURS="${RSS_SUMMARY_HOURS:-24}"
 
