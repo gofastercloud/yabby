@@ -18,6 +18,39 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.1] — 2026-04-12 — post-rename test-script auto-detect
+
+**Post-rename follow-up.** The v0.7.0 rename swept the integration
+test scripts' hardcoded container-name defaults from
+`opendeclawed-openclaw-gateway-1` / `opendeclawed-prompt-shield-1`
+to `yabby-*`. But because `COMPOSE_PROJECT_NAME` is derived from the
+compose file's directory name (still `~/Code/projects/opendeclawed/`
+on Dave's Mini until he manually `mv`s the dir), the actual running
+containers are still named with the `opendeclawed-*` prefix. The
+v0.7.0 tests therefore hard-failed on Section 1 ("container not
+found") post-merge.
+
+### Fixed
+
+- **`tests/verify-shield-integration.sh`**: `SHIELD` and `GATEWAY`
+  defaults now auto-detect via
+  `docker ps --filter name=<service>-1 --format '{{.Names}}'`,
+  matching whatever the compose project prefix currently is.
+  Explicit `SHIELD=... GATEWAY=...` env overrides still supported.
+- **`tests/verify-cron-execution.sh`**: same auto-detection for
+  `OPENCLAW_CONTAINER`, falling back to `yabby-openclaw-gateway-1`
+  if Docker returns nothing (so the script still self-documents
+  the target name on a cold host).
+
+### Verified
+
+- `bash tests/verify-shield-integration.sh` — 9/9 green on the
+  live post-rename stack with containers still named
+  `opendeclawed-*` (project prefix not yet flipped).
+- Idempotent: still works if Dave later renames the project dir
+  to `yabby` and the container prefix flips. That's the entire
+  point of the auto-detect.
+
 ## [0.7.0] — 2026-04-12 — Renamed to yabby
 
 **Project rename: OpenDeclawed → yabby, repo moves to
