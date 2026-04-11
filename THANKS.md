@@ -152,6 +152,22 @@ have budgets, and the reason OpenDeclawed exists at all is to route
 around them. If you're reading this to figure out whose inference
 weights we load, the wizard prints them. That's enough.
 
+That said: **legal and operational transparency is not optional**.
+The default model (Gemma 4 from Google) ships with its own Terms of
+Use and a Prohibited Use Policy that you, the operator running
+OpenDeclawed on your own hardware, must accept. The agent runtime
+(OpenClaw) has its own license. OpenDeclawed does not redistribute
+either of these — we configure them, and you load them at runtime
+from upstream registries.
+
+For the licensing terms, swap-in instructions, hardware caveats,
+and the deliberate-non-thanks reasoning, see
+[`docs/MODELS.md`](docs/MODELS.md). That page exists so the
+"acknowledge the license to anyone you distribute the model to"
+clause in upstream terms is satisfied without putting Google or
+OpenAI on a friendly thank-you page next to the open-source
+maintainers we actually want to celebrate.
+
 ---
 
 ## Did we miss you?

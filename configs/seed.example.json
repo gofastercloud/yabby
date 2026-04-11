@@ -7,7 +7,7 @@
     "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "Declawed",
     "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
-    "BACKUP_DEST": "/Volumes/EXTNVMESSD1/backups/opendeclawed"
+    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/opendeclawed"
   },
   "external_required": {
     "RESEND_API_KEY": "re_EXAMPLE_REPLACE_ME",
@@ -21,7 +21,11 @@
     "ICAL_ICLOUD": null,
     "ICAL_GOOGLE": null,
     "ICAL_M365": null,
-    "GHOST_URL": null
+    "GHOST_URL": null,
+    "GHOST_BLOG_TITLE": null,
+    "GHOST_BLOG_DESCRIPTION": null,
+    "_GHOST_BLOG_MODE_doc": "Set GHOST_BLOG_MODE below to control the blog title/tagline picker in non-interactive mode. Values: 'auto' (generate via local Gemma 4 — needs mlx-vlm running by step 20, which it will be on a fresh install), 'manual' (use the GHOST_BLOG_TITLE + GHOST_BLOG_DESCRIPTION values you supply above), 'default' (title=AGENT_NAME, no tagline). Default if unset: 'default', UNLESS you supplied a non-empty GHOST_BLOG_TITLE in which case 'manual' is implicit.",
+    "GHOST_BLOG_MODE": null
   },
   "internal_generated": {
     "OPENCLAW_GATEWAY_TOKEN": null,
