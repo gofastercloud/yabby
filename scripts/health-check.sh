@@ -325,31 +325,62 @@ else
   EXIT_CODE=1
 fi
 
-# ── Alert on failure ─────────────────────────────────────────────────────────
-if [[ $EXIT_CODE -ne 0 ]]; then
-  # Default every optional alerting var to empty so `set -u` doesn't abort
-  # the script before we reach the Telegram fallback. SLACK_WEBHOOK is never
-  # written to secrets.env by the wizard, so under `set -euo pipefail` the
-  # first `[[ -n "$SLACK_WEBHOOK" ]]` below would kill the script and every
-  # real health failure would be silent. Keep fail-fast for the main checks
-  # above; relax only inside this alert block.
-  : "${SLACK_WEBHOOK:=}"
-  : "${TELEGRAM_BOT_TOKEN:=}"
-  : "${TELEGRAM_CHAT_ID:=}"
+# ── Alert on state transitions (fail→pass and pass→fail) ────────────────────
+# Persist last-known status in ~/.opendeclawed/state/health-last-status.
+# On transition pass→fail we emit an alert; on fail→pass we emit a
+# "service restored" message. Same-state runs stay silent so the user
+# isn't spammed with an "all good" every 5 minutes.
+STATE_DIR="${HOME}/.opendeclawed/state"
+STATE_FILE="${STATE_DIR}/health-last-status"
+mkdir -p "$STATE_DIR" 2>/dev/null || true
 
-  ALERT_MSG="[OpenDeclawed] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): $(IFS='; '; echo "${FAILURES[*]}")"
+LAST_STATUS="unknown"
+LAST_FAILURES=""
+if [[ -f "$STATE_FILE" ]]; then
+  # Format: status\tfailures
+  LAST_STATUS="$(head -n1 "$STATE_FILE" 2>/dev/null | cut -f1 || echo unknown)"
+  LAST_FAILURES="$(head -n1 "$STATE_FILE" 2>/dev/null | cut -f2- || echo '')"
+fi
 
+CURRENT_STATUS="pass"
+(( EXIT_CODE != 0 )) && CURRENT_STATUS="fail"
+CURRENT_FAILURES="$(IFS='; '; echo "${FAILURES[*]}")"
+
+# Default every optional alerting var to empty so `set -u` doesn't abort
+# the script before we reach the Telegram fallback. SLACK_WEBHOOK is never
+# written to secrets.env by the wizard, so under `set -euo pipefail` the
+# first `[[ -n "$SLACK_WEBHOOK" ]]` below would kill the script and every
+# real health failure would be silent. Keep fail-fast for the main checks
+# above; relax only inside this alert block.
+: "${SLACK_WEBHOOK:=}"
+: "${TELEGRAM_BOT_TOKEN:=}"
+: "${TELEGRAM_CHAT_ID:=}"
+
+send_alert() {
+  local msg="$1"
   if [[ -n "$SLACK_WEBHOOK" ]]; then
     curl -sf -X POST "$SLACK_WEBHOOK" \
       -H 'Content-Type: application/json' \
-      -d "{\"text\": \"${ALERT_MSG}\"}" &>/dev/null || true
+      -d "{\"text\": \"${msg}\"}" &>/dev/null || true
   fi
-
   if [[ -n "$TELEGRAM_BOT_TOKEN" ]] && [[ -n "$TELEGRAM_CHAT_ID" ]]; then
     curl -sf "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
       -d "chat_id=${TELEGRAM_CHAT_ID}" \
-      --data-urlencode "text=${ALERT_MSG}" &>/dev/null || true
+      --data-urlencode "text=${msg}" &>/dev/null || true
   fi
+}
+
+if [[ "$CURRENT_STATUS" == "fail" && "$LAST_STATUS" != "fail" ]]; then
+  # pass → fail (or first run with failures): fire the existing alert.
+  send_alert "[OpenDeclawed] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): ${CURRENT_FAILURES}"
+elif [[ "$CURRENT_STATUS" == "pass" && "$LAST_STATUS" == "fail" ]]; then
+  # fail → pass: emit the "service restored" line, including which checks
+  # recovered so the operator can correlate with any mitigation they ran.
+  send_alert "[OpenDeclawed] ✅ service restored on $(hostname) at $(date '+%H:%M %Z') — all health checks now passing. Previous failures: ${LAST_FAILURES:-unknown}"
 fi
+
+# Persist current state for the next run. Tab-separated so cut -f1 / -f2-
+# can parse it back out without worrying about spaces in the failure list.
+printf '%s\t%s\n' "$CURRENT_STATUS" "$CURRENT_FAILURES" > "$STATE_FILE" 2>/dev/null || true
 
 exit $EXIT_CODE
