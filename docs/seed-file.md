@@ -48,12 +48,12 @@ plus a schema version.
 {
   "version": 1,
   "config": {
-    "DOMAIN": "bordersquirrel.io",
-    "OWNER_EMAIL": "dave@bordersquirrel.io",
-    "ASSISTANT_EMAIL": "assistant@bordersquirrel.io",
+    "DOMAIN": "example.com",
+    "OWNER_EMAIL": "you@example.com",
+    "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "assistant",
     "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
-    "BACKUP_DEST": "/Volumes/EXTNVMESSD1/backups/opendeclawed"
+    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/opendeclawed"
   },
   "external_required": {
     "RESEND_API_KEY": "re_...",
@@ -67,7 +67,7 @@ plus a schema version.
     "ICAL_ICLOUD": null,
     "ICAL_GOOGLE": null,
     "ICAL_M365": null,
-    "GHOST_URL": "https://blog.bordersquirrel.io"
+    "GHOST_URL": "https://blog.example.com"
   },
   "internal_generated": {
     "OPENCLAW_GATEWAY_TOKEN": null,
@@ -88,7 +88,7 @@ Currently `1`. The wizard rejects versions it doesn't recognise.
 
 | Field             | Required | Notes                                                                                    |
 |-------------------|----------|------------------------------------------------------------------------------------------|
-| `DOMAIN`          | yes      | Your public domain, e.g. `bordersquirrel.io`. No leading `@` or scheme.                  |
+| `DOMAIN`          | yes      | Your public domain, e.g. `example.com`. No leading `@` or scheme.                        |
 | `OWNER_EMAIL`     | yes      | Where the assistant sends you summaries.                                                 |
 | `ASSISTANT_EMAIL` | yes      | The bot's own `From:` address. Must be on `DOMAIN` if you want Resend to deliver it.     |
 | `AGENT_NAME`      | yes      | Persona name used in Telegram / email / blog. Unicode allowed.                           |
