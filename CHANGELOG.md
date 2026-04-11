@@ -34,8 +34,9 @@ baseline.
   pre-migration Ollama Metal baseline: ~1.5× faster decode, ~17× faster
   cold start. New env vars: `MLX_MODEL_ID`, `MLX_HOST`, `MLX_PORT`,
   `MLX_KV_BITS` (default 3), `MLX_KV_SCHEME` (default `turboquant`),
-  `MLX_PREFILL_STEP_SIZE` (default 4096 — tuned ~1.5× prefill speedup vs
-  mlx-vlm's default 512).
+  `MLX_PREFILL_STEP_SIZE` (no default — mlx-vlm's own default, 512, is
+  used when unset; an earlier experiment with 4096 was reverted after
+  it was shown to OOM Metal on our 20k+ token prompts — see `Fixed`).
 - **`scripts/apply-mlx-patches.sh`** — idempotent applier for two
   upstream bugs we patch locally in the uv-tool-installed mlx-lm /
   mlx-vlm package copies. Runs from `install.sh` after
@@ -297,6 +298,187 @@ baseline.
   `Blaizzy/mlx-vlm#974` (opened independently; our local patch #2 will
   retire when their stricter `_streamable_prefix` fix merges — it
   handles three chunk-boundary edge cases ours silently misses).
+
+### Added — dress-rehearsal tooling (2026-04-11)
+
+- **`scripts/wizard.py --seed FILE` non-interactive mode.** Parses a
+  JSON seed file, validates required external credentials, generates
+  fresh internal secrets for any field left `null`, writes
+  `~/.opendeclawed/secrets.env` + `.env` + `config`, and runs every
+  wizard step without prompting. Seed schema in `docs/seed-file.md`;
+  example template at `configs/seed.example.json`. Used to simulate a
+  fresh-install dress rehearsal on a running Mini without re-typing
+  every credential. Companion flags: `--local` (bypasses SSH and runs
+  `remote_*` helpers as local `bash -c` subprocesses, for
+  single-machine installs and on-Mini rebuilds), `--dry-run`,
+  `--force`, `--generate-missing` / `--no-generate-missing`.
+- **`docs/seed-file.md`** — full schema documentation: mandatory vs
+  optional fields, generation semantics, validation rules, worked
+  example, rotation workflow, security notes.
+- **`configs/seed.example.json`** — placeholder template (all values
+  obvious dummies, safe to commit). `.gitignore` blocks real
+  `seed.json` files.
+- **`scripts/reset-local-state.sh`** — dress-rehearsal rebuild tool.
+  Nukes every piece of local OpenDeclawed state (Docker stack, launchd
+  agents, mlx-vlm uv-tool install, `~/.opendeclawed/`,
+  `~/Library/Logs/opendeclawed/`) while preserving Tailscale auth,
+  Homebrew, the HuggingFace gemma-4 model cache, and (via flag) the
+  user's seed file. `--dry-run` default; `--execute` requires an
+  explicit `--i-know-what-im-doing`. Investigates three previously
+  unknown state directories (`qqbot/`, `workspace/.git`, `agent-tools`)
+  and verified them empty before nuking.
+
+### Fixed — dress-rehearsal hardening (2026-04-11)
+
+The first full reset + rebuild via `reset-local-state.sh` → seed →
+`install.sh` (equivalent) → `wizard.py --seed --force --local` →
+`install-launchd.sh` → `start.sh` surfaced **11 bugs** that would have
+broken a real fresh-install deployment. All fixed-forward in individual
+commits:
+
+- **`wizard.py::store_remote_secret` crashed with
+  `errSecInteractionNotAllowed`** when writing to the Mac Keychain in
+  any headless context (commit `931e30a`). Per `CLAUDE.md` +
+  `SECURITY.md`, Keychain was already rejected as a secret store;
+  every caller already writes the same value to `secrets.env` via its
+  paired `store_secret` / `append_env` call. Made the function a no-op
+  with a deprecation comment — all call sites remain valid.
+- **`wizard.py::step_cloudflare_dns` hard-exited after 3 failed token
+  validation attempts** (`931e30a`), correct for interactive typo
+  correction but wrong for non-interactive where the seeded token may
+  be stale. In `NON_INTERACTIVE` mode the step now verifies once and,
+  on failure, warns + skips DNS record provisioning (trusts that a
+  prior install has already created the records). Still marks the
+  step complete.
+- **`wizard.py::step_generate_configs` never wrote the radicale config
+  or users file** (`931e30a`). The container crash-looped with
+  `Failed to load config file '/config/config'` on every fresh install
+  because `configs/radicale-config` was never copied into
+  `~/.opendeclawed/radicale/config/`. Step 10 now mkdirs the config +
+  data directories, copies the template, and generates `config/users`
+  via `/usr/sbin/htpasswd -bnBC 12` for the assistant account and a
+  separate `health` account, consuming `RADICALE_PASSWORD` and
+  `RADICALE_HEALTH_PASSWORD` from the seed generator.
+- **`wizard.py::tmux_run_job` hardcoded `_ssh_base()` for log tail
+  + exit poll** (`f87c190` / `300e6d0`). In `LOCAL_MODE` this tried
+  to SSH to a non-existent `~/.ssh/opendeclawed` key on
+  `localhost`. Added a `LOCAL_MODE` branch that spawns a local
+  `bash -c` subprocess for both the tail and the poll.
+- **`start.sh` missing `--remove-orphans`** on `docker compose up`
+  (`1080d09`) meant stale containers from a prior crashed run
+  survived across restarts — `mcp-searxng-1` kept coming back as an
+  orphan after the H6 cleanup removed its service definition.
+- **`start.sh` had no pre-`down` sweep** (`1080d09`). `--remove-orphans`
+  only removes containers for services that no longer exist in the
+  compose file; half-created "Created"-state containers from a
+  crashed `up` attempt survived and caused `container name already in
+  use` errors on the next run. Added `docker compose down
+  --remove-orphans` before `up` — idempotent on a healthy stack,
+  a no-op on a clean host.
+- **`start.sh` had no concurrency lock** (`9d02791`). Installing the
+  launchd plists via `install-launchd.sh` fires `com.opendeclawed.start`
+  immediately (`RunAtLoad=true`), racing the wizard's own
+  `tmux_run_job`-spawned `start.sh`. Both then fought over
+  `docker compose down/up`, producing the "name already in use"
+  conflict again. Added the same mkdir-based lock used by
+  `scripts/resend-inbound-poll.sh`, with a 5-minute wait loop
+  (`start.sh` is expected to return only once the stack is up) and
+  an early-exit-if-healthy optimisation for the second runner.
+- **`docker-compose.yml` radicale healthcheck hardcoded
+  `health:health`** (`f00307c`) but the wizard generated a random
+  `RADICALE_HEALTH_PASSWORD`. Result: healthcheck failed with HTTP
+  401 on every install; gateway's `depends_on: radicale:
+  service_healthy` blocked it from starting; wizard step 21 always
+  skipped cron registration. Use
+  `${RADICALE_HEALTH_PASSWORD:-health}` env substitution. `start.sh`
+  sources `secrets.env` before running `docker compose` so the var
+  is available at compose parse time.
+- **`docker-compose.yml` gateway `env_file` only loaded `.env`**
+  (`52dce61`), not `secrets.env`. `openclaw.json` uses
+  `secret://OPENCLAW_GATEWAY_TOKEN` style references which resolve
+  at runtime from the gateway process's env vars. Result:
+  `docker exec gateway node dist/index.js cron add` failed with
+  `GatewaySecretRefUnavailableError` for every one of the 6 native
+  cron jobs. Added `secrets.env` as a second `env_file` entry.
+- **`--prefill-step-size 4096` (`807ebf5` M3) OOMs Metal on our
+  hardware** (`b06d9cd`). Team G's claim was based on lmstudio-js
+  #507 — different model, different silicon. On our M4 Pro 24 GB +
+  Gemma 4 26B-A4B + TurboQuant KV + ~21k-token prompts it reliably
+  crashes with `[METAL] Command buffer execution failed:
+  Insufficient Memory` around the 12k-token mark. `mlx_vlm.server`
+  then C++ aborts mid-stream, gateway reports the turn as
+  `terminated`. Reverted to the mlx-vlm default (512); kept the
+  `MLX_PREFILL_STEP_SIZE` env hook in `start.sh` for future
+  experimentation but not as a default.
+- **`start.sh` loaded secrets AFTER `envsubst`** (`d942fbf`). Skill
+  scripts like `send-email.sh` have `${OWNER_EMAIL}` placeholders that
+  must be baked in at install time (the security boundary against
+  attacker-controlled recipients). The envsubst pass ran before the
+  secrets-sourcing block, so every skill got rendered with empty
+  values — `readonly ALLOWED_RECIPIENT=""` — silently disabling
+  outbound mail on every install. Added an early-load block for
+  `.env` + `secrets.env` right after the banner.
+- **`tests/verify-schedule.sh` asserted CLI-flag substrings instead
+  of structured JSON fields** (`f347153`). Team B flagged the risk in
+  their report: "Dave will discover this on first run and can swap
+  to a looser match if needed." The openclaw CLI stores cron jobs as
+  structured JSON with concrete fields (`sessionTarget`,
+  `payload.lightContext`, `delivery.channel`), NOT as command-line
+  strings. Rewrote the assertion loop to pull each field via `jq`
+  and check concrete values.
+
+### Verified (first dress-rehearsal pass, 2026-04-11)
+
+After all 11 fixes, a full wipe + rebuild via the dress-rehearsal flow
+completed at **22/22 wizard steps**, with all 8 containers healthy
+(blocky, cloudflared, dozzle, egress-firewall, ghost, openclaw-gateway,
+radicale, searxng), all 6 native openclaw cron jobs registered
+(`sessionTarget=isolated`, `payload.lightContext=true`,
+`delivery.channel=telegram`), and the following runtime tests passing:
+
+- **End-to-end agent turn** — `docker exec gateway node dist/index.js
+  agent -m "Reply with STACK_OK"` returned `STACK_OK` verbatim in
+  64.6 s (including ~21k-token cold prefill).
+- **`tests/verify-schedule.sh`** — all 6 cron jobs pass the structured
+  JSON assertions; Telegram canary delivered successfully.
+- **Outbound email** — `send-email.sh` delivered a test message via
+  Resend; API returned a message ID. Confirmed `ALLOWED_RECIPIENT` is
+  correctly rendered from `OWNER_EMAIL`.
+- **`scripts/email-prioritize.sh`** — triaged 2 unread maildir
+  messages, sent a Telegram summary, moved both to `inbox/cur/`. 66.8 s.
+- **`scripts/check-advisories.sh`** — fetched all 3 advisory feeds, 0
+  new items, no errors. 1 s.
+- **`scripts/rss-summarize.sh`** — summarised 10 items from 3 feeds,
+  dispatched the narrative summary via `send-email`. 60.7 s.
+- **`scripts/news-digest.sh`** — summarised 13 articles from 4 feeds
+  via agent-exec, formatted as a digest, delivered via Telegram.
+  92.1 s.
+
+Telegram `--to user:${TELEGRAM_USER_ID}` format verified: the
+`verify-schedule.sh` canary landed cleanly, resolving the "tentative —
+verify on first fire" caveat in the H5 cron migration.
+
+### Known issues carried from the first dress rehearsal
+
+- **launchd `com.opendeclawed.mlx-vlm` occasionally enters an
+  unrecoverable I/O-error state** after repeated
+  `bootstrap`/`bootout`/`load`/`unload` cycles within a short window.
+  Workaround is to start `mlx_vlm.server` manually under `nohup` and
+  investigate separately. Second rehearsal will confirm whether this
+  reproduces on a clean run or was session-specific drift.
+- **`host.docker.internal` routing breaks on container recreation** —
+  the gateway container couldn't reach `host.docker.internal:11435`
+  after a full docker compose recreate until a subsequent
+  `docker compose restart` refreshed OrbStack's bridge. Needs
+  isolation — either an OrbStack quirk or a missing
+  wait-for-host-gateway step in `start.sh`.
+- **`transformers` / `torch` not installed into the project venv** —
+  `uv sync --extra guard` runs during wizard step 15 but the scripts
+  that call `uv run python3 -c "import transformers"` still hit
+  `ModuleNotFoundError`. Prompt-injection screening degrades gracefully
+  (fail-open with a warning) so scripts still run, but the guard layer
+  isn't active. Investigate whether the `uv sync` runs in the right
+  working directory.
 
 ### Known follow-ups (deferred)
 
