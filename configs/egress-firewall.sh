@@ -47,6 +47,7 @@ EGRESS_SUBNET="${EGRESS_SUBNET:-172.28.0.0/24}"
 GW_IP="${GW_IP:-172.28.0.10}"       # openclaw-gateway
 DOZZLE_IP="${DOZZLE_IP:-}"          # dozzle is internal-only, no egress IP
 SEARXNG_IP="${SEARXNG_IP:-172.28.0.30}"   # searxng
+PROMPT_SHIELD_IP="${PROMPT_SHIELD_IP:-172.28.0.40}"   # prompt-shield (v0.6.0+)
 BLOCKY_IP="${BLOCKY_IP:-172.28.0.53}"     # blocky
 # Note: radicale lives only on openclaw-internal (172.27.0.50). It has no
 # egress IP and therefore no rules in this file.
@@ -117,6 +118,15 @@ ipt -s "$GW_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
 # SearXNG → Blocky: DNS (UDP + TCP)
 ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
 ipt -s "$SEARXNG_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# Prompt Shield → Blocky: DNS (UDP + TCP). Shield is egress-only, so its
+# resolver is Blocky's egress leg (172.28.0.53), not the internal one.
+ipt -s "$PROMPT_SHIELD_IP" -d "$BLOCKY_IP" -p udp --dport 53 -j ACCEPT
+ipt -s "$PROMPT_SHIELD_IP" -d "$BLOCKY_IP" -p tcp --dport 53 -j ACCEPT
+# Gateway → Prompt Shield: the LLM call path. ICC=false on openclaw-egress
+# forces inter-container traffic through DOCKER-USER, so this rule must
+# live in section 2 BEFORE block_rfc1918 drops 172.16.0.0/12 (which the
+# egress subnet falls within). v0.6.0 introduction.
+ipt -s "$GW_IP" -d "$PROMPT_SHIELD_IP" -p tcp --dport 11435 -j ACCEPT
 # Blocky → containers: DNS replies are covered by ESTABLISHED/RELATED above.
 
 # ─── 3. openclaw-gateway ──────────────────────────────────────────────────────
@@ -125,10 +135,19 @@ block_rfc1918        "$GW_IP"
 block_direct_dns     "$GW_IP"
 block_doh_resolver_ips "$GW_IP"
 
-# mlx_vlm.server on the host (OpenAI-compatible API at /v1/chat/completions).
-# Migrated from Ollama (port 11434) to mlx-vlm (port 11435) in v0.4.0.
-# See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
-ipt -s "$GW_IP" -p tcp --dport 11435 -j ACCEPT
+# v0.6.0: the gateway NO LONGER has a direct path to mlx_vlm.server on
+# the host. Every LLM call must traverse the prompt-shield container on
+# 172.28.0.40, which is enforced by:
+#   (a) docker-compose.yml extra_hosts hijack — the gateway's
+#       /etc/hosts maps host.docker.internal → 172.28.0.40 (not
+#       host-gateway), so the historical URL still works but lands at
+#       the Shield;
+#   (b) the inter-container ACCEPT rule added in section 2 above for
+#       GW_IP → PROMPT_SHIELD_IP:11435;
+#   (c) NO rule here for GW_IP → host:11435, which the gateway deny-all
+#       (last line of this section) then kills.
+# Removed the historical `ipt -s "$GW_IP" -p tcp --dport 11435 -j ACCEPT`
+# line deliberately. See docs/prompt-shield-architecture.md.
 # Gateway→Blocky DNS and Gateway→SearXNG are handled in section 2 above
 # (before block_rfc1918, which would DROP them since 172.28.x falls in 172.16/12).
 # Outbound HTTP/HTTPS to any destination. 443 covers external APIs (Resend,
@@ -153,6 +172,24 @@ ipt -s "$GW_IP" -p tcp --dport 80  -j ACCEPT
 ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
 # Deny everything else from the gateway
 ipt -s "$GW_IP" -j DROP
+
+# ─── 3a. prompt-shield (v0.6.0+) ──────────────────────────────────────────────
+# Injection-screening proxy in front of mlx_vlm.server. The only container
+# that is allowed to reach the real host:11435 endpoint. Its only legitimate
+# outbound destinations are mlx-vlm on the host, Blocky for DNS, and the
+# Telegram API for rejection alerts. Everything else is dropped. See
+# docs/prompt-shield-architecture.md.
+block_rfc1918          "$PROMPT_SHIELD_IP"
+block_direct_dns       "$PROMPT_SHIELD_IP"
+block_doh_resolver_ips "$PROMPT_SHIELD_IP"
+
+# Real mlx_vlm.server on the host — the Shield is the chokepoint.
+ipt -s "$PROMPT_SHIELD_IP" -p tcp --dport 11435 -j ACCEPT
+# Telegram API (rejection alerts). HTTPS only, no direct IP hardcoding here —
+# api.telegram.org resolution goes via Blocky (DNS rule in section 2 above).
+ipt -s "$PROMPT_SHIELD_IP" -p tcp --dport 443 -j ACCEPT
+# Deny everything else from the Shield.
+ipt -s "$PROMPT_SHIELD_IP" -j DROP
 
 # ─── 4. searxng ───────────────────────────────────────────────────────────────
 # Search engines are reachable on HTTP and HTTPS. Nothing else.

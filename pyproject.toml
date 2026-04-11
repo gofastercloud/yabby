@@ -1,6 +1,6 @@
 [project]
 name = "opendeclawed"
-version = "0.5.1"
+version = "0.6.0"
 description = "One-command installer for a hardened, fully local AI agent on Apple Silicon"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -42,19 +42,6 @@ Homepage = "https://github.com/gofastercloud/opendeclawed"
 Repository = "https://github.com/gofastercloud/opendeclawed"
 Issues = "https://github.com/gofastercloud/opendeclawed/issues"
 Changelog = "https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md"
-
-[project.optional-dependencies]
-# Prompt-injection guard — ProtectAI's DeBERTa-v3-base-prompt-injection-v2.
-# Apache 2.0, ungated, ~370 MB model download on first invocation. Only
-# needed on the Mac Mini (where the agent runs), not on the MacBook installer.
-# sentencepiece + protobuf are required by DeBERTa-v3's SentencePiece tokenizer.
-# Install: `uv sync --extra guard`.
-guard = [
-    "transformers>=4.40.0",
-    "torch>=2.2.0",
-    "sentencepiece>=0.2.0",
-    "protobuf>=4.25.0",
-]
 
 [build-system]
 requires = ["hatchling"]

@@ -2735,21 +2735,13 @@ def step_start_stack(state: dict) -> None:
     # scripts/start.sh also does this.
     remote_run("mkdir -p ~/.opendeclawed/state")
 
-    # Install prompt-injection guard deps on the Mini.
-    # Uses ProtectAI's DeBERTa-v3-base-prompt-injection-v2 (Apache 2.0, ungated,
-    # ~370 MB model download on first invocation). sentencepiece + protobuf are
-    # required by DeBERTa-v3's SentencePiece tokenizer.
-    console.print("[cyan]Installing prompt injection guard (ProtectAI DeBERTa-v3)...[/cyan]")
-    guard_rc = remote_run(
-        f"cd {install_dir} && "
-        f"uv sync --extra guard 2>&1 | tail -5"
-    ).returncode
-    if guard_rc == 0:
-        console.print("[green]Guard dependencies installed.[/green]")
-        console.print("[dim]Model will download (~370 MB) on first guard.py invocation.[/dim]")
-    else:
-        console.print("[yellow]Guard install failed — injection screening will warn and fail-open.[/yellow]")
-        console.print("[dim]Retry manually: uv sync --extra guard[/dim]")
+    # v0.6.0: the host-side guard.py dep install is gone. Injection
+    # screening now runs inside the prompt-shield container, whose
+    # Dockerfile bakes the model into the image at build time. The
+    # wizard does not need to install anything on the Mini for
+    # screening — `scripts/install-launchd.sh` + `docker compose up`
+    # bring up the container with the model already preloaded.
+    # See docs/prompt-shield-architecture.md.
 
     # Install launchd agents on Mini
     console.print("[cyan]Installing launchd agents on Mini...[/cyan]")

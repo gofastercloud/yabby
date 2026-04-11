@@ -286,22 +286,9 @@ PROMPT
 
 info "Prompt built ($(wc -c < "$PROMPT_FILE") bytes)"
 
-# ── Prompt injection guard ─────────────────────────────────────────────────
-# Stopgap until v0.6.0 opendeclawed-prompt-proxy ships network-level
-# enforcement. Screens the prompt (which includes feed-cache content)
-# before handing to mlx-vlm. Mirrors the pattern from rss-summarize.sh.
-# Fail-open on model unavailable; v0.6.0 will make this unbypassable.
-GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
-if [[ -f "$GUARD_SCRIPT" ]]; then
-  GUARD_RC=0
-  uv run python "$GUARD_SCRIPT" --source "wiki-compile feed-cache content" \
-    < "$PROMPT_FILE" || GUARD_RC=$?
-  case "$GUARD_RC" in
-    0) ok "Wiki prompt content passed injection guard" ;;
-    1) die "Prompt injection detected in wiki-compile source content — aborting" ;;
-    2) warn "guard.py unavailable — proceeding without screening (v0.6.0 proxy will make this impossible)" ;;
-  esac
-fi
+# Injection screening is handled by the Prompt Shield container — see
+# docs/prompt-shield-architecture.md. The mlx-vlm call below lands at the
+# Shield transparently via the docker-compose extra_hosts hijack.
 
 # ── Call mlx-vlm directly ─────────────────────────────────────────────────────
 info "Calling mlx-vlm (${MLX_MODEL_ID}) for wiki compilation..."

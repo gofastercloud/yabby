@@ -274,31 +274,12 @@ fi
 
 info "Sending ${ALERT_COUNT} Telegram alert(s)..."
 
-# ── Prompt injection pre-filter ───────────────────────────────────────────────
-# Advisory feed titles/links go directly to your Telegram. Screen them first.
-GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
-if [[ -f "$GUARD_SCRIPT" ]]; then
-  GUARD_TEXT="$(python3 -c "
-import json, sys
-with open(sys.argv[1]) as f:
-    items = json.load(f)
-print('\n'.join(f\"{i.get('title','')} {i.get('link','')}\" for i in items))
-" "$TMP_NEW" 2>/dev/null || true)"
-
-  if [[ -n "$GUARD_TEXT" ]]; then
-    GUARD_RC=0
-    echo "$GUARD_TEXT" | python3 "$GUARD_SCRIPT" --source "advisory feed items" || GUARD_RC=$?
-    if [[ $GUARD_RC -eq 1 ]]; then
-      warn "Prompt injection detected in advisory feed — suppressing all alerts this cycle"
-      warn "Check ${LOG_FILE} for details."
-      exit 0  # Don't die — launchd should not retry an injection event
-    elif [[ $GUARD_RC -eq 2 ]]; then
-      warn "guard.py unavailable — proceeding without injection screening"
-    else
-      ok "Advisory content passed injection guard"
-    fi
-  fi
-fi
+# Note on injection screening: advisory items here go directly to
+# Telegram as plaintext (not MarkdownV2) and NEVER touch mlx-vlm, so
+# the v0.6.0 Prompt Shield does not apply to this code path. The
+# pre-v0.6.0 guard.py invocation here was defending against a threat
+# (RSS-author-injected Telegram commands) that Telegram's own parser
+# already handles, and was removed as part of the v0.6.0 clean-up.
 
 python3 - "$TMP_NEW" "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID" <<'PYEOF'
 import sys
