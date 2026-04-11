@@ -1,0 +1,19 @@
+{%- comment -%}
+  Extra <head> for the OpenDeclawed project site.
+  - Favicon from the project logo
+  - Minimal OpenGraph + Twitter card meta
+  - Zero external scripts, zero analytics, zero cookies
+{%- endcomment -%}
+
+<link rel="icon" type="image/png" href="{{ '/assets/logo.png' | relative_url }}">
+<link rel="apple-touch-icon" href="{{ '/assets/logo.png' | relative_url }}">
+
+<meta property="og:title" content="{{ page.title | default: site.title }}">
+<meta property="og:description" content="{{ page.description | default: site.description }}">
+<meta property="og:type" content="website">
+<meta property="og:image" content="{{ '/assets/logo.png' | absolute_url }}">
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ page.title | default: site.title }}">
+<meta name="twitter:description" content="{{ page.description | default: site.description }}">
+<meta name="twitter:image" content="{{ '/assets/logo.png' | absolute_url }}">
