@@ -52,13 +52,26 @@ die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 FAILURES=0
 
-SHIELD="${SHIELD:-yabby-prompt-shield-1}"
-GATEWAY="${GATEWAY:-yabby-openclaw-gateway-1}"
 SHIELD_IP="${SHIELD_IP:-172.28.0.40}"
 HIJACKED_HOST="${HIJACKED_HOST:-host.docker.internal}"
 
 command -v docker >/dev/null || die "docker not on PATH"
 command -v jq >/dev/null     || die "jq not on PATH"
+
+# Container names are derived from docker compose's project-name convention
+# (`<project>-<service>-<instance>`). The project name defaults to the
+# directory name of the compose file, so after the v0.7.0 rename Dave may
+# run from either `~/Code/projects/opendeclawed/` (pre-filesystem-rename)
+# or `~/Code/projects/yabby/` (post). Detect the running container by
+# service-suffix match instead of hardcoding the project prefix.
+autodetect_container() {
+  local suffix="$1"
+  docker ps --filter "name=${suffix}" --format '{{.Names}}' | head -1
+}
+SHIELD="${SHIELD:-$(autodetect_container prompt-shield-1)}"
+GATEWAY="${GATEWAY:-$(autodetect_container openclaw-gateway-1)}"
+[[ -n "$SHIELD" ]]  || die "could not find prompt-shield container (set SHIELD=...)"
+[[ -n "$GATEWAY" ]] || die "could not find openclaw-gateway container (set GATEWAY=...)"
 
 SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "secrets.env not found at ${SECRETS_FILE}"
