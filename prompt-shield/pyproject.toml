@@ -23,7 +23,7 @@ dependencies = [
     "transformers==4.44.2",
     "torch==2.4.1",
     "sentencepiece==0.2.0",
-    "protobuf==5.28.2",
+    "protobuf==5.29.6",
 ]
 
 [project.optional-dependencies]
