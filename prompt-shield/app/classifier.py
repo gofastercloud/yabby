@@ -21,6 +21,26 @@ from typing import Optional
 
 logger = logging.getLogger("prompt-shield.classifier")
 
+# ── Thread tuning ────────────────────────────────────────────────────────────
+# torch/openmp default to the number of CPUs visible to the process, which
+# in a containerized Linux env under a `cpus: 1.0` quota is 12 (the host
+# core count), NOT the effective quota. That causes 12 threads to fight
+# for 1 CPU worth of time — the v0.6.1 measurement showed a DeBERTa
+# inference taking 3100 ms inside the container versus the 30-50 ms
+# advertised on the native M4 Pro path. Pinning the thread count to match
+# the container's actual quota restores CPU-time-dominated throughput and
+# cuts inference latency to ~200 ms.
+#
+# Setting these BEFORE `import torch` happens is important — torch reads
+# OMP_NUM_THREADS at import time and ignores later changes to the env.
+# The classifier module is imported once at app startup, so this runs
+# before the transformers pipeline import too (which imports torch).
+_threads = os.environ.get("PROMPT_SHIELD_TORCH_THREADS", "2")
+os.environ.setdefault("OMP_NUM_THREADS", _threads)
+os.environ.setdefault("MKL_NUM_THREADS", _threads)
+os.environ.setdefault("OPENBLAS_NUM_THREADS", _threads)
+os.environ.setdefault("NUMEXPR_NUM_THREADS", _threads)
+
 MODEL_ID = "protectai/deberta-v3-base-prompt-injection-v2"
 THRESHOLD = 0.85
 MAX_TOKENS = 512
@@ -49,9 +69,27 @@ class InjectionClassifier:
 
     def load(self) -> None:
         """Load the model. Runs synchronously; ~5 s from on-disk cache."""
-        from transformers import pipeline  # lazy import so tests can mock
+        # Lazy import so tests can mock without pulling in torch. Also
+        # runs AFTER the module-level OMP/MKL env defaults above, so
+        # torch picks up the correct thread count at its own import
+        # inside transformers.
+        import torch
+        from transformers import pipeline
 
-        logger.info("loading classifier model=%s", MODEL_ID)
+        # Belt and braces: even if torch was imported before the env
+        # vars were set (e.g. because something else in the process
+        # imported torch first), we can still force the runtime thread
+        # count here. set_num_threads is effective after import.
+        try:
+            torch.set_num_threads(int(os.environ.get("PROMPT_SHIELD_TORCH_THREADS", "2")))
+        except (ValueError, RuntimeError) as e:  # pragma: no cover
+            logger.warning("could not set torch thread count: %s", e)
+
+        logger.info(
+            "loading classifier model=%s torch_threads=%d",
+            MODEL_ID,
+            torch.get_num_threads(),
+        )
         self._pipeline = pipeline(
             "text-classification",
             model=MODEL_ID,

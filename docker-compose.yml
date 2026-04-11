@@ -231,6 +231,12 @@ services:
       PROMPT_SHIELD_UPSTREAM: "http://host.docker.internal:11435/v1"
       PROMPT_SHIELD_UPSTREAM_TIMEOUT: "300"
       LOG_LEVEL: "INFO"
+      # Torch thread count. Must match the `deploy.resources.limits.cpus`
+      # quota below — under-provisioning is better than over-provisioning
+      # because the latter causes thread-contention thrash that made
+      # DeBERTa inference take 3100 ms instead of 200 ms in v0.6.1.
+      # See prompt-shield/app/classifier.py for the rationale.
+      PROMPT_SHIELD_TORCH_THREADS: "2"
     env_file:
       # secrets.env supplies TELEGRAM_BOT_TOKEN + TELEGRAM_USER_ID so
       # rejection alerts can fire. Any other vars in secrets.env are
@@ -283,7 +289,12 @@ services:
           # DeBERTa-v3-base peaks around 800 MB resident on CPU. 1024 MB
           # leaves headroom for Python + httpx + asyncio + uvicorn.
           memory: 1024m
-          cpus: "1.0"
+          # 2 cores — paired with PROMPT_SHIELD_TORCH_THREADS=2 above so
+          # torch's inference actually uses 2 threads over 2 CPU quotas
+          # (rather than thrashing on 1). v0.6.1 used 1.0, which pushed
+          # inference to 3100 ms; 2.0 + threads=2 = ~200 ms. Still a
+          # conservative slice of the 12-core host.
+          cpus: "2.0"
     depends_on:
       blocky:
         condition: service_healthy
