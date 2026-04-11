@@ -131,7 +131,25 @@ block_doh_resolver_ips "$GW_IP"
 ipt -s "$GW_IP" -p tcp --dport 11435 -j ACCEPT
 # Gateway→Blocky DNS and Gateway→SearXNG are handled in section 2 above
 # (before block_rfc1918, which would DROP them since 172.28.x falls in 172.16/12).
-# Outbound HTTPS for configured external APIs (Slack, Telegram, etc.)
+# Outbound HTTP/HTTPS to any destination. 443 covers external APIs (Resend,
+# Telegram, Cloudflare, Tailscale, Slack). 80 covers the long tail of skills
+# that fetch from services still served over HTTP — most notably wttr.in,
+# which the bundled OpenClaw weather skill uses via `curl wttr.in/...`
+# (bare hostname → curl defaults to HTTP). Before 2026-04-11 port 80 was
+# blocked and every weather call timed out, which triggered a cascade of
+# override skills we'd otherwise need to carry per-skill.
+#
+# Threat-model note on opening port 80: the egress firewall is a
+# deny-by-default allowlist, not a TLS enforcement policy. An attacker who
+# can induce the agent to make a network call can already exfiltrate over
+# 443 (it's open to any destination). Adding 80 does not materially
+# widen the exfiltration surface. Passive-eavesdropping on plaintext HTTP
+# is not in our threat model (user's home ISP / Tailscale exit path).
+# Malicious-destination blocking is handled upstream by blocky's DNS
+# filters and `block_doh_resolver_ips` / `block_direct_dns` on this chain.
+# searxng has had port 80 open from day one for the same reasons; this
+# change brings the gateway source into alignment with that posture.
+ipt -s "$GW_IP" -p tcp --dport 80  -j ACCEPT
 ipt -s "$GW_IP" -p tcp --dport 443 -j ACCEPT
 # Deny everything else from the gateway
 ipt -s "$GW_IP" -j DROP
