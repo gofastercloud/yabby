@@ -140,7 +140,10 @@ else
     y|Y|yes|YES|Yes)
       sudo fdesetup enable -user "$CURRENT_USER" \
         || die "FileVault enable failed. Enable manually (System Settings → Privacy & Security → FileVault) and re-run."
-      ok "FileVault: enabling (macOS will complete encryption in the background)"
+      ok "FileVault: enabling (macOS will complete encryption in the background — the disk is NOT yet at-rest-encrypted)"
+      warn "Background encryption can take hours on a populated disk. Do NOT power-cycle or close the terminal until 'fdesetup status' reports 'FileVault is On'."
+      printf "I understand FileVault encryption is running in the background and will let it finish [press Enter to continue]: "
+      read -r _ack
       ;;
     *)
       die "FileVault is required. Enable it via System Settings → Privacy & Security → FileVault and re-run bootstrap.sh."
@@ -276,8 +279,7 @@ if [[ -d "/Applications/OrbStack.app" ]]; then
       || warn "Docker not responding yet — it may need another moment"
   fi
 else
-  warn "OrbStack not found at /Applications/OrbStack.app"
-  warn "Install manually from https://orbstack.dev, then re-run this section."
+  die "OrbStack not found at /Applications/OrbStack.app. Install it from https://orbstack.dev (free for personal use) and re-run bootstrap.sh — the rest of the stack depends on Docker and will fail later if OrbStack isn't running."
 fi
 
 # ── SSH (temporary password auth) ────────────────────────────────────────────
