@@ -15,7 +15,13 @@ name: Release
 #   - The workflow never creates a release on a non-main branch.
 #
 # If you need to skip the release for a docs-only push to main, include
-# `[skip release]` in the merge commit message.
+# `[skip-release]` (with hyphen, NOT a space) on the FIRST LINE of the
+# merge commit message. The sigil is deliberately distinct from any
+# word that might appear in a commit body — squash-merges concatenate
+# all squashed commit messages into the body, so a space-separated
+# `[skip release]` would false-positive on any commit that mentioned
+# the marker in its description (which is exactly how the first v0.4.1
+# attempt failed).
 
 on:
   push:
@@ -33,7 +39,11 @@ jobs:
   tag-and-release:
     name: Tag + GitHub Release
     runs-on: ubuntu-latest
-    if: "!contains(github.event.head_commit.message, '[skip release]')"
+    # `startsWith` against the commit title (first line) + a hyphenated
+    # sigil. The OR covers the workflow_dispatch path where
+    # github.event.head_commit is null — in that case `startsWith(null, ...)`
+    # returns false and the negation is true, so the job runs.
+    if: ${{ !startsWith(github.event.head_commit.message, '[skip-release]') }}
     steps:
       - name: Checkout (full history)
         uses: actions/checkout@v4
@@ -73,15 +83,19 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -e
-          # Awk: print lines between "## [VERSION]" and the next "## [" header.
-          notes=$(awk -v ver="## [${VERSION}]" '
-            $0 ~ "^"ver {found=1; next}
+          # Extract lines between "## [VERSION]" and the next "## [" header.
+          # We use awk's `index()` (literal-string prefix match) rather than
+          # a regex because the header contains `[` and `]` which awk would
+          # otherwise treat as a character class — that's how the first
+          # v0.4.1 auto-release failed to find its own section.
+          notes=$(awk -v prefix="## [${VERSION}]" '
+            index($0, prefix) == 1 {found=1; next}
             found && /^## \[/ {exit}
             found {print}
           ' CHANGELOG.md)
 
           if [[ -z "$(printf "%s" "$notes" | tr -d '[:space:]')" ]]; then
-            echo "::error::No changelog section found for ## [${VERSION}]. Every merge to main must bump pyproject.toml AND add a matching CHANGELOG section. Use '[skip release]' in the commit message for docs-only pushes."
+            echo "::error::No changelog section found for ## [${VERSION}]. Every merge to main must bump pyproject.toml AND add a matching CHANGELOG section. Use '[skip-release]' (hyphenated, first line) in the commit message for docs-only pushes."
             exit 1
           fi
 

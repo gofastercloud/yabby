@@ -18,6 +18,41 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.4.2] — 2026-04-11
+
+Hotfix release that unsticks the v0.4.1 auto-release path. v0.4.1
+shipped successfully (manually created via `gh release create`) but
+the `release.yml` workflow itself tripped on two self-inflicted bugs;
+this release proves the fixed workflow by being the first auto-tagged
+release through the pipeline. Also back-merges `main` → `development`
+so dev no longer lags main by a version.
+
+### Fixed — .github/workflows/release.yml
+
+- **awk regex treated `[0.4.1]` as a character class** and failed to
+  match its own `## [0.4.1]` changelog header. Switched from
+  `$0 ~ "^"ver` (regex) to `index($0, prefix) == 1` (literal string
+  prefix match) so `[` and `]` are no longer special. The original
+  workflow ran against main, failed on 'No changelog section found
+  for ## [0.4.1]', and exited non-zero — we had to `gh release create`
+  v0.4.1 by hand.
+- **Skip-release sigil was triggered by the workflow's own prose**
+  mentioning the string. `contains()` over the full squash-merge
+  commit body (which concatenates every squashed commit's message)
+  false-positived on the phrase `Use the skip marker in the commit
+  message for docs-only pushes`. Changed to `startsWith(github.event
+  .head_commit.message, '[skip-release]')` — hyphenated sigil,
+  first-line only. The hyphenated form is unambiguous in prose and
+  `startsWith` + first-line semantics mean it can only be invoked
+  deliberately.
+
+### Operational note
+
+v0.4.1's release happened manually. All v0.4.1 content (OSS launch
+readiness, blog title/tagline, personalization scrub) is live on
+`main`, tagged `v0.4.1`, and published as a GitHub Release — see
+<https://github.com/gofastercloud/opendeclawed/releases/tag/v0.4.1>.
+
 ## [0.4.1] — 2026-04-11
 
 > **Plumbing release.** Everything from v0.4.0 onwards that isn't the
