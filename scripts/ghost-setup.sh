@@ -105,62 +105,112 @@ ghost_exec_node() {
     "$CONTAINER" node -e "$(cat)"
 }
 
-# Apply site title + description via the Admin Settings API.
+# Apply site title + description via the Admin Settings endpoint.
 #
-# PUTs /ghost/api/admin/settings/ with the `title` and `description` keys
-# using a freshly-minted JWT from the Admin API key. Idempotent — Ghost
-# accepts the same values on every call. Emits an explicit log line so
-# operators can confirm changes landed.
+# IMPORTANT — must use session-cookie auth, NOT integration API key.
+# Ghost v5's Admin API middleware (core/server/web/api/endpoints/admin/
+# middleware.js) has an explicit allowlist of methods per resource when
+# authenticated via an integration token:
 #
-# Args:
-#   $1  admin API key in <id>:<hex-secret> form
+#     settings: ['GET'],
+#
+# i.e. custom integrations (created via POST /integrations/) can only
+# READ settings. PUT returns HTTP 501 NotImplementedError unconditionally.
+# The only way to edit settings programmatically is via session cookie
+# auth — the same login flow the Ghost admin UI uses. That's what
+# ghost-setup.sh already does to create the integration earlier in
+# this script; we reuse the same pattern here.
+#
+# PR #6 shipped a JWT-based version of this function that never worked
+# against a live Ghost server. The dress-rehearsal surfaced it on the
+# first end-to-end test.
+#
+# Args: none (reads BLOG_TITLE, BLOG_DESCRIPTION, GHOST_OWNER_EMAIL,
+#        GHOST_OWNER_PASSWORD, GHOST_URL from function-level env).
 #
 # Returns 0 on HTTP 200, non-zero otherwise. Callers decide fatality.
 apply_site_settings() {
-  local key="$1"
-  if [[ -z "$key" || "$key" != *:* ]]; then
-    log "apply_site_settings: malformed key, skipping"
-    return 1
-  fi
   # Empty description is fine — Ghost accepts it and will show its default.
   # Empty title is NOT — we never want to blank it out on the live blog.
   if [[ -z "$BLOG_TITLE" ]]; then
     log "apply_site_settings: BLOG_TITLE is empty, refusing to clear title — skipping"
     return 0
   fi
-  KEY="$key" TITLE="$BLOG_TITLE" DESCRIPTION="$BLOG_DESCRIPTION" GHOST_URL="$GHOST_URL" \
-    python3 - <<'PY' >>"$LOG_FILE" 2>&1 || return 1
-import os, time, hmac, hashlib, base64, json, urllib.request, urllib.error
-key = os.environ["KEY"]
-kid, secret_hex = key.split(":", 1)
-secret = bytes.fromhex(secret_hex)
-def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-now = int(time.time())
-header  = b64u(json.dumps({"alg":"HS256","typ":"JWT","kid":kid},separators=(",",":")).encode())
-payload = b64u(json.dumps({"iat":now,"exp":now+300,"aud":"/admin/"},separators=(",",":")).encode())
-sig = b64u(hmac.new(secret, f"{header}.{payload}".encode(), hashlib.sha256).digest())
-token = f"{header}.{payload}.{sig}"
-body = json.dumps({"settings": [
-    {"key": "title",       "value": os.environ["TITLE"]},
-    {"key": "description", "value": os.environ["DESCRIPTION"]},
-]}).encode()
-url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/settings/"
-req = urllib.request.Request(url, data=body, method="PUT", headers={
-    "Authorization": f"Ghost {token}",
-    "Accept-Version": "v5.0",
-    "Content-Type": "application/json",
-    "User-Agent": "opendeclawed-ghost-setup/1.0",
-})
-try:
-    with urllib.request.urlopen(req, timeout=15) as r:
-        data = json.loads(r.read())
-        # Ghost echoes the full settings array back; confirm our two keys stuck.
-        out = {s["key"]: s.get("value") for s in data.get("settings", []) if s["key"] in ("title","description")}
-        print("settings PUT ok:", out)
-except urllib.error.HTTPError as e:
-    print(f"settings PUT failed: HTTP {e.code}: {e.read().decode()[:300]}")
-    raise
-PY
+  if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
+    log "apply_site_settings: GHOST_OWNER_PASSWORD not in env — cannot log in to update settings"
+    return 1
+  fi
+
+  ghost_exec_node >>"$LOG_FILE" 2>&1 <<'NODE' || return 1
+const http = require("http");
+function req(path, method, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const h = Object.assign({
+      "Accept-Version": "v5.0",
+      "Content-Type": "application/json",
+      "Origin": process.env.GHOST_URL,
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "127.0.0.1",
+    }, headers || {});
+    if (data) h["Content-Length"] = Buffer.byteLength(data);
+    const r = http.request({host: "127.0.0.1", port: 2368, path, method, headers: h}, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: d}));
+    });
+    r.on("error", reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+(async () => {
+  // 1. Mint a session cookie via POST /ghost/api/admin/session
+  const session = await req("/ghost/api/admin/session", "POST", {
+    username: process.env.GHOST_OWNER_EMAIL,
+    password: process.env.GHOST_OWNER_PASSWORD,
+  });
+  if (session.status !== 201 && session.status !== 200) {
+    console.log("session-login failed:", session.status, session.body.slice(0, 300));
+    process.exit(2);
+  }
+  const sc = session.headers["set-cookie"];
+  if (!sc || !sc.length) {
+    console.log("no session cookie returned — check security__staffDeviceVerification=false");
+    process.exit(2);
+  }
+  const cookie = sc.map(c => c.split(";")[0]).join("; ");
+
+  // 2. PUT /settings with the cookie. Note: no trailing slash on /settings —
+  //    Ghost's router defines `router.put('/settings', ...)` literally.
+  const body = {
+    settings: [
+      {key: "title",       value: process.env.GHOST_BLOG_TITLE},
+      {key: "description", value: process.env.GHOST_BLOG_DESCRIPTION},
+    ],
+  };
+  const put = await req("/ghost/api/admin/settings", "PUT", body, {Cookie: cookie});
+  if (put.status !== 200) {
+    console.log("settings PUT failed:", put.status, put.body.slice(0, 500));
+    process.exit(3);
+  }
+  // Ghost echoes the full settings array back — confirm our two keys stuck.
+  let applied = {};
+  try {
+    const parsed = JSON.parse(put.body);
+    for (const s of (parsed.settings || [])) {
+      if (s.key === "title" || s.key === "description") applied[s.key] = s.value;
+    }
+  } catch (e) {
+    console.log("settings PUT ok but could not parse response:", e.message);
+  }
+  console.log("settings PUT ok:", JSON.stringify(applied));
+})().catch(e => {
+  console.log("settings apply exception:", e.message);
+  process.exit(4);
+});
+NODE
 }
 
 # ── 2. Probe current setup state ─────────────────────────────────────────────
@@ -208,7 +258,7 @@ PY
     log "Existing GHOST_ADMIN_API_KEY verified against ${GHOST_URL}/ghost/api/admin/site/"
     # Re-apply site title/description on every run — supports the
     # "edit secrets.env, re-run ghost-setup.sh" update workflow.
-    if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+    if apply_site_settings; then
       log "Site title/description applied via Admin Settings API."
     else
       log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
@@ -457,7 +507,7 @@ PY
 log "Post-provision verification against ${GHOST_URL} OK."
 
 # ── 9. Apply site title + description via Admin Settings API ────────────────
-if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+if apply_site_settings; then
   log "Site title/description applied via Admin Settings API."
 else
   log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
