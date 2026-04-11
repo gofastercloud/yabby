@@ -106,15 +106,13 @@
         "lightContext": true,
         "isolatedSession": true
       },
-      // idleTimeoutSeconds=0 disables the LLM idle timeout. We need this
-      // because mlx-vlm prefill on a ~20k token system prompt takes 30-50s
-      // on M4 Pro, and the gateway's default HTTP client timeout (~60s)
-      // fires before the first token arrives. Setting idle to 0 means the
-      // gateway waits for the total `timeoutSeconds` instead, which is
-      // enough. See tests/skill-bench/RECOMMENDATION-2026-04-10.md.
-      "llm": {
-        "idleTimeoutSeconds": 0
-      },
+      // NOTE: the `llm` block here (previously containing
+      // `idleTimeoutSeconds: 0`) was removed in v0.5.1 because openclaw
+      // 2026.3.24 tightened the schema validator and rejects the key.
+      // The timeout is still controlled via `timeoutSeconds` below — 900s
+      // is enough headroom for mlx-vlm's 30-50s cold prefill on a ~20k
+      // token system prompt. If a future openclaw release reintroduces
+      // a finer-grained idle-vs-total split, revisit.
       "timeoutSeconds": 900,
       // Compaction keeps session history from unbounded growth. Without
       // this, the agent's JSONL session file (under agents/<id>/sessions/)
@@ -130,17 +128,21 @@
       //
       // Schema: agents.defaults.compaction with properties
       // {mode, provider, reserveTokens, keepRecentTokens, reserveTokensFloor,
-      //  maxHistoryShare, memoryFlush, notifyUser, identifierPolicy, ...}
-      // verified via `node dist/index.js config schema` on 2026-04-10.
+      //  maxHistoryShare, memoryFlush, identifierPolicy, ...}
       // maxHistoryShare IS a real field (range 0.1-0.9) — it caps the
       // fraction of total context budget allowed for retained history
       // after compaction.
+      //
+      // NOTE: `notifyUser: false` was removed in v0.5.1 — openclaw 2026.3.24
+      // tightened the compaction schema and rejects the key. The field
+      // was only ever a suppression setting for a feature we never used
+      // (user notification when compaction fires); removing it has no
+      // functional effect on our deployment.
       "compaction": {
         "reserveTokens": 12000,
         "reserveTokensFloor": 0,
         "keepRecentTokens": 4000,
         "maxHistoryShare": 0.3,
-        "notifyUser": false,
         "identifierPolicy": "strict",
         "memoryFlush": {
           "enabled": true,
