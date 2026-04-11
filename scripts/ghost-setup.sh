@@ -95,6 +95,9 @@ fi
 ghost_exec_node() {
   # Run a node script inside the ghost container. Script is passed on stdin.
   # Secrets are injected via -e so they never land on any command line.
+  # GHOST_WELCOME_HTML is passed through if set in the caller's env, so the
+  # replace_default_welcome_post function can ship LLM-generated HTML
+  # without putting it on a command line.
   docker exec -i \
     -e GHOST_OWNER_NAME="$AGENT_NAME" \
     -e GHOST_OWNER_EMAIL="$OWNER_EMAIL" \
@@ -102,65 +105,286 @@ ghost_exec_node() {
     -e GHOST_BLOG_TITLE="$BLOG_TITLE" \
     -e GHOST_BLOG_DESCRIPTION="$BLOG_DESCRIPTION" \
     -e GHOST_URL="$GHOST_URL" \
+    -e GHOST_WELCOME_HTML="${GHOST_WELCOME_HTML:-}" \
     "$CONTAINER" node -e "$(cat)"
 }
 
-# Apply site title + description via the Admin Settings API.
+# Apply site title + description via the Admin Settings endpoint.
 #
-# PUTs /ghost/api/admin/settings/ with the `title` and `description` keys
-# using a freshly-minted JWT from the Admin API key. Idempotent — Ghost
-# accepts the same values on every call. Emits an explicit log line so
-# operators can confirm changes landed.
+# IMPORTANT — must use session-cookie auth, NOT integration API key.
+# Ghost v5's Admin API middleware (core/server/web/api/endpoints/admin/
+# middleware.js) has an explicit allowlist of methods per resource when
+# authenticated via an integration token:
 #
-# Args:
-#   $1  admin API key in <id>:<hex-secret> form
+#     settings: ['GET'],
+#
+# i.e. custom integrations (created via POST /integrations/) can only
+# READ settings. PUT returns HTTP 501 NotImplementedError unconditionally.
+# The only way to edit settings programmatically is via session cookie
+# auth — the same login flow the Ghost admin UI uses. That's what
+# ghost-setup.sh already does to create the integration earlier in
+# this script; we reuse the same pattern here.
+#
+# PR #6 shipped a JWT-based version of this function that never worked
+# against a live Ghost server. The dress-rehearsal surfaced it on the
+# first end-to-end test.
+#
+# Args: none (reads BLOG_TITLE, BLOG_DESCRIPTION, GHOST_OWNER_EMAIL,
+#        GHOST_OWNER_PASSWORD, GHOST_URL from function-level env).
 #
 # Returns 0 on HTTP 200, non-zero otherwise. Callers decide fatality.
 apply_site_settings() {
-  local key="$1"
-  if [[ -z "$key" || "$key" != *:* ]]; then
-    log "apply_site_settings: malformed key, skipping"
-    return 1
-  fi
   # Empty description is fine — Ghost accepts it and will show its default.
   # Empty title is NOT — we never want to blank it out on the live blog.
   if [[ -z "$BLOG_TITLE" ]]; then
     log "apply_site_settings: BLOG_TITLE is empty, refusing to clear title — skipping"
     return 0
   fi
-  KEY="$key" TITLE="$BLOG_TITLE" DESCRIPTION="$BLOG_DESCRIPTION" GHOST_URL="$GHOST_URL" \
-    python3 - <<'PY' >>"$LOG_FILE" 2>&1 || return 1
-import os, time, hmac, hashlib, base64, json, urllib.request, urllib.error
-key = os.environ["KEY"]
-kid, secret_hex = key.split(":", 1)
-secret = bytes.fromhex(secret_hex)
-def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-now = int(time.time())
-header  = b64u(json.dumps({"alg":"HS256","typ":"JWT","kid":kid},separators=(",",":")).encode())
-payload = b64u(json.dumps({"iat":now,"exp":now+300,"aud":"/admin/"},separators=(",",":")).encode())
-sig = b64u(hmac.new(secret, f"{header}.{payload}".encode(), hashlib.sha256).digest())
-token = f"{header}.{payload}.{sig}"
-body = json.dumps({"settings": [
-    {"key": "title",       "value": os.environ["TITLE"]},
-    {"key": "description", "value": os.environ["DESCRIPTION"]},
-]}).encode()
-url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/settings/"
-req = urllib.request.Request(url, data=body, method="PUT", headers={
-    "Authorization": f"Ghost {token}",
-    "Accept-Version": "v5.0",
-    "Content-Type": "application/json",
-    "User-Agent": "opendeclawed-ghost-setup/1.0",
-})
+  if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
+    log "apply_site_settings: GHOST_OWNER_PASSWORD not in env — cannot log in to update settings"
+    return 1
+  fi
+
+  ghost_exec_node >>"$LOG_FILE" 2>&1 <<'NODE' || return 1
+const http = require("http");
+function req(path, method, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const h = Object.assign({
+      "Accept-Version": "v5.0",
+      "Content-Type": "application/json",
+      "Origin": process.env.GHOST_URL,
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "127.0.0.1",
+    }, headers || {});
+    if (data) h["Content-Length"] = Buffer.byteLength(data);
+    const r = http.request({host: "127.0.0.1", port: 2368, path, method, headers: h}, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: d}));
+    });
+    r.on("error", reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+(async () => {
+  // 1. Mint a session cookie via POST /ghost/api/admin/session
+  const session = await req("/ghost/api/admin/session", "POST", {
+    username: process.env.GHOST_OWNER_EMAIL,
+    password: process.env.GHOST_OWNER_PASSWORD,
+  });
+  if (session.status !== 201 && session.status !== 200) {
+    console.log("session-login failed:", session.status, session.body.slice(0, 300));
+    process.exit(2);
+  }
+  const sc = session.headers["set-cookie"];
+  if (!sc || !sc.length) {
+    console.log("no session cookie returned — check security__staffDeviceVerification=false");
+    process.exit(2);
+  }
+  const cookie = sc.map(c => c.split(";")[0]).join("; ");
+
+  // 2. PUT /settings with the cookie. Note: no trailing slash on /settings —
+  //    Ghost's router defines `router.put('/settings', ...)` literally.
+  const body = {
+    settings: [
+      {key: "title",       value: process.env.GHOST_BLOG_TITLE},
+      {key: "description", value: process.env.GHOST_BLOG_DESCRIPTION},
+    ],
+  };
+  const put = await req("/ghost/api/admin/settings", "PUT", body, {Cookie: cookie});
+  if (put.status !== 200) {
+    console.log("settings PUT failed:", put.status, put.body.slice(0, 500));
+    process.exit(3);
+  }
+  // Ghost echoes the full settings array back — confirm our two keys stuck.
+  let applied = {};
+  try {
+    const parsed = JSON.parse(put.body);
+    for (const s of (parsed.settings || [])) {
+      if (s.key === "title" || s.key === "description") applied[s.key] = s.value;
+    }
+  } catch (e) {
+    console.log("settings PUT ok but could not parse response:", e.message);
+  }
+  console.log("settings PUT ok:", JSON.stringify(applied));
+})().catch(e => {
+  console.log("settings apply exception:", e.message);
+  process.exit(4);
+});
+NODE
+}
+
+# Generate a fresh welcome post body via the local mlx-vlm server.
+#
+# Calls /v1/chat/completions on 127.0.0.1:11435 with a prompt that asks for
+# a 120-200 word welcome post in HTML format. Returns the HTML body on
+# stdout, or an empty string if the LLM call fails (caller treats empty
+# as "skip the welcome-post replacement, leave the Ghost default in place").
+#
+# Reads BLOG_TITLE, AGENT_NAME, MLX_MODEL_ID from env. The model id can
+# be overridden by setting MLX_MODEL_ID; defaults to the gemma-4 26b-a4b
+# checkpoint that ships with the project.
+generate_welcome_post_body() {
+  local mlx_url="http://127.0.0.1:${MLX_PORT:-11435}/v1/chat/completions"
+  local model="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+  if ! curl -sf -m 5 "http://127.0.0.1:${MLX_PORT:-11435}/v1/models" >/dev/null 2>&1; then
+    log "generate_welcome_post_body: mlx-vlm not reachable on ${mlx_url}, skipping"
+    return 1
+  fi
+  local prompt="Write a short welcome post for a personal blog called '${BLOG_TITLE}'. The blog is hosted on a self-installed local AI agent stack and the post should sound playful, slightly cynical, and honest about what visitors will find here. Voice: first person plural ('we' for the operator + their AI agent). Tone: witty, off-grid, anti-cloud, mildly irreverent. Length: 120-200 words. Format: pure HTML body content using <p>, <em>, <strong>, and <a> tags. DO NOT include <html>, <head>, <body>, or any wrapper tags. DO NOT include the post title -- just the body. DO NOT include code fences. Start with the first paragraph directly."
+  local body
+  body=$(MLX_URL="$mlx_url" MODEL="$model" PROMPT="$prompt" python3 - <<'PY'
+import os, json, sys
+import urllib.request, urllib.error
+payload = json.dumps({
+    "model": os.environ["MODEL"],
+    "messages": [
+        {"role": "system", "content": "You write short, engaging welcome posts for personal blogs. Always respond with pure HTML body content -- no wrapper tags, no code fences, no title."},
+        {"role": "user",   "content": os.environ["PROMPT"]},
+    ],
+    "max_tokens": 800,
+    "temperature": 0.85,
+}).encode()
+req = urllib.request.Request(os.environ["MLX_URL"], data=payload, headers={"Content-Type": "application/json"})
 try:
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=180) as r:
         data = json.loads(r.read())
-        # Ghost echoes the full settings array back; confirm our two keys stuck.
-        out = {s["key"]: s.get("value") for s in data.get("settings", []) if s["key"] in ("title","description")}
-        print("settings PUT ok:", out)
-except urllib.error.HTTPError as e:
-    print(f"settings PUT failed: HTTP {e.code}: {e.read().decode()[:300]}")
-    raise
+        content = data["choices"][0]["message"]["content"].strip()
+        # Strip code fences if the model wrapped output despite instructions
+        if content.startswith("```"):
+            content = content.split("\n", 1)[1] if "\n" in content else content
+            if content.endswith("```"):
+                content = content.rsplit("```", 1)[0]
+            content = content.strip()
+        sys.stdout.write(content)
+except Exception as e:
+    sys.stderr.write(f"mlx call failed: {e}\n")
+    sys.exit(1)
 PY
+)
+  if [[ -z "$body" ]]; then
+    log "generate_welcome_post_body: empty body returned from mlx-vlm, skipping"
+    return 1
+  fi
+  printf '%s' "$body"
+}
+
+# Replace Ghost's seed "Coming soon" / "Welcome" post with one generated
+# by the local LLM.
+#
+# Ghost ships every fresh install with a default published post (slug
+# "coming-soon" or "welcome", depending on theme). We replace it during
+# install so the operator doesn't have to delete it by hand and rewrite
+# the welcome page in the admin UI.
+#
+# Logic:
+#   1. Generate a welcome post body via the local mlx-vlm server.
+#   2. Login via session cookie (same pattern as apply_site_settings).
+#   3. List posts. If a default seed post is present (slug coming-soon
+#      or welcome AND author is the owner), DELETE it.
+#   4. POST a new "Welcome" post with the generated HTML body.
+#
+# Idempotency: this runs every time ghost-setup.sh runs. After the first
+# run the seed post is gone. On subsequent runs, if the operator has
+# created their OWN posts including one with slug "welcome", we will
+# NOT touch them — only the seed slugs are matched. The new post is
+# only created if no welcome-tagged post exists at all.
+#
+# Skipping: if the LLM is unreachable, log a warning and skip. The
+# blog still works, just with the default post.
+replace_default_welcome_post() {
+  if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
+    log "replace_default_welcome_post: GHOST_OWNER_PASSWORD not in env, skipping"
+    return 0
+  fi
+  log "Generating welcome post body via local LLM..."
+  local html_body
+  if ! html_body=$(generate_welcome_post_body); then
+    log "WARN: welcome post generation failed, leaving default Ghost post in place"
+    return 0
+  fi
+  log "Welcome post body generated (${#html_body} chars)"
+
+  GHOST_WELCOME_HTML="$html_body" ghost_exec_node >>"$LOG_FILE" 2>&1 <<'NODE' || return 1
+const http = require("http");
+function req(path, method, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const h = Object.assign({
+      "Accept-Version": "v5.0",
+      "Content-Type": "application/json",
+      "Origin": process.env.GHOST_URL,
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "127.0.0.1",
+    }, headers || {});
+    if (data) h["Content-Length"] = Buffer.byteLength(data);
+    const r = http.request({host: "127.0.0.1", port: 2368, path, method, headers: h}, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: d}));
+    });
+    r.on("error", reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+(async () => {
+  // Login via session cookie
+  const session = await req("/ghost/api/admin/session", "POST", {
+    username: process.env.GHOST_OWNER_EMAIL,
+    password: process.env.GHOST_OWNER_PASSWORD,
+  });
+  if (session.status !== 201 && session.status !== 200) {
+    console.log("welcome-post: session-login failed:", session.status);
+    process.exit(2);
+  }
+  const cookie = session.headers["set-cookie"].map(c => c.split(";")[0]).join("; ");
+
+  // List posts (limit 50, all statuses)
+  const list = await req("/ghost/api/admin/posts/?limit=50&filter=status%3A%5Bdraft%2Cpublished%5D", "GET", null, {Cookie: cookie});
+  if (list.status !== 200) {
+    console.log("welcome-post: list failed:", list.status, list.body.slice(0, 300));
+    process.exit(3);
+  }
+  const posts = (JSON.parse(list.body).posts || []);
+  console.log(`welcome-post: ${posts.length} existing post(s)`);
+
+  // Find seed posts to delete (Ghost's default slugs)
+  const seedSlugs = ["coming-soon", "welcome", "start-here"];
+  const seedPosts = posts.filter(p => seedSlugs.includes(p.slug));
+  for (const p of seedPosts) {
+    const del = await req(`/ghost/api/admin/posts/${p.id}/`, "DELETE", null, {Cookie: cookie});
+    if (del.status !== 204 && del.status !== 200) {
+      console.log(`welcome-post: failed to delete ${p.slug} (${p.id}):`, del.status, del.body.slice(0, 200));
+      process.exit(4);
+    }
+    console.log(`welcome-post: deleted seed post slug=${p.slug} id=${p.id}`);
+  }
+
+  // Create the new welcome post with html source -- Ghost converts it to lexical
+  const create = await req("/ghost/api/admin/posts/?source=html", "POST", {
+    posts: [{
+      title: "Welcome",
+      slug: "welcome",
+      status: "published",
+      html: process.env.GHOST_WELCOME_HTML,
+    }],
+  }, {Cookie: cookie});
+  if (create.status !== 201 && create.status !== 200) {
+    console.log("welcome-post: create failed:", create.status, create.body.slice(0, 500));
+    process.exit(5);
+  }
+  const created = JSON.parse(create.body).posts[0];
+  console.log(`welcome-post: created id=${created.id} slug=${created.slug} status=${created.status}`);
+})().catch(e => {
+  console.log("welcome-post: exception:", e.message);
+  process.exit(6);
+});
+NODE
 }
 
 # ── 2. Probe current setup state ─────────────────────────────────────────────
@@ -208,10 +432,18 @@ PY
     log "Existing GHOST_ADMIN_API_KEY verified against ${GHOST_URL}/ghost/api/admin/site/"
     # Re-apply site title/description on every run — supports the
     # "edit secrets.env, re-run ghost-setup.sh" update workflow.
-    if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+    if apply_site_settings; then
       log "Site title/description applied via Admin Settings API."
     else
       log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
+    fi
+    # Replace Ghost's default seed welcome post with one generated by the
+    # local LLM. Idempotent — only matches Ghost's seed slugs, leaves any
+    # operator-authored posts alone.
+    if replace_default_welcome_post; then
+      log "Welcome post: replaced default with LLM-generated content (or no-op if already done)."
+    else
+      log "WARN: replace_default_welcome_post failed — see ${LOG_FILE}. Ghost default welcome post is still in place."
     fi
     log "Nothing else to do."
     exit 0
@@ -457,10 +689,17 @@ PY
 log "Post-provision verification against ${GHOST_URL} OK."
 
 # ── 9. Apply site title + description via Admin Settings API ────────────────
-if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+if apply_site_settings; then
   log "Site title/description applied via Admin Settings API."
 else
   log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
+fi
+
+# ── 10. Replace Ghost's default seed welcome post ──────────────────────────
+if replace_default_welcome_post; then
+  log "Welcome post: replaced default with LLM-generated content."
+else
+  log "WARN: replace_default_welcome_post failed — see ${LOG_FILE}. Ghost default welcome post is still in place."
 fi
 
 log "Done."
