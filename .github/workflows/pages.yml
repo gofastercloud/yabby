@@ -12,7 +12,7 @@ name: Pages
 #   explicitly and leaves the rest of `docs/` alone.
 #
 # Secrets: none. Uses the default GITHUB_TOKEN with `pages: write` and
-# `id-token: write` scopes (required by actions/deploy-pages@v4 OIDC).
+# `id-token: write` scopes (required by actions/deploy-pages@v5 OIDC).
 
 on:
   push:
@@ -66,4 +66,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
