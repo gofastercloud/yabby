@@ -3508,7 +3508,7 @@ def _register_cron(
         f"--tools {shlex.quote(tools)} "
         f"--message {shlex.quote(message)} "
         f"--announce --channel telegram "
-        f'--to "user:${{TELEGRAM_USER_ID}}"'
+        f'--to "${{TELEGRAM_USER_ID}}"'
     )
     remote_cmd = (
         f"set -a && source ~/.opendeclawed/secrets.env && set +a && "
