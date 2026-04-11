@@ -16,7 +16,115 @@ where `0.MINOR.PATCH` bumps indicate:
 
 ## [Unreleased]
 
-_No changes yet._
+### Added — OSS launch readiness (2026-04-11)
+
+- **Three-branch workflow with protected branches.** `development`
+  is the new integration branch; all feature PRs target it.
+  `main` is release-only, reachable only via a PR from `development`.
+  Both branches are GitHub-protected: required status checks
+  (`lint-and-secrets`, `shellcheck`, `python-syntax`), force-push and
+  delete blocked. `main` additionally requires 1 review and linear
+  history (admin bypass enabled for solo-maintainer self-merge).
+  `development` requires 0 reviews — tests gate the merge.
+- **`.github/workflows/release.yml`** — auto-tag + GitHub Release on
+  every push to `main`. Reads `version` from `pyproject.toml`,
+  extracts the matching `## [X.Y.Z]` section from `CHANGELOG.md`,
+  creates an annotated tag `vX.Y.Z` and publishes a release with the
+  changelog section as notes. Idempotent on re-runs. Fails loudly if
+  the changelog section is missing — enforces the "every dev→main
+  merge is a release" discipline. `[skip release]` in the commit
+  message bypasses for docs-only pushes.
+- **`.github/workflows/ci.yml`** extended to trigger on PRs to
+  `development` (was `main`-only). New `pytest` job runs the unit
+  test suite on every PR.
+- **`tests/test_wizard.py` + `tests/conftest.py`** — first real unit
+  test suite. 35 tests, runs in ~60 ms. Covers `slugify_email`,
+  `_shell_escape` / `_unescape_single_quoted` round-trip (including
+  a live `bash` parse-back check), `_read_secrets_file` /
+  `_write_secrets_file` round-trip with hairy values (quotes,
+  multiline, unicode, `$HOME`), `0600` mode enforcement, and
+  `load_seed` / `validate_seed` happy + sad paths. CI-gated — every
+  PR must keep this green.
+- **`[tool.pytest.ini_options]` in `pyproject.toml`** — discovers
+  `tests/` only, filters deprecation warnings.
+- **`THANKS.md`** — upstream attribution for everything OpenDeclawed
+  runs on: mlx-vlm, mlx-lm, Radicale, SearXNG, Blocky, Dozzle,
+  Ghost, vdirsyncer, Tailscale, cloudflared, restic, OrbStack, Rich,
+  HTTPX, Jinja2, uv, ripgrep, jq, yq, gh, fzf, pre-commit,
+  TruffleHog, shellcheck, pytest. Includes a "License notes on
+  copyleft services" section documenting why MIT-licensed
+  OpenDeclawed can legally deploy AGPL/GPL-licensed upstream
+  services (aggregation, not derivation — same model as Yunohost,
+  Sandstorm, Start9).
+- **`CODE_OF_CONDUCT.md`** — adopts Contributor Covenant 2.1.
+  Link-out rather than embedded text; reporting channel is the
+  existing private GitHub security advisory URL.
+- **`.github/ISSUE_TEMPLATE/{bug_report,feature_request}.md`** and
+  **`.github/PULL_REQUEST_TEMPLATE.md`** — structured templates
+  matching the new workflow, with scope-check checkboxes that flag
+  out-of-scope categories before review burns cycles.
+
+### Changed — docs rewritten for OSS launch
+
+- **`README.md`** rewrite: fun, engaging, slightly cynical tone.
+  All technical content preserved (architecture diagrams, component
+  table, quick-start, security headlines). New tagline ("Your AI
+  agent. Off the grid. Under your roof."). References updated
+  throughout from Ollama/Gemma-as-backend to mlx-vlm+Gemma.
+  Specialist-nodes section clarifies that RPi satellites still use
+  Ollama on different silicon. Adds a `Thanks` section linking to
+  `THANKS.md` and a License section linking to the copyleft-service
+  aggregation notes.
+- **`CONTRIBUTING.md`** rewrite: documents the new three-branch
+  workflow, release discipline (pyproject bump + changelog section),
+  pre-commit hook setup, pytest gate, feed-list customisation via
+  the new `configs/feeds.example.opml` template. Adds a scope
+  checklist to the PR template.
+- **`CLAUDE.md`** tightened. File-map table removed (duplicated
+  README and goes stale fast). Roadmap section removed (lives in
+  CHANGELOG + `docs/upstream-prs/` now). Focus is now load-bearing
+  design decisions, security invariants, development conventions,
+  and pointers to canonical sources. Corrects the stale "16 GB+"
+  RAM floor to "24 GB+" to match the measured TurboQuant baseline.
+- **`pyproject.toml`**: `ollama` keyword replaced with `mlx` in the
+  keyword list. `[tool.pytest.ini_options]` section added.
+
+### Fixed — pre-launch personalization scrub
+
+- **`.env.example`** — `/Volumes/EXTNVMESSD1/...` (a real user-
+  specific external SSD path) replaced with
+  `/Volumes/YOUR_EXTERNAL_SSD/...`.
+- **`docs/seed-file.md`** — all `bordersquirrel.io` references in
+  the seed file example JSON and documentation table replaced with
+  `example.com` / `you@example.com` placeholders.
+- **`openclaw/skills/send-email/scripts/send-email.sh`** —
+  `${DOMAIN:-bordersquirrel.io}` fallback replaced with
+  `${DOMAIN:-example.com}`. This was a real-domain hardcode in a
+  runtime fallback path that would have activated on any install
+  where the wizard didn't set `DOMAIN` correctly.
+- **`configs/feeds.opml`** — renamed to `configs/feeds.example.opml`
+  (the tracked starter template); the live file is now gitignored
+  so operators can curate their own feed list without leaking it
+  into the public repo on every commit. The hardcoded feed lists
+  in `scripts/news-digest.sh` / `scripts/check-advisories.sh` are
+  all generic public security feeds (CISA, Schneier, Troy Hunt,
+  etc.) and stay as shipped defaults.
+- **`.gitignore`** — new section for `configs/feeds.opml` with an
+  explicit `!configs/feeds.example.opml` exception.
+
+### Security — pre-launch audit
+
+- Forensic scrub across tracked files: no hardcoded `/Users/<name>/`
+  paths, no leaked tokens (Cloudflare, Resend, Tailscale, Telegram,
+  HuggingFace, GitHub, AWS, OpenAI, Slack, Stripe), no real Telegram
+  user IDs in examples, no private keys. Pre-commit hooks and
+  TruffleHog integration remain the primary gate; this pass was a
+  one-time belt-and-braces check before the repo flips public.
+- New GitHub branch protection is an auditable, config-as-code'd
+  security control — before this change, `main` accepted direct
+  pushes from anyone with write access. Now it's enforced at the
+  GitHub API level with `enforce_admins: false` so the maintainer
+  retains an escape hatch.
 
 ## [0.4.0] — 2026-04-11
 
