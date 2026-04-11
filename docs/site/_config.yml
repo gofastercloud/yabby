@@ -12,7 +12,7 @@ description: >-
   Your AI agent. Off the grid. Under your roof. A one-command
   installer for a hardened, fully local AI agent stack on Apple
   Silicon Macs.
-url: ""
+url: "https://bordersquirrel.io"
 baseurl: ""
 
 # just-the-docs — Apache-2.0, zero JS bundler, dark/light toggle,
