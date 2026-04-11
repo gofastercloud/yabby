@@ -67,7 +67,7 @@ if [[ -z "${RESEND_API_KEY:-}" ]]; then
   exit 3
 fi
 
-FROM="${AGENT_NAME:-assistant}@${DOMAIN:-bordersquirrel.io}"
+FROM="${AGENT_NAME:-assistant}@${DOMAIN:-example.com}"
 
 # ── Send via Resend ──────────────────────────────────────────────────────────
 # Body is JSON-escaped via python so newlines/quotes pass through cleanly.
