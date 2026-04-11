@@ -18,6 +18,73 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.5.1] — 2026-04-11
+
+Emergency hotfix for three breaking changes in the openclaw 2026.3.24
+container image that v0.5.0 shipped via the PR #26 digest bump. The
+issues were flagged by the worktree agent that implemented the
+launchd→cron migrations (PR #27), but its completion notification
+arrived **after** I had already merged its PR as part of v0.5.0. All
+three are now fixed, verified end-to-end against the live stack.
+
+The live production stack was briefly protected by an in-place edit
+to `~/.opendeclawed/openclaw.json` the agent made during its
+investigation; v0.5.1 brings the repo template into alignment so
+fresh installs no longer break.
+
+### Fixed — openclaw 2026.3.24 compatibility
+
+- **`openclaw cron add --tools` flag removed.** The new image no
+  longer accepts per-job tool allowlisting via CLI; tools are now
+  globally controlled via `agents.defaults.tools.allow` /
+  `.deny` in `openclaw.json`. Every `_register_cron` call in
+  `scripts/wizard.py::step_register_cron_jobs` was passing
+  `--tools exec,read,write,edit,web_search,web_fetch` which
+  matched the agent's global default anyway — removing it is a
+  no-op in behaviour. `tests/verify-cron-execution.sh` had the
+  same flag and is also fixed.
+- **`agents.defaults.llm` block rejected by the new schema
+  validator.** The block only contained `idleTimeoutSeconds: 0`,
+  which we set back in v0.4.0 to stop the gateway's HTTP client
+  from firing mid-prefill. Removed from the template. The outer
+  `timeoutSeconds: 900` still covers the total-request timeout.
+  If a future openclaw release reintroduces a finer-grained
+  idle-vs-total split, revisit — the 30-50s cold-prefill latency
+  is the reason it was ever needed.
+- **`agents.defaults.compaction.notifyUser: false` rejected.** The
+  field was a suppression setting for a user-notification feature
+  we never used; removing it has no functional effect on our
+  deployment.
+
+### Verified — live stack end-to-end
+
+- `bash tests/verify-cron-execution.sh` against the live gateway
+  container (currently running openclaw 2026.3.24):
+  ```
+  status: ok
+  summary: CANARY_OK
+  durationMs: 49090
+  delivered: true
+  deliveryStatus: delivered
+  ```
+- Pytest 104/104 green
+- `openclaw/openclaw.json` parses under the new schema (confirmed
+  via `node -e` against the live gateway container, which is the
+  same validator the wizard will use on future re-runs)
+
+### Lessons learned — agent-notification-after-merge gap
+
+Dropped-ball analysis: the agent's final report documented the
+breaking changes clearly in its structured summary, but my earlier
+PR merge was triggered by "CI green" without reading the PR body or
+waiting for the agent's completion notification to arrive in the
+parent thread. The blocking issues were in the PR description and
+the agent's final report, not in the CI check output. Adding to the
+v0.6.0 workflow guardrails task (TBD): **don't admin-merge a PR
+until the originating agent has returned its final completion
+notification, OR the PR body has been explicitly human-read for
+"KNOWN ISSUE" / "DO NOT MERGE" markers**.
+
 ## [0.5.0] — 2026-04-11
 
 First MINOR bump since v0.4.0. Bundles five PRs and closes three

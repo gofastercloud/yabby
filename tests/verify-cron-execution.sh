@@ -141,7 +141,6 @@ ADD_OUTPUT="$(docker exec \
     --tz UTC \
     --session isolated \
     --light-context \
-    --tools exec,read \
     --message \"${CANARY_MSG}\" \
     --announce --channel telegram \
     --to \"\${TELEGRAM_USER_ID}\" \
