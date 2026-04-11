@@ -2172,9 +2172,40 @@ def step_generate_configs(state: dict) -> None:
         console.print("[yellow]Tailscale FQDN not yet resolvable — using 'localhost' placeholder. "
                       "Re-run step 11 (Tailscale) to populate it.[/yellow]")
 
-    # Patch openclaw.json with domain / email / Tailscale variables
+    # Patch openclaw.json with domain / email / Tailscale / Telegram variables.
+    #
+    # NOTE on the substitution set: OpenClaw itself can resolve ${VAR}
+    # references at runtime for schema fields marked as secret-ref capable
+    # (e.g. gateway.auth.token, channels.telegram.botToken). Those get the
+    # value from the gateway's process env — we added secrets.env to the
+    # gateway's env_file list in 52dce61 exactly so this works.
+    #
+    # BUT OpenClaw does NOT resolve ${VAR} on non-secret-ref fields like
+    # channels.telegram.allowFrom[] or channels.telegram.defaultTo. Those
+    # are plain strings and the literal '${TELEGRAM_USER_ID}' ends up in
+    # the live config, causing:
+    #   - dmPolicy:allowlist to reject every real message because the real
+    #     numeric user ID never matches the literal placeholder string
+    #   - cron failure-notification delivery to fail with
+    #     'Telegram recipient must be a numeric chat ID' when the defaultTo
+    #     expansion produces 'user' instead of 'user:<numeric_id>'
+    #
+    # Both were surfaced during the dress-rehearsal flow when a real user
+    # Telegram message went silently into the void. The fix is to include
+    # TELEGRAM_USER_ID in the static substitute_template() set here so the
+    # literal placeholder never lands in the rendered config.
+    #
+    # TELEGRAM_BOT_TOKEN and OPENCLAW_GATEWAY_TOKEN are deliberately NOT in
+    # this set — those ARE secret-ref fields and must NOT be baked into the
+    # on-disk config (the whole point of env_file + secret:// is that the
+    # token stays out of the persisted config file).
     if OPENCLAW_JSON.exists():
         content = OPENCLAW_JSON.read_text()
+        tg_user_id = get_secret("TELEGRAM_USER_ID") or ""
+        if not tg_user_id:
+            console.print("[yellow]Warning: TELEGRAM_USER_ID missing from secrets.env at openclaw.json render time. "
+                          "Telegram DM allowlist and cron failure notifications will be broken "
+                          "until it's set and the wizard is re-run.[/yellow]")
         content = substitute_template(content, {
             "DOMAIN": domain,
             "ASSISTANT_EMAIL": assistant_email,
@@ -2182,6 +2213,7 @@ def step_generate_configs(state: dict) -> None:
             "AGENT_NAME": agent_name,
             "TAILSCALE_FQDN": tailscale_fqdn,
             "MLX_MODEL_ID": model_tag,
+            "TELEGRAM_USER_ID": tg_user_id,
         })
         out_path = CONFIG_DIR / "openclaw.json"
         out_path.write_text(content)
