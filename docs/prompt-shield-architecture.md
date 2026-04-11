@@ -421,8 +421,8 @@ transplant into a dedicated container). **The `guard` extra in
 a caller concern.
 
 All deps are pinned to versions ≥ 14 days old per the project's
-supply-chain age gate
-([feedback_supply_chain.md](../../.claude/projects/-Users-dave-Code-projects-yabby/memory/feedback_supply_chain.md)).
+supply-chain age gate (see the "14-day age gate" rationale in
+[`SECURITY.md`](../SECURITY.md) and [`CLAUDE.md`](../CLAUDE.md)).
 
 ### Request flow
 
@@ -610,8 +610,13 @@ Shield" for the checklist. The load-bearing items:
 - [ ] Synthetic injection payload gets a 500 at the gateway AND
       a Telegram ping AND does NOT reach mlx-vlm (verified by
       checking mlx-vlm server logs for the payload text).
-- [ ] Clean request round-trip overhead < 100 ms (classifier +
-      network).
+- [ ] Clean request round-trip overhead < 350 ms steady-state
+      (classifier + network). The pre-v0.6.0 "< 5 ms" figure
+      referred to `guard.py` running natively on macOS with
+      Accelerate.framework; the distroless Linux ARM64 CPU-only
+      DeBERTa-v3 in the Shield container is inherently 4-10× slower
+      before any network overhead. v0.6.2 brought it into the
+      ~170-330 ms band and further optimisation is a non-goal.
 - [ ] Streaming response forwards chunks live, not buffered
       (measure inter-chunk delay in the gateway's UI).
 - [ ] `grep -r guard scripts/ openclaw/ pyproject.toml` returns

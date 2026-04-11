@@ -4,7 +4,19 @@
 
 ## Overview
 
-A *specialist node* is a secondary OpenClaw instance running on a Raspberry Pi (Pi5 8GB or Pi4 4-8GB). It runs a **local Ollama sidecar** (llama3.2:3b on Pi5, llama3.2:1b on Pi4) and handles routine tasks independently. Complex tasks are escalated to the primary agent via the OpenClaw sessions API over Tailscale.
+A *specialist node* is a secondary OpenClaw instance running on a
+Raspberry Pi (Pi5 8GB or Pi4 4-8GB). Specialist nodes are the **only**
+place yabby uses Ollama — the primary Mac Mini moved to mlx-vlm in
+v0.4.0 because mlx-vlm exposes the TurboQuant KV-cache flags that the
+Gemma 4 26B-A4B model needs to fit in 24 GB of unified memory. The Pis
+don't have enough RAM for that model anyway, so they run smaller
+Llama-family models via Ollama and escalate hard tasks back to the
+primary over the OpenClaw sessions API.
+
+A specialist runs a **local Ollama sidecar** (llama3.2:3b on Pi5,
+llama3.2:1b on Pi4) and handles routine tasks independently. Complex
+tasks are escalated to the primary agent via the OpenClaw sessions API
+over Tailscale.
 
 The primary acts as orchestrator. The specialist is local-first — it only calls home when the task genuinely exceeds local model capability.
 
