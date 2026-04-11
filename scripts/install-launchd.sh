@@ -526,16 +526,67 @@ write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"
 </dict>
 </plist>"
 
-# ── 8-10 removed ─────────────────────────────────────────────────────────────
-# The news-digest, blog-post, calendar-summary, email-prioritize,
-# rss-summarize, and wiki-compile plists were deleted in the migration from
-# launchd-driven scheduled LLM turns to native OpenClaw cron. The wizard's
+# ── 7. com.opendeclawed.scan-images ──────────────────────────────────────────
+# Daily 03:30: grype vulnerability scan of the SHA256-pinned compose images.
+# Wrapped in notify-on-failure.sh so a non-zero exit (either crit findings or
+# a scanner error) also pings Telegram with the tail of stdout. Scheduled
+# between the hourly backup at :00 and the mlx-vlm kickstart at 04:00.
+write_plist "com.opendeclawed.scan-images" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.scan-images</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
+        <string>scan-images</string>
+        <string>--</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/scan-images.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>${OPENDECLAWED_DIR}</string>
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/scan-images.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/scan-images.log</string>
+</dict>
+</plist>"
+
+# ── 8,10 removed ─────────────────────────────────────────────────────────────
+# The news-digest, calendar-summary, email-prioritize, rss-summarize, and
+# wiki-compile plists were deleted in the migration from launchd-driven
+# scheduled LLM turns to native OpenClaw cron. The wizard's
 # `step_register_cron_jobs` registers these as `openclaw cron add` entries
 # with `--session isolated --light-context`, which prevents the scheduled
 # turns from polluting the main agent session (the root cause of the 565 KB
 # session JSONL runaway hit during the dogfood install). See
 # `scripts/wizard.py::step_register_cron_jobs` and
 # `tests/skill-bench/RECOMMENDATION-2026-04-10.md` for details.
+# NOTE: post-daily-blog was briefly shipped as a launchd plist here
+# (PR #19, v0.4.4 pre-release) but reverted in favour of an openclaw
+# cron entry (PR #TBD, same release). See CLAUDE.md § Scheduled work
+# for the "no magic outside the openclaw ecosystem" rule. The cron
+# entry lives in scripts/wizard.py::CRON_JOBS as "Daily news roundup"
+# and invokes the existing scripts/post-daily-blog.sh via the agent's
+# exec tool. The script is bind-mounted into the gateway container at
+# /opt/opendeclawed-scripts (see docker-compose.yml).
 
 # ── 11. com.opendeclawed.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
@@ -585,10 +636,11 @@ printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
 printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
 printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min (wrapped in notify-on-failure)\n"
+printf "  com.opendeclawed.scan-images      — daily container vuln scan at 03:30 (grype, notify-on-failure)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n"
 printf "${BOLD}LLM-invoking scheduled jobs are now native OpenClaw cron:${RESET}\n"
-printf "  news-digest, blog-post, calendar-summary, email-prioritize,\n"
+printf "  news-digest, calendar-summary, email-prioritize,\n"
 printf "  rss-summarize, wiki-compile — all registered via the wizard's\n"
 printf "  step_register_cron_jobs step and visible via:\n"
 printf "      docker exec opendeclawed-openclaw-gateway-1 node dist/index.js cron list\n"
