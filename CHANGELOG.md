@@ -458,27 +458,69 @@ Telegram `--to user:${TELEGRAM_USER_ID}` format verified: the
 `verify-schedule.sh` canary landed cleanly, resolving the "tentative —
 verify on first fire" caveat in the H5 cron migration.
 
-### Known issues carried from the first dress rehearsal
+### Second dress-rehearsal pass (2026-04-11)
 
-- **launchd `com.opendeclawed.mlx-vlm` occasionally enters an
-  unrecoverable I/O-error state** after repeated
-  `bootstrap`/`bootout`/`load`/`unload` cycles within a short window.
-  Workaround is to start `mlx_vlm.server` manually under `nohup` and
-  investigate separately. Second rehearsal will confirm whether this
-  reproduces on a clean run or was session-specific drift.
-- **`host.docker.internal` routing breaks on container recreation** —
-  the gateway container couldn't reach `host.docker.internal:11435`
-  after a full docker compose recreate until a subsequent
-  `docker compose restart` refreshed OrbStack's bridge. Needs
-  isolation — either an OrbStack quirk or a missing
-  wait-for-host-gateway step in `start.sh`.
+One new bug surfaced, fixed in commit `6c225da`:
+
+- **`install-launchd.sh::write_plist()` printed `[OK] Loaded:` even
+  when the load silently failed.** The plist comment I added in
+  `b06d9cd` (the `--prefill-step-size` revert) contained literal
+  double-hyphen CLI flag names, which XML forbids inside comments
+  per the spec. `plutil -lint` correctly rejected the file, but
+  `launchctl load -w` was more lenient and just silently ignored the
+  malformed plist — leaving the service unregistered while the helper
+  function happily printed success. Fixed by:
+    - Rewriting the plist comment to avoid all double-hyphen-prefixed
+      CLI flags, plus an explicit in-file note warning future
+      maintainers about the restriction.
+    - Hardening `write_plist()` to plutil-lint before loading, use
+      modern `bootout`/`bootstrap` with a legacy `load -w` fallback,
+      verify via `launchctl list` that the service label is actually
+      registered, retry once on failure, and `die` loudly on
+      persistent failure instead of silently printing OK.
+
+This also resolved the "launchd I/O error" listed as a known issue
+carried from the first rehearsal — the root cause was the malformed
+plist comment, not launchd reload-cycle state drift as I originally
+suspected.
+
+After this fix, the **second rehearsal completed cleanly with zero
+further fix-forward work**:
+
+- All 22 wizard steps green
+- All 8 containers healthy
+- mlx-vlm properly supervised under launchd (first rehearsal required
+  a manual `nohup` start)
+- Agent turn: `STACK_OK` in **54.8 s** (vs 64.6 s on R1)
+- `verify-schedule.sh`: all 6 cron jobs + Telegram canary PASS
+- Outbound email via `send-email.sh`: delivered, Resend id returned
+- `email-prioritize.sh`: 2 messages triaged in 53.5 s
+- `check-advisories.sh`: 0 new items, <1 s
+- `rss-summarize.sh`: 10 items emailed in **58.0 s** (vs 60.7 s on R1)
+- `news-digest.sh`: 13 articles digested + Telegram-delivered in
+  **75.1 s** (vs 92.1 s on R1)
+
+The rebuild path is **confirmed repeatable**. The dress-rehearsal flow
+in `docs/dress-rehearsal.md` is now validated end-to-end.
+
+### Known issues carried forward
+
+- **`host.docker.internal` routing briefly breaks on a full docker
+  compose recreate** — the gateway container couldn't reach
+  `host.docker.internal:11435` on R1 until a subsequent
+  `docker compose restart` refreshed OrbStack's bridge. R2 didn't
+  reproduce it (R2 saw a graceful bridge refresh during the
+  wizard-driven install). If this reappears, the workaround is the
+  restart; the proper fix is probably a wait-for-host-gateway health
+  check in `start.sh` before the first `docker exec` against the
+  gateway.
 - **`transformers` / `torch` not installed into the project venv** —
-  `uv sync --extra guard` runs during wizard step 15 but the scripts
-  that call `uv run python3 -c "import transformers"` still hit
-  `ModuleNotFoundError`. Prompt-injection screening degrades gracefully
-  (fail-open with a warning) so scripts still run, but the guard layer
-  isn't active. Investigate whether the `uv sync` runs in the right
-  working directory.
+  `uv sync --extra guard` runs during wizard step 15 but scripts
+  calling `uv run python3 -c "import transformers"` still hit
+  `ModuleNotFoundError`. Prompt-injection screening degrades
+  gracefully (fail-open with a warning), so scripts still run, but
+  the guard layer isn't active. Investigate whether the `uv sync`
+  runs in the right working directory.
 
 ### Known follow-ups (deferred)
 
