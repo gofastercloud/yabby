@@ -98,9 +98,15 @@ if ! NORMALISED="$(printf '%s' "$CRON_JSON" | jq -c 'if type == "array" then . e
 fi
 
 # ── 2. Per-job assertions ────────────────────────────────────────────────────
-# Each expected job name. The command field name may vary (command / cmd /
-# message); we stringify the whole job object and grep for the flag tokens so
-# we're resilient to cosmetic schema drift.
+# Cron jobs are stored as structured JSON by the openclaw CLI, NOT as
+# literal command-line strings. Each job has:
+#   .name                            — display name
+#   .sessionTarget                   — "isolated" | "assistant" | ...
+#   .payload.lightContext            — bool
+#   .delivery.channel                — "telegram" | "email" | ...
+# An earlier version of this script grep'd for "--session isolated" style
+# flag substrings which never appear in the stored form. The current
+# version extracts each field via jq and asserts the concrete values.
 EXPECTED_JOBS=(
   "News digest"
   "Blog post"
@@ -109,31 +115,27 @@ EXPECTED_JOBS=(
   "Calendar summary"
   "Wiki compile"
 )
-REQUIRED_FLAGS=(
-  "--session isolated"
-  "--light-context"
-  "--channel telegram"
-)
 
 FAILED_JOBS=()
 
 for name in "${EXPECTED_JOBS[@]}"; do
-  # Extract the job matching this name as a compact string containing every
-  # scalar field — survives whatever key the CLI uses for the command line.
-  JOB_BLOB="$(printf '%s' "$NORMALISED" \
-    | jq -r --arg n "$name" '.[] | select(.name == $n) | tostring' 2>/dev/null || true)"
-  if [[ -z "$JOB_BLOB" ]]; then
+  # Pull the whole job object for this name — empty string if not found.
+  JOB_JSON="$(printf '%s' "$NORMALISED" \
+    | jq -c --arg n "$name" '.[] | select(.name == $n)' 2>/dev/null || true)"
+  if [[ -z "$JOB_JSON" ]]; then
     fail "${name} — not registered"
     FAILED_JOBS+=("${name}: missing")
     continue
   fi
 
+  session_target="$(printf '%s' "$JOB_JSON" | jq -r '.sessionTarget // empty' 2>/dev/null || true)"
+  light_context="$(printf '%s' "$JOB_JSON" | jq -r '.payload.lightContext // empty' 2>/dev/null || true)"
+  delivery_channel="$(printf '%s' "$JOB_JSON" | jq -r '.delivery.channel // empty' 2>/dev/null || true)"
+
   missing_flags=()
-  for flag in "${REQUIRED_FLAGS[@]}"; do
-    if [[ "$JOB_BLOB" != *"$flag"* ]]; then
-      missing_flags+=("$flag")
-    fi
-  done
+  [[ "$session_target" == "isolated" ]] || missing_flags+=("sessionTarget=isolated (got '${session_target}')")
+  [[ "$light_context" == "true" ]]     || missing_flags+=("payload.lightContext=true (got '${light_context}')")
+  [[ "$delivery_channel" == "telegram" ]] || missing_flags+=("delivery.channel=telegram (got '${delivery_channel}')")
 
   if (( ${#missing_flags[@]} > 0 )); then
     fail "${name} — missing flags: ${missing_flags[*]}"
