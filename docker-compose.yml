@@ -82,6 +82,17 @@ services:
       # level (umask 077, owner-only) and by upstream OpenClaw validating
       # every write against the schema.
       - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
+      # Host-side scripts available inside the container at a stable read-only
+      # path. Used by openclaw cron agent turns that need to invoke the
+      # canonical host-side bash script rather than a duplicated skill copy
+      # (e.g. the "Daily news roundup" cron entry runs
+      # `bash /opt/opendeclawed-scripts/post-daily-blog.sh` via the agent's
+      # exec tool). Read-only — the container never writes here, preserving
+      # the "scripts are source-controlled and reviewed in PRs" invariant.
+      # This mount is a deliberate narrow exception to the project's
+      # "only ~/.opendeclawed is mounted" convention: the scripts dir is
+      # the git checkout's scripts/ subdirectory, not user data.
+      - ${OPENDECLAWED_DIR:-./}/scripts:/opt/opendeclawed-scripts:ro
       # Skills are seeded into ~/.opendeclawed/workspace/skills/ by install.sh
       # (from openclaw/skills/ in the repo) so they land at the highest-
       # precedence location per OpenClaw's skill lookup order:

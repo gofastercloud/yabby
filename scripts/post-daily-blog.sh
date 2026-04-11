@@ -66,30 +66,87 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 printf "\n${BOLD}=== post-daily-blog — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
 # ── Secrets + env ────────────────────────────────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
-ENV_FILE="${HOME}/.opendeclawed/.env"
-[[ -f "$SECRETS_FILE" ]] || die 1 "Secrets file not found: ${SECRETS_FILE}"
-PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
-[[ "$PERMS" == "600" ]] || die 1 "Secrets file permissions are ${PERMS}, expected 600"
+# Soft-source: try the documented host path first, then the in-container
+# mount path, then fall back to whatever the process env already has.
+# This lets the script run BOTH directly on the host (for manual testing)
+# and inside the gateway container (when invoked by the openclaw cron
+# agent via its exec tool). The gateway container mounts the host
+# ~/.opendeclawed/ at /home/node/.openclaw/, so the secrets file is
+# at /home/node/.openclaw/secrets.env inside the container — the loop
+# below tries both.
+#
+# This matches the fail-loud-on-missing-vars pattern used by
+# scripts/rss-summarize.sh and openclaw/skills/send-email/scripts/send-email.sh
+# (see PR #13 for the rationale). If the required env vars are already set
+# (e.g. via docker-compose env_file directives for the gateway container),
+# we don't need the file at all.
+for candidate in \
+    "${OPENDECLAWED_SECRETS_FILE:-}" \
+    "${HOME}/.opendeclawed/secrets.env" \
+    "/home/node/.openclaw/secrets.env"; do
+  if [[ -n "$candidate" && -f "$candidate" ]]; then
+    PERMS="$(stat -f '%OLp' "$candidate" 2>/dev/null || stat -c '%a' "$candidate" 2>/dev/null || echo '')"
+    if [[ "$PERMS" == "600" || -z "$PERMS" ]]; then
+      # shellcheck disable=SC1090
+      set -a; source "$candidate"; set +a
+      info "Loaded secrets from ${candidate}"
+      break
+    else
+      warn "Skipping ${candidate} — permissions ${PERMS}, expected 600"
+    fi
+  fi
+done
 
-# shellcheck disable=SC1090
-set -a
-[[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
-source "$SECRETS_FILE"
-set +a
+for candidate in \
+    "${OPENDECLAWED_ENV_FILE:-}" \
+    "${HOME}/.opendeclawed/.env" \
+    "/home/node/.openclaw/.env"; do
+  if [[ -n "$candidate" && -f "$candidate" ]]; then
+    # shellcheck disable=SC1090
+    set -a; source "$candidate"; set +a
+    info "Loaded env from ${candidate}"
+    break
+  fi
+done
 
-: "${DOMAIN:?DOMAIN not set in .env/secrets.env}"
-: "${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN not set in secrets.env}"
-: "${TELEGRAM_USER_ID:?TELEGRAM_USER_ID not set in secrets.env}"
-: "${GHOST_URL:?GHOST_URL not set in secrets.env}"
-: "${GHOST_ADMIN_API_KEY:?GHOST_ADMIN_API_KEY not set in secrets.env}"
+# Fail loud on missing required vars regardless of whether they came from
+# a file or the process env.
+: "${DOMAIN:?DOMAIN not set — source .env or export DOMAIN explicitly}"
+: "${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN not set — source secrets.env or export explicitly}"
+: "${TELEGRAM_USER_ID:?TELEGRAM_USER_ID not set}"
+: "${GHOST_URL:?GHOST_URL not set}"
+: "${GHOST_ADMIN_API_KEY:?GHOST_ADMIN_API_KEY not set}"
 [[ "$GHOST_ADMIN_API_KEY" == *:* ]] || die 1 "GHOST_ADMIN_API_KEY must be <id>:<secret>"
 
 BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME:-OpenDeclawed}}"
 GHOST_URL="${GHOST_URL%/}"
+# mlx-vlm endpoint. Defaults to localhost — fine on the host, but when the
+# script runs INSIDE the openclaw-gateway container (via the exec tool
+# invoked by the openclaw cron `Daily news roundup` agent turn),
+# 127.0.0.1 is the container's own loopback and doesn't reach mlx-vlm.
+# Auto-detect: if /.dockerenv exists OR host.docker.internal resolves,
+# we're in a container and should talk to the host via host.docker.internal.
+MLX_HOST="${MLX_HOST:-}"
+if [[ -z "$MLX_HOST" ]]; then
+  if [[ -f /.dockerenv ]] || getent hosts host.docker.internal >/dev/null 2>&1; then
+    MLX_HOST="host.docker.internal"
+  else
+    MLX_HOST="127.0.0.1"
+  fi
+fi
 MLX_PORT="${MLX_PORT:-11435}"
 MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
-SEARXNG_URL="${SEARXNG_URL:-http://127.0.0.1:8888}"
+MLX_URL="http://${MLX_HOST}:${MLX_PORT}"
+# SearXNG endpoint. Same auto-detect logic: on the host it's localhost,
+# inside the gateway container it's the searxng service on the
+# openclaw-egress docker network.
+if [[ -z "${SEARXNG_URL:-}" ]]; then
+  if [[ -f /.dockerenv ]] || getent hosts searxng >/dev/null 2>&1; then
+    SEARXNG_URL="http://searxng:8080"
+  else
+    SEARXNG_URL="http://127.0.0.1:8888"
+  fi
+fi
 
 info "Blog: ${GHOST_URL}  Model: ${MLX_MODEL_ID}"
 
@@ -152,8 +209,8 @@ except Exception:
 fi
 
 # ── Preflight: mlx-vlm reachable? ──────────────────────────────────────────
-info "Probing mlx-vlm at http://127.0.0.1:${MLX_PORT}/v1/models..."
-if ! curl -sf -m 30 "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1; then
+info "Probing mlx-vlm at ${MLX_URL}/v1/models..."
+if ! curl -sf -m 30 "${MLX_URL}/v1/models" >/dev/null 2>&1; then
   die 2 "mlx-vlm not reachable after 30s — aborting daily blog post"
 fi
 ok "mlx-vlm responding"
@@ -328,7 +385,7 @@ info "Calling mlx-vlm for blog post generation..."
 TMP_LLM_OUT="$(mktemp /tmp/daily-blog-llm.XXXXXX.json)"
 trap 'rm -f "$TMP_PAYLOAD" "$TMP_LLM_OUT"; rm -rf "$LOCK_DIR"' EXIT INT TERM
 
-MLX_URL="http://127.0.0.1:${MLX_PORT}/v1/chat/completions" \
+MLX_URL="${MLX_URL}/v1/chat/completions" \
 MODEL="$MLX_MODEL_ID" \
 BLOG_TITLE="$BLOG_TITLE" \
 TODAY_HUMAN="$TODAY_HUMAN" \
