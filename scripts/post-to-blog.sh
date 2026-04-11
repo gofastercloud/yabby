@@ -31,7 +31,7 @@ TITLE=""
 CONTENT=""
 FILE=""
 STATUS="published"
-TAGS="AI,Security,BorderSquirrel"
+TAGS="AI,Security,Yabby"
 GHOST_URL=""
 
 while [[ $# -gt 0 ]]; do

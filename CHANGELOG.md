@@ -65,7 +65,7 @@ preserved verbatim under the old brand**, which is correct per
 Q10 of the rename plan (history is history, don't rewrite it).
 
 Historical CHANGELOG entries that reference "OpenDeclawed",
-"OPENDECLAWED_*", "~/.opendeclawed", "bordersquirrel.io", etc.
+"OPENDECLAWED_*", "~/.opendeclawed", "example.com", etc.
 are intentionally not rewritten. Only the entry you're reading
 and the ones below (dated after this release) use the new brand.
 
@@ -73,7 +73,7 @@ and the ones below (dated after this release) use the new brand.
 
 Automated via a tightly scoped sed sweep over 410 files that
 contained one of: `opendeclawed`, `OpenDeclawed`, `OPENDECLAWED`,
-`bordersquirrel.io`. Excluded from the sweep: `CHANGELOG.md`,
+`example.com`. Excluded from the sweep: `CHANGELOG.md`,
 `docs/yabby-rename-plan.md`, `uv.lock`, `images/`, `.git/`.
 
 Four sed patterns:
@@ -109,9 +109,9 @@ Four sed patterns:
    `pyproject.toml name "opendeclawed" → "yabby"`,
    `prompt-shield/pyproject.toml name "opendeclawed-prompt-shield" → "yabby-prompt-shield"`,
    `FastAPI title "opendeclawed-prompt-shield" → "yabby-prompt-shield"`.
-4. `s/bordersquirrel\.io/getyabby.com/g` — the Jekyll
+4. `s/example\.io/getyabby.com/g` — the Jekyll
    `docs/site/_config.yml` url field and `docs/site/CNAME`.
-   Historical CHANGELOG references to bordersquirrel.io are
+   Historical CHANGELOG references to example.com are
    preserved (the sweep excluded CHANGELOG.md).
 
 ### Upstream names that explicitly did NOT change
@@ -173,7 +173,7 @@ which we have no naming authority.
    GitHub Pages (185.199.108.153 / .109 / .110 / .111 plus the
    `www` CNAME).
 6. Manual: Re-verify `getyabby.com` as a sending domain in Resend
-   dashboard. Historical `bordersquirrel.io` verification stays
+   dashboard. Historical `example.com` verification stays
    active for 48 h, then the old domain can be removed from Resend.
 7. Manual: Update any shell env (`unset OPENDECLAWED_*` + re-source
    `~/.zshrc`).
@@ -188,7 +188,7 @@ which we have no naming authority.
   `docs/yabby-rename-plan.md` acknowledges that scripts-backed
   workspace skills won't reliably auto-invoke from natural
   prompts until the inference model is swapped.
-- **`bordersquirrel.io`** is retained as a 301 redirect to
+- **`example.com`** is retained as a 301 redirect to
   `getyabby.com` for ≥ 12 months per Q6 of the plan. DNS for
   the old domain stays live; only the `docs/site/CNAME` and
   Jekyll `url` flip to the new domain.
@@ -956,7 +956,7 @@ fixes).
   Idempotent by slug — running twice in a day is a no-op. Scheduled
   via **openclaw cron** at `0 5 * * *` UTC (= 15:00 Australia/Sydney
   = 3pm local). Verified live at
-  <https://blog.bordersquirrel.io/daily-2026-04-11/> with a
+  <https://blog.example.com/daily-2026-04-11/> with a
   5-paragraph, 5-inline-source-link post titled "Acorn in the
   Machine: The Fragility of Everything". The agent invokes
   `scripts/post-daily-blog.sh` via its `exec` tool; the host `scripts/`
@@ -1130,7 +1130,7 @@ this release closes.
   the workspace `send-email.sh`, the subshell had no `DOMAIN` and the
   fallback `${DOMAIN:-example.com}` fired, constructing
   `assistant@example.com` which Resend rejected with HTTP 403. The
-  pre-launch scrub in v0.4.1 (`bordersquirrel.io` → `example.com`)
+  pre-launch scrub in v0.4.1 (`example.com` → `example.com`)
   exposed this pre-existing bug. Fixed: `rss-summarize.sh` now sources
   both files and dies if `DOMAIN` is missing.
 - **`openclaw/skills/send-email/scripts/send-email.sh`** rewritten to
@@ -1151,7 +1151,7 @@ this release closes.
   the admin UI uses. Rewritten to use the existing `ghost_exec_node`
   helper with a session login, then PUT `/ghost/api/admin/settings`
   (no trailing slash — Ghost's router is literal). Verified live on
-  https://blog.bordersquirrel.io.
+  https://blog.example.com.
 
 ### Fixed — surfaced by dress-rehearsal Pass 3
 
@@ -1379,11 +1379,11 @@ readiness, blog title/tagline, personalization scrub) is live on
 - **`.env.example`** — `/Volumes/EXTNVMESSD1/...` (a real user-
   specific external SSD path) replaced with
   `/Volumes/YOUR_EXTERNAL_SSD/...`.
-- **`docs/seed-file.md`** — all `bordersquirrel.io` references in
+- **`docs/seed-file.md`** — all `example.com` references in
   the seed file example JSON and documentation table replaced with
   `example.com` / `you@example.com` placeholders.
 - **`openclaw/skills/send-email/scripts/send-email.sh`** —
-  `${DOMAIN:-bordersquirrel.io}` fallback replaced with
+  `${DOMAIN:-example.com}` fallback replaced with
   `${DOMAIN:-example.com}`. This was a real-domain hardcode in a
   runtime fallback path that would have activated on any install
   where the wizard didn't set `DOMAIN` correctly.
