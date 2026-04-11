@@ -37,21 +37,53 @@ CHANNEL="telegram"
 DELIVER=true
 TIMEOUT=300
 TASK=""
+REUSE_SESSION=false   # default: fresh session per call, see note below
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --stdin)      READ_STDIN=true; shift ;;
-    --json)       JSON_OUT=true; shift ;;
-    --agent)      AGENT_ID="$2"; shift 2 ;;
-    --channel)    CHANNEL="$2"; shift 2 ;;
-    --deliver)    DELIVER=true; shift ;;
-    --no-deliver) DELIVER=false; shift ;;
-    --timeout)    TIMEOUT="$2"; shift 2 ;;
-    --)           shift; TASK="$*"; break ;;
-    -*)           echo "agent-exec: unknown option: $1" >&2; exit 1 ;;
-    *)            TASK="$*"; break ;;
+    --stdin)         READ_STDIN=true; shift ;;
+    --json)          JSON_OUT=true; shift ;;
+    --agent)         AGENT_ID="$2"; shift 2 ;;
+    --channel)       CHANNEL="$2"; shift 2 ;;
+    --deliver)       DELIVER=true; shift ;;
+    --no-deliver)    DELIVER=false; shift ;;
+    --timeout)       TIMEOUT="$2"; shift 2 ;;
+    --reuse-session) REUSE_SESSION=true; shift ;;
+    --)              shift; TASK="$*"; break ;;
+    -*)              echo "agent-exec: unknown option: $1" >&2; exit 1 ;;
+    *)               TASK="$*"; break ;;
   esac
 done
+
+# Why fresh sessions by default:
+# Every scripted call that inherits the default agent:assistant:main session
+# appends to the same JSONL transcript, which cumulatively bloats the per-turn
+# prompt. On our stack (Gemma 4 26B-A4B + TurboQuant 3-bit KV on 24 GB), the
+# safe per-turn cold prompt ceiling is roughly 21k tokens; once the prompt
+# crosses ~25k tokens, Metal OOMs intermittently during prefill and the
+# gateway surfaces the failure as a terminated LLM stream that looks like
+# a tool bug.
+#
+# The wizard's native openclaw cron jobs already pass --session isolated
+# for this reason (see 807ebf5 H5). ad-hoc agent-exec callers historically
+# did not. Defaulting to a fresh session here means news-digest.sh,
+# rss-summarize.sh, email-prioritize.sh, blog-post, calendar-summary, and
+# any manual bash scripts/agent-exec.sh "..." invocations all start with
+# a clean transcript.
+#
+# Pass --reuse-session if you specifically want to continue the last
+# conversation (rare — usually only useful for interactive debugging).
+#
+# We'd normally do this via `openclaw agent --session-id <uuid>`, but
+# that flag is currently ignored for the embedded agent path in
+# OpenClaw 2026.4.9 — the CLI accepts it, but the run still resolves
+# to agent:assistant:main. Workaround: force uniqueness via the E.164
+# `-t` flag, which the CLI's own help documents as "Start a new
+# session" and which gets threaded into the session key. Use a fake
+# +1-555-019-NNNN number per call for the isolated case.
+if [[ "$REUSE_SESSION" != "true" ]]; then
+  AGENT_EXEC_SESSION_TAG="$(printf '+1555019%04d' $((RANDOM % 10000)))"
+fi
 
 if [[ "$READ_STDIN" == "true" ]]; then
   TASK="$(cat)"
@@ -96,6 +128,11 @@ fi
 CLI_ARGS=(agent --agent "${AGENT_ID}" -m "${TASK}" --timeout "${TIMEOUT}" --json)
 if [[ "$DELIVER" == "true" ]] && [[ -n "$CHANNEL" ]]; then
   CLI_ARGS+=(--deliver --channel "${CHANNEL}")
+fi
+if [[ "$REUSE_SESSION" != "true" ]] && [[ -n "${AGENT_EXEC_SESSION_TAG:-}" ]]; then
+  # See the session-isolation comment near the top of the script for why
+  # we go through --to instead of the broken --session-id flag.
+  CLI_ARGS+=(-t "${AGENT_EXEC_SESSION_TAG}")
 fi
 
 # Dispatch. We tolerate a non-zero exit from docker exec so we can surface

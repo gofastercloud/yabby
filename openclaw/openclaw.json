@@ -389,13 +389,37 @@
   // enforces a disk budget. Schema: top-level `session.maintenance` with
   // {mode, pruneAfter, maxEntries, rotateBytes, maxDiskBytes,
   //  resetArchiveRetention} — verified via config schema on 2026-04-10.
+  //
+  // Tuning notes (2026-04-11): tightened from maxEntries:200/pruneAfter:14d
+  // to maxEntries:30/pruneAfter:48h/rotateBytes:1mb after the live
+  // `assistant:main` session bloated to 71 KB / 148 entries and pushed
+  // the agent's per-turn prompt from ~21k to ~26k tokens. On our stack
+  // (Gemma 4 26B-A4B + TurboQuant 3-bit KV on 24 GB), 26k prompts sit
+  // right at the Metal wired-memory ceiling and OOM intermittently
+  // during cold prefill, which the gateway surfaces as "LLM request
+  // failed: network connection error" / "terminated" and the agent
+  // mistakes for a tool failure. The prompt-cache work (Blaizzy/mlx-vlm#995
+  // + our TurboQuant shape-fix) makes warm turns ~24x faster, but cold
+  // turns are still gated on prompt size, so keeping the session
+  // transcript small is the other half of the fix.
+  //
+  // maxEntries=30   — rough ceiling of ~20 tool-round-trip turns per
+  //                   session before the system prompt starts to
+  //                   dominate, at which point pruning > keeping.
+  // pruneAfter=48h  — an unused session is cold enough that the agent
+  //                   can safely rebuild context from wiki/memory/
+  //                   long-term stores.
+  // rotateBytes=1mb — triggers rotation well before the in-memory
+  //                   prompt crosses the TurboQuant ceiling.
+  // maxDiskBytes=200mb — stricter disk budget; paired with the smaller
+  //                   rotate threshold to bound total on-disk history.
   "session": {
     "maintenance": {
       "mode": "enforce",
-      "pruneAfter": "14d",
-      "maxEntries": 200,
-      "rotateBytes": "5mb",
-      "maxDiskBytes": "500mb",
+      "pruneAfter": "48h",
+      "maxEntries": 30,
+      "rotateBytes": "1mb",
+      "maxDiskBytes": "200mb",
       "resetArchiveRetention": "7d"
     }
   },
