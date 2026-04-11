@@ -11,9 +11,10 @@
 #     (a) all six jobs were actually registered
 #     (b) each has the expected flags (--session isolated, --light-context,
 #         --channel telegram)
-#     (c) the Telegram delivery path (--to user:${TELEGRAM_USER_ID}) is
-#         actually valid — the `user:` prefix was flagged tentative
-#         and could 404 on first fire
+#     (c) the Telegram delivery path (--to ${TELEGRAM_USER_ID}) is
+#         syntactically valid — bare numeric chat ID, no prefix (the
+#         old `user:` prefix was a bug, fixed in v0.5.0; see
+#         tests/verify-cron-execution.sh for the end-to-end regression)
 #
 # When to run:
 #   - After `scripts/wizard.py` completes (post-install)
@@ -183,7 +184,7 @@ if (( ${#FAILED_JOBS[@]} > 0 )); then
 fi
 if (( TELEGRAM_FAILED == 1 )); then
   printf "Telegram canary failed — see error_code/description above. \
-If error_code=400 with 'chat not found', the --to user:\${TELEGRAM_USER_ID} \
+If error_code=400 with 'chat not found', the --to \${TELEGRAM_USER_ID} \
 format in scripts/wizard.py CRON_JOBS is wrong and needs fixing.\n"
 fi
 exit 1
