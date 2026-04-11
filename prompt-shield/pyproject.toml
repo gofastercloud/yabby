@@ -1,9 +1,9 @@
 [project]
 name = "opendeclawed-prompt-shield"
-version = "0.6.0"
+version = "0.6.1"
 description = "Injection-screening proxy in front of mlx-vlm. Defence-in-depth layer for OpenDeclawed."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
     { name = "Dave Barton" },
