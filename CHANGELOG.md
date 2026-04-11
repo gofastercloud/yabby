@@ -16,6 +16,19 @@ where `0.MINOR.PATCH` bumps indicate:
 
 ## [Unreleased]
 
+_No changes yet._
+
+## [0.4.1] — 2026-04-11
+
+> **Plumbing release.** Everything from v0.4.0 onwards that isn't the
+> mlx-vlm cutover: OSS-launch readiness (three-branch workflow,
+> protected branches, auto-release on merge, unit test suite,
+> attribution, code of conduct, issue/PR templates, personalization
+> scrub) + the blog title/tagline picker and admin-creds Telegram
+> delivery. No breaking changes — same inference backend, same
+> container stack, same wizard flow plus one new sub-step in
+> `step_blog_setup`.
+
 ### Added — OSS launch readiness (2026-04-11)
 
 - **Three-branch workflow with protected branches.** `development`
