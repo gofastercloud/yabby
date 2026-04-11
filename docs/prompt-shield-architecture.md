@@ -561,7 +561,7 @@ scripts themselves stay):
   v0.5.0 stopgap.
 
 **What stays:**
-- The `docs/v0.6.0-test-plan.md` reference to "grep -r guard
+- The `docs/dress-rehearsal-checklist.md` reference to "grep -r guard
   returns only CHANGELOG historical hits" — this is exactly the
   post-strip state we want to verify in the dress rehearsal.
 
@@ -596,7 +596,7 @@ introduce a partial-disable shim.
 
 ## Verification (dress rehearsal items)
 
-See [docs/v0.6.0-test-plan.md](v0.6.0-test-plan.md) § "2. Prompt
+See [docs/dress-rehearsal-checklist.md](dress-rehearsal-checklist.md) § "2. Prompt
 Shield" for the checklist. The load-bearing items:
 
 - [ ] Gateway → `host.docker.internal:11435` lands at the Shield,

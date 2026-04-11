@@ -1815,20 +1815,12 @@ def step_cloudflare_dns(state: dict) -> None:
                     console.print(f"[green]Zone ID: {zone_id}[/green]")
                     store_secret("CLOUDFLARE_ZONE_ID", zone_id)
                     state["data"]["cloudflare_zone_id"] = zone_id
-                    console.print("\n[cyan]Adding base DNS records...[/cyan]")
-                    records_to_add = [
-                        ("MX", domain, f"mail.{domain}", 10),
-                        ("A", f"mail.{domain}", "YOUR_SERVER_IP", None),
-                        ("TXT", domain, f"v=spf1 include:_spf.resend.com ~all", None),
-                        ("TXT", f"_dmarc.{domain}", f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}", None),
-                    ]
-                    for rtype, name, content, prio in records_to_add:
-                        if "YOUR_SERVER_IP" in content:
-                            console.print(f"[dim]  Skipping A record — update manually with your public IP[/dim]")
-                            continue
-                        ok_flag = add_cloudflare_dns_record(cf_token, zone_id, rtype, name, content, priority=prio)
-                        status_str = "[green]OK[/green]" if ok_flag else "[yellow]already exists or skipped[/yellow]"
-                        console.print(f"  {status_str} {rtype} {name} -> {content}")
+                    # Mail records (MX/SPF/DKIM/DMARC) are published by
+                    # step_resend, which fetches them from the Resend API
+                    # rather than guessing. Adding placeholder self-hosted
+                    # records here was a leftover from the pre-Resend era
+                    # and would clutter the zone with stale entries on a
+                    # fresh install — see v0.7.2 release notes.
                 else:
                     console.print(f"[yellow]Zone not found for {domain}; skipping DNS record provisioning. "
                                   f"Assuming records are already in place.[/yellow]")
@@ -1888,48 +1880,20 @@ def step_cloudflare_dns(state: dict) -> None:
         store_secret("CLOUDFLARE_ZONE_ID", zone_id)
         state["data"]["cloudflare_zone_id"] = zone_id
 
-        # Add essential DNS records
-        records_to_add = [
-            # (type, name, content, priority)
-            ("MX", domain, f"mail.{domain}", 10),
-            ("A", f"mail.{domain}", "YOUR_SERVER_IP", None),
-            ("TXT", domain, f"v=spf1 include:_spf.resend.com ~all", None),
-            ("TXT", f"_dmarc.{domain}", f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}", None),
-        ]
-
-        console.print("\n[cyan]Adding base DNS records...[/cyan]")
-        console.print("[yellow]Note: You will need to update the A record for mail.{} with your server's public IP.[/yellow]".format(domain))
-        for rtype, name, content, prio in records_to_add:
-            if "YOUR_SERVER_IP" in content:
-                console.print(f"[dim]  Skipping A record — update manually with your public IP[/dim]")
-                continue
-            ok_flag = add_cloudflare_dns_record(cf_token, zone_id, rtype, name, content, priority=prio)
-            status = "[green]✓[/green]" if ok_flag else "[yellow]already exists or skipped[/yellow]"
-            console.print(f"  {status} {rtype} {name} → {content}")
+        # Mail records (MX/SPF/DKIM/DMARC) are published by step_resend,
+        # which fetches them from the Resend API. We don't pre-publish
+        # anything here.
 
     else:
-        # Manual DNS instructions
-        table = Table(title=f"Required DNS Records for {domain}")
-        table.add_column("Type", style="bold")
-        table.add_column("Name")
-        table.add_column("Value")
-        table.add_column("Notes")
-        table.add_row("MX",  domain,            f"10 mail.{domain}", "Priority 10")
-        table.add_row("A",   f"mail.{domain}",  "<your server IP>",  "Public IP of this Mac")
-        table.add_row("TXT", domain,            "v=spf1 include:_spf.resend.com ~all", "SPF (if using Resend)")
-        table.add_row("TXT", f"_dmarc.{domain}", f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}", "DMARC")
-        console.print(table)
-        console.print("\nAdd these records to your DNS provider, then press Enter to continue.")
-        wait_for_enter()
-
-        # Verify MX propagation
-        console.print(f"Checking MX propagation for {domain}...")
-        mx_records = check_mx_propagation(domain)
-        if mx_records:
-            console.print(f"[green]MX records found: {', '.join(mx_records)}[/green]")
-        else:
-            console.print("[yellow]No MX records found yet — DNS propagation can take up to 48h.[/yellow]")
-            console.print("[yellow]You can continue — just ensure MX is set before the stack receives mail.[/yellow]")
+        # Manual DNS path: step_resend will print the records Resend wants
+        # for this domain. We don't pre-publish anything because Resend's
+        # own MX/SPF/DKIM/DMARC records (fetched from the API) are the
+        # source of truth — pre-Resend self-hosted-mail placeholders were
+        # removed in v0.7.2.
+        console.print(
+            "[dim]No DNS records to add at this step — the next step (Resend) "
+            "will print the records to publish.[/dim]"
+        )
 
     mark_complete(state, 5)
 
@@ -1983,49 +1947,128 @@ def step_resend(state: dict) -> None:
     store_secret("RESEND_API_KEY", resend_key)
     state["data"]["resend_key_stored"] = True
 
-    # If Cloudflare is configured, offer to add Resend's DNS records automatically
+    # If Cloudflare is configured, drive the entire Resend setup via API:
+    # register the domain if it isn't already, enable receiving, fetch the
+    # DNS records Resend wants, publish them via Cloudflare, then trigger
+    # verification. Each step is idempotent so re-running the wizard is safe.
     if state["data"].get("cloudflare_enabled") and state["data"].get("cloudflare_zone_id"):
         cf_token = get_secret("CLOUDFLARE_TOKEN")
         zone_id = state["data"]["cloudflare_zone_id"]
-        console.print("\n[cyan]Fetching Resend DNS records...[/cyan]")
+        # Resend region for new-domain creation. us-east-1 is Resend's own
+        # default; APAC users can override later via the dashboard. Existing
+        # domains keep whichever region they were created in.
+        resend_region = "us-east-1"
         try:
-            resp = httpx.get(
+            # 1. Find existing or create the domain.
+            list_resp = httpx.get(
                 "https://api.resend.com/domains",
                 headers={"Authorization": f"Bearer {resend_key}"},
                 timeout=10,
             )
-            domains_data = resp.json()
-            matching = [d for d in domains_data.get("data", []) if d.get("name") == domain]
-            if matching:
-                domain_id = matching[0].get("id")
-                dns_records = matching[0].get("dnsProvider", {}).get("records", [])
-                if dns_records:
-                    console.print(f"[cyan]Adding {len(dns_records)} Resend DNS records via Cloudflare...[/cyan]")
-                    for rec in dns_records:
-                        ok_flag = add_cloudflare_dns_record(
-                            cf_token, zone_id,
-                            rec.get("type", "TXT"),
-                            rec.get("name", ""),
-                            rec.get("value", rec.get("content", "")),
-                        )
-                        status = "[green]✓[/green]" if ok_flag else "[yellow]skipped[/yellow]"
-                        console.print(f"  {status} {rec.get('type')} {rec.get('name')}")
-
-                # Enable receiving on the domain so Resend can accept inbound mail
-                if domain_id:
-                    _enable_resend_receiving(resend_key, domain_id)
-                else:
-                    console.print("[yellow]No domain_id found — enable receiving manually in Resend dashboard.[/yellow]")
-                if not dns_records:
-                    console.print("[dim]No DNS records returned from Resend API — add them manually.[/dim]")
+            list_resp.raise_for_status()
+            existing = [
+                d for d in list_resp.json().get("data", [])
+                if d.get("name") == domain
+            ]
+            if existing:
+                domain_id = existing[0].get("id")
+                console.print(
+                    f"[cyan]Resend domain {domain} already registered "
+                    f"(id {domain_id[:8] if domain_id else '?'}...)[/cyan]"
+                )
             else:
-                console.print(f"[yellow]Domain {domain} not yet in Resend — add it in the dashboard and run wizard again if needed.[/yellow]")
+                console.print(
+                    f"[cyan]Registering {domain} with Resend "
+                    f"(region {resend_region})...[/cyan]"
+                )
+                create_resp = httpx.post(
+                    "https://api.resend.com/domains",
+                    headers={
+                        "Authorization": f"Bearer {resend_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"name": domain, "region": resend_region},
+                    timeout=15,
+                )
+                if create_resp.status_code not in (200, 201):
+                    console.print(
+                        f"[red]Resend domain creation failed "
+                        f"(HTTP {create_resp.status_code}): "
+                        f"{create_resp.text[:200]}[/red]"
+                    )
+                    mark_complete(state, 6)
+                    return
+                domain_id = create_resp.json().get("id")
+                console.print(
+                    f"[green]Created Resend domain id "
+                    f"{domain_id[:8] if domain_id else '?'}...[/green]"
+                )
+
+            # 2. Enable receiving (idempotent).
+            if domain_id:
+                _enable_resend_receiving(resend_key, domain_id)
+
+            # 3. Fetch the full record list. The list endpoint only returns
+            #    summary metadata; GET /domains/{id} returns the top-level
+            #    `records` array we need.
+            detail_resp = httpx.get(
+                f"https://api.resend.com/domains/{domain_id}",
+                headers={"Authorization": f"Bearer {resend_key}"},
+                timeout=10,
+            )
+            detail_resp.raise_for_status()
+            dns_records = detail_resp.json().get("records", [])
+
+            if not dns_records:
+                console.print(
+                    "[yellow]No DNS records returned from Resend — verify "
+                    "the domain in the Resend dashboard manually.[/yellow]"
+                )
+            else:
+                console.print(
+                    f"[cyan]Publishing {len(dns_records)} Resend DNS "
+                    f"records via Cloudflare...[/cyan]"
+                )
+                for rec in dns_records:
+                    rtype = rec.get("type", "TXT")
+                    raw_name = rec.get("name") or ""
+                    # Resend returns relative names ('send', 'resend._domainkey',
+                    # or '' for the apex). Convert to FQDNs for Cloudflare.
+                    if not raw_name:
+                        rec_name = domain
+                    elif raw_name == domain or raw_name.endswith(f".{domain}"):
+                        rec_name = raw_name
+                    else:
+                        rec_name = f"{raw_name}.{domain}"
+                    rec_value = rec.get("value", rec.get("content", ""))
+                    rec_priority = rec.get("priority")
+                    ok_flag = add_cloudflare_dns_record(
+                        cf_token, zone_id, rtype, rec_name, rec_value,
+                        priority=rec_priority,
+                    )
+                    status = "[green]✓[/green]" if ok_flag else "[yellow]skipped[/yellow]"
+                    console.print(f"  {status} {rtype} {rec_name}")
+
+            # 4. Trigger Resend's verification (idempotent — safe to call
+            #    even if the domain is already verified).
+            try:
+                httpx.post(
+                    f"https://api.resend.com/domains/{domain_id}/verify",
+                    headers={"Authorization": f"Bearer {resend_key}"},
+                    timeout=10,
+                )
+            except Exception:
+                pass  # surfaced via the dashboard, not blocking
         except Exception as exc:
-            console.print(f"[yellow]Could not auto-add Resend DNS records: {exc}[/yellow]")
-            console.print("[yellow]Add them manually from the Resend dashboard.[/yellow]")
+            console.print(f"[yellow]Resend setup hit an error: {exc}[/yellow]")
+            console.print(
+                "[yellow]Complete the setup manually from the Resend "
+                "dashboard.[/yellow]"
+            )
     else:
         console.print(
-            "\n[yellow]Add the DNS records shown in your Resend dashboard to your DNS provider.[/yellow]"
+            "\n[yellow]Add the DNS records shown in your Resend dashboard "
+            "to your DNS provider.[/yellow]"
         )
         # Still try to enable receiving even without Cloudflare auto-DNS
         _enable_resend_receiving_by_domain(resend_key, domain)

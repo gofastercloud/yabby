@@ -685,7 +685,7 @@ Full architecture doc: `docs/prompt-shield-architecture.md`.
 
 - **Dress rehearsal.** Explicitly held for the v0.6.x cycle, not
   blocked on merging v0.6.0 itself. Covers the full
-  `docs/v0.6.0-test-plan.md` checklist including tool calling
+  `docs/dress-rehearsal-checklist.md` checklist including tool calling
   (currently regressed per user report 2026-04-11), the weather
   skill (regression task #41), blog mechanics, all cron jobs,
   and the Shield's load-bearing verification items.
