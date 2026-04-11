@@ -421,13 +421,9 @@ Gemma, read MODELS.md before running the wizard.
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). Current released version: **v0.4.2**
-(2026-04-11) — hotfix for the auto-release workflow that proved the
-end-to-end CI → tag → release pipeline works. Built on v0.4.1's OSS
-launch readiness pack (three-branch workflow, release automation,
-unit tests, attribution, code of conduct) and the blog title/tagline
-auto-generation feature, both of which rolled into the single v0.4.1
-release after the v0.4.0 mlx-vlm cutover.
+Full history in [CHANGELOG.md](CHANGELOG.md). Current and previous
+releases (with notes) at
+[github.com/gofastercloud/opendeclawed/releases](https://github.com/gofastercloud/opendeclawed/releases).
 
 ## License
 
