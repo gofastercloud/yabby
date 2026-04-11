@@ -1,6 +1,6 @@
 [project]
 name = "opendeclawed"
-version = "0.4.0"
+version = "0.4.1"
 description = "One-command installer for a hardened, fully local AI agent on Apple Silicon"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,7 +13,7 @@ keywords = [
     "agent",
     "self-hosted",
     "apple-silicon",
-    "ollama",
+    "mlx",
     "openclaw",
     "privacy",
     "local-llm",
@@ -72,4 +72,17 @@ package = false
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+]
+
+[tool.pytest.ini_options]
+# scripts/wizard.py is importable as a module during tests via sys.path
+# manipulation in tests/conftest.py. Pytest discovers tests under tests/
+# only; the bash integration suites under scripts/test-*.sh are run by
+# hand (they need a live stack) and are not part of the CI pytest run.
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
 ]

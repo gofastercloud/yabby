@@ -331,6 +331,8 @@ SEED_FIELDS_EXTERNAL_OPTIONAL = (
     "ICAL_GOOGLE",
     "ICAL_M365",
     "GHOST_URL",
+    "GHOST_BLOG_TITLE",
+    "GHOST_BLOG_DESCRIPTION",
 )
 SEED_FIELDS_INTERNAL_GENERATED = (
     "OPENCLAW_GATEWAY_TOKEN",
@@ -1158,6 +1160,130 @@ def mlx_server_running(port: int = 11435) -> bool:
         capture_output=True,
     )
     return result.returncode == 0
+
+
+def _call_mlx_json(
+    system: str,
+    user: str,
+    *,
+    model: str,
+    max_tokens: int = 400,
+    temperature: float = 0.8,
+    port: int = 11435,
+) -> dict | None:
+    """POST a chat-completion request to the local mlx-vlm.server and return
+    a parsed JSON object extracted from the assistant reply.
+
+    Returns None on any transport / parse failure — callers are expected to
+    fall back gracefully. The extractor greps the first balanced top-level
+    `{...}` block out of the assistant content so a model that wraps the
+    JSON in prose or a code fence still works."""
+    if not mlx_server_running(port=port):
+        return None
+    try:
+        resp = httpx.post(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            },
+            timeout=180.0,
+        )
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
+        console.print(f"  [dim]mlx-vlm call failed: {exc}[/dim]")
+        return None
+
+    # Strip any ```json fences and find the outermost {...} block.
+    import re as _re
+    cleaned = _re.sub(r"```(?:json)?\s*", "", content).replace("```", "")
+    # Non-greedy first object — good enough for our single-object responses.
+    m = _re.search(r"\{.*\}", cleaned, _re.DOTALL)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except Exception:
+        return None
+
+
+def generate_blog_title_tagline(
+    agent_name: str,
+    domain: str,
+    *,
+    model: str,
+) -> tuple[str, str]:
+    """Ask the local Gemma 4 model for a blog title + tagline, with an
+    accept/regenerate/edit loop. Falls back to manual entry after 3 bad
+    JSON responses or 5 regenerate rounds."""
+    system = (
+        "You suggest creative, playful titles and one-line taglines for "
+        "personal blogs. Respond ONLY with a strict JSON object of the "
+        'form {"title": "...", "tagline": "..."}. No prose, no markdown, '
+        "no code fences. Title: 2-5 words. Tagline: 6-14 words, no "
+        "trailing period. Avoid clichés like 'Thoughts, stories and ideas'."
+    )
+
+    regenerate_rounds = 0
+    parse_failures = 0
+    while True:
+        user = (
+            f"Suggest a title and tagline for the personal blog of an AI "
+            f"agent named {agent_name!r} running on the domain {domain!r}. "
+            f"The tone should be witty, slightly cynical, curious, and a "
+            f"little mysterious. Return ONLY JSON."
+        )
+        if regenerate_rounds:
+            user += f" (Round {regenerate_rounds + 1} — propose something different from any earlier suggestion.)"
+
+        console.print("  [dim]Asking the local model for a blog title + tagline (~10-30s)...[/dim]")
+        parsed = _call_mlx_json(system, user, model=model)
+
+        if not (parsed and isinstance(parsed, dict) and "title" in parsed and "tagline" in parsed):
+            parse_failures += 1
+            console.print("  [yellow]LLM response wasn't a valid JSON object with title + tagline.[/yellow]")
+            if parse_failures >= 3:
+                console.print("  [yellow]Falling back to manual entry.[/yellow]")
+                t = prompt("Blog title", default=agent_name)
+                d = prompt("Blog tagline", default="")
+                return t, d
+            continue
+
+        title = str(parsed.get("title", "")).strip().strip("\"'")
+        tagline = str(parsed.get("tagline", "")).strip().strip("\"'")
+        if not title or not tagline:
+            parse_failures += 1
+            console.print("  [yellow]LLM returned an empty title or tagline.[/yellow]")
+            if parse_failures >= 3:
+                t = prompt("Blog title", default=agent_name)
+                d = prompt("Blog tagline", default="")
+                return t, d
+            continue
+
+        console.print()
+        console.print(f"    [bold cyan]Title  :[/bold cyan] {title}")
+        console.print(f"    [bold cyan]Tagline:[/bold cyan] {tagline}")
+        console.print()
+        choice = prompt("  [a]ccept / [r]egenerate / [e]dit manually", default="a").strip().lower()[:1]
+
+        if choice == "e":
+            title = prompt("Blog title", default=title)
+            tagline = prompt("Blog tagline", default=tagline)
+            return title, tagline
+        if choice == "r":
+            regenerate_rounds += 1
+            if regenerate_rounds >= 5:
+                console.print("  [yellow]Too many regenerate rounds — keeping the last suggestion.[/yellow]")
+                return title, tagline
+            continue
+        # Default / "a" / anything else → accept.
+        return title, tagline
 
 
 # ---------------------------------------------------------------------------
@@ -2966,6 +3092,52 @@ def step_blog_setup(state: dict) -> None:
         mark_complete(state, 20)
         return
 
+    # ── Step 0.5: Blog title + tagline ───────────────────────────────────────
+    # Collected up front so they're in secrets.env by the time ghost-setup.sh
+    # runs on the Mini. ghost-setup.sh reads GHOST_BLOG_TITLE at the
+    # /authentication/setup call and PUTs both values to /admin/settings/
+    # after the API key is minted. Safe to re-run — editing secrets.env and
+    # re-running ghost-setup.sh is the supported "update site settings"
+    # workflow.
+    existing_title = get_secret("GHOST_BLOG_TITLE")
+    existing_desc = get_secret("GHOST_BLOG_DESCRIPTION")
+    default_title = existing_title or agent_name
+
+    console.print()
+    console.print("[bold]Blog title and tagline[/bold]")
+    console.print("  [cyan]1[/cyan]) Type them yourself")
+    console.print("  [cyan]2[/cyan]) Auto-generate with the local LLM (Gemma 4)")
+    console.print(f"  [cyan]3[/cyan]) Use defaults (title = {default_title!r}, no tagline)")
+    choice = prompt("Choose 1/2/3", default="1").strip()
+
+    if choice == "2":
+        mlx_model_id = get_secret("MLX_MODEL_ID") or state["data"].get("mlx_model_id") or DEFAULT_MLX_MODEL_ID
+        if not mlx_server_running():
+            console.print("  [yellow]mlx-vlm.server is not reachable on 127.0.0.1:11435 — "
+                          "falling back to manual entry.[/yellow]")
+            blog_title = prompt("Blog title", default=default_title)
+            blog_description = prompt("Blog tagline (one line)", default=existing_desc)
+        else:
+            blog_title, blog_description = generate_blog_title_tagline(
+                agent_name, domain, model=mlx_model_id,
+            )
+    elif choice == "3":
+        # Defaults = whatever's already seeded/stored, with a title fallback.
+        # Never *clears* an existing tagline here — that would silently blow
+        # away a seed-provided GHOST_BLOG_DESCRIPTION on non-interactive runs.
+        blog_title = default_title
+        blog_description = existing_desc
+    else:
+        blog_title = prompt("Blog title", default=default_title)
+        blog_description = prompt("Blog tagline (one line, no trailing period)", default=existing_desc)
+
+    store_secret("GHOST_BLOG_TITLE", blog_title)
+    store_secret("GHOST_BLOG_DESCRIPTION", blog_description)
+    state["data"]["blog_title"] = blog_title
+    state["data"]["blog_description"] = blog_description
+    console.print(f"  [green]Title  :[/green] {blog_title}")
+    console.print(f"  [green]Tagline:[/green] {blog_description or '(empty)'}")
+
     # ── Step 1: Load CF API token ────────────────────────────────────────────
     # IMPORTANT: `cloudflared tunnel {list,create,delete}` requires a cert.pem
     # from browser OAuth (`cloudflared tunnel login`) and CANNOT be driven by
@@ -3163,17 +3335,40 @@ def step_blog_setup(state: dict) -> None:
         mark_complete(state, 20)
         return
 
+    # ── Step 10: Telegram the admin credentials to the owner ────────────────
+    # One-shot delivery so the owner has the login details the moment
+    # blog setup completes. The helper can also be re-run on demand.
+    console.print("  Delivering admin credentials via Telegram...")
+    rc = tmux_run_job(
+        "blog-admin-show",
+        f"cd {install_dir} && scripts/blog-admin-show.sh"
+    )
+    delivered = (rc == 0)
+    if not delivered:
+        console.print(
+            "  [yellow]Telegram delivery failed — you can retrieve or resend "
+            "the creds any time with `scripts/blog-admin-show.sh`.[/yellow]"
+        )
+
     mark_complete(state, 20)
     console.print(
         Panel(
             f"[bold green]Blog stack deployed and provisioned![/bold green]\n\n"
             f"  URL     : [cyan]https://{blog_domain}[/cyan]\n"
-            f"  Owner   : {state['data'].get('assistant_email', agent_name + '@' + domain)}\n"
+            f"  Admin   : [cyan]https://{blog_domain}/ghost[/cyan]\n"
+            f"  Owner   : {agent_name}@{domain}\n"
+            f"  Title   : {blog_title}\n"
+            f"  Tagline : {blog_description or '(empty — Ghost default)'}\n"
             f"  Ghost   : running (Docker)\n"
             f"  Tunnel  : {tunnel_id[:8]}... connected\n\n"
             f"Owner password and Admin API key have been written to\n"
-            f"[dim]~/.opendeclawed/secrets.env[/dim] on the Mini. The agent can now\n"
-            f"publish via the post-blog skill without any manual steps.",
+            f"[dim]~/.opendeclawed/secrets.env[/dim] on the Mini.\n\n"
+            + ("[green]Admin login details have been sent to your Telegram.[/green]\n"
+               if delivered else
+               "[yellow]Admin login details could NOT be sent to Telegram — run\n"
+               "[dim]scripts/blog-admin-show.sh[/dim] to retry or use [dim]--stdout[/dim].[/yellow]\n")
+            + "\nTo change the title or tagline later: edit GHOST_BLOG_TITLE /\n"
+              "GHOST_BLOG_DESCRIPTION in secrets.env and re-run [dim]scripts/ghost-setup.sh[/dim].",
             title="Blog Ready",
             border_style="green",
         )
@@ -3774,6 +3969,13 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
         #    explicit-path branch, then provide BACKUP_DEST from the seed.
         "Use which volume": lambda: "",
         "Backup destination path on Mini": lambda: state["data"].get("backup_dest") or "",
+        # ── step_blog_setup: 3-way blog title/tagline picker. Always pick
+        #    option 3 (defaults) in non-interactive mode — the seed can
+        #    pre-populate GHOST_BLOG_TITLE / GHOST_BLOG_DESCRIPTION in
+        #    external_optional if the operator wants custom values.
+        "Choose 1/2/3":            lambda: "3",
+        "Blog title":              from_secret("GHOST_BLOG_TITLE"),
+        "Blog tagline":            from_secret("GHOST_BLOG_DESCRIPTION"),
     })
 
     # Confirms — match the exact substring in the wizard's labels.

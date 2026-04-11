@@ -41,6 +41,15 @@ seed.json
 **/seed.json
 !configs/seed.example.json
 
+# ── Personal RSS feed list ──────────────────────────────────────────────
+# configs/feeds.opml is the operator's live feed list and shouldn't be
+# shipped in the public repo — it's not secret, but curating one is
+# personal. Ship configs/feeds.example.opml as a starter template;
+# start.sh / the wizard copies it to configs/feeds.opml on first run
+# if the live file is missing.
+configs/feeds.opml
+!configs/feeds.example.opml
+
 # ── macOS ───────────────────────────────────────────────────────────────
 .DS_Store
 **/.DS_Store
