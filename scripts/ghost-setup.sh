@@ -80,9 +80,11 @@ set -a; source "$ENV_FILE"; source "$SECRETS_FILE"; set +a
 
 OWNER_EMAIL="${AGENT_NAME}@${DOMAIN}"
 BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME}}"
+BLOG_DESCRIPTION="${GHOST_BLOG_DESCRIPTION:-}"
 
 log "Owner email: ${OWNER_EMAIL}"
 log "Blog title:  ${BLOG_TITLE}"
+log "Blog desc:   ${BLOG_DESCRIPTION:-(empty — Ghost default will be used)}"
 log "Ghost URL:   ${GHOST_URL}"
 
 # ── 1. Container reachable? ──────────────────────────────────────────────────
@@ -98,8 +100,67 @@ ghost_exec_node() {
     -e GHOST_OWNER_EMAIL="$OWNER_EMAIL" \
     -e GHOST_OWNER_PASSWORD="${GHOST_OWNER_PASSWORD:-}" \
     -e GHOST_BLOG_TITLE="$BLOG_TITLE" \
+    -e GHOST_BLOG_DESCRIPTION="$BLOG_DESCRIPTION" \
     -e GHOST_URL="$GHOST_URL" \
     "$CONTAINER" node -e "$(cat)"
+}
+
+# Apply site title + description via the Admin Settings API.
+#
+# PUTs /ghost/api/admin/settings/ with the `title` and `description` keys
+# using a freshly-minted JWT from the Admin API key. Idempotent — Ghost
+# accepts the same values on every call. Emits an explicit log line so
+# operators can confirm changes landed.
+#
+# Args:
+#   $1  admin API key in <id>:<hex-secret> form
+#
+# Returns 0 on HTTP 200, non-zero otherwise. Callers decide fatality.
+apply_site_settings() {
+  local key="$1"
+  if [[ -z "$key" || "$key" != *:* ]]; then
+    log "apply_site_settings: malformed key, skipping"
+    return 1
+  fi
+  # Empty description is fine — Ghost accepts it and will show its default.
+  # Empty title is NOT — we never want to blank it out on the live blog.
+  if [[ -z "$BLOG_TITLE" ]]; then
+    log "apply_site_settings: BLOG_TITLE is empty, refusing to clear title — skipping"
+    return 0
+  fi
+  KEY="$key" TITLE="$BLOG_TITLE" DESCRIPTION="$BLOG_DESCRIPTION" GHOST_URL="$GHOST_URL" \
+    python3 - <<'PY' >>"$LOG_FILE" 2>&1 || return 1
+import os, time, hmac, hashlib, base64, json, urllib.request, urllib.error
+key = os.environ["KEY"]
+kid, secret_hex = key.split(":", 1)
+secret = bytes.fromhex(secret_hex)
+def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+now = int(time.time())
+header  = b64u(json.dumps({"alg":"HS256","typ":"JWT","kid":kid},separators=(",",":")).encode())
+payload = b64u(json.dumps({"iat":now,"exp":now+300,"aud":"/admin/"},separators=(",",":")).encode())
+sig = b64u(hmac.new(secret, f"{header}.{payload}".encode(), hashlib.sha256).digest())
+token = f"{header}.{payload}.{sig}"
+body = json.dumps({"settings": [
+    {"key": "title",       "value": os.environ["TITLE"]},
+    {"key": "description", "value": os.environ["DESCRIPTION"]},
+]}).encode()
+url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/settings/"
+req = urllib.request.Request(url, data=body, method="PUT", headers={
+    "Authorization": f"Ghost {token}",
+    "Accept-Version": "v5.0",
+    "Content-Type": "application/json",
+    "User-Agent": "opendeclawed-ghost-setup/1.0",
+})
+try:
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read())
+        # Ghost echoes the full settings array back; confirm our two keys stuck.
+        out = {s["key"]: s.get("value") for s in data.get("settings", []) if s["key"] in ("title","description")}
+        print("settings PUT ok:", out)
+except urllib.error.HTTPError as e:
+    print(f"settings PUT failed: HTTP {e.code}: {e.read().decode()[:300]}")
+    raise
+PY
 }
 
 # ── 2. Probe current setup state ─────────────────────────────────────────────
@@ -145,7 +206,14 @@ except urllib.error.HTTPError as e:
 PY
   then
     log "Existing GHOST_ADMIN_API_KEY verified against ${GHOST_URL}/ghost/api/admin/site/"
-    log "Nothing to do."
+    # Re-apply site title/description on every run — supports the
+    # "edit secrets.env, re-run ghost-setup.sh" update workflow.
+    if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+      log "Site title/description applied via Admin Settings API."
+    else
+      log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
+    fi
+    log "Nothing else to do."
     exit 0
   else
     log "Existing GHOST_ADMIN_API_KEY did not verify — will recreate integration."
@@ -387,4 +455,12 @@ with urllib.request.urlopen(req, timeout=15) as r:
     print("ok site=" + data.get("site",{}).get("title",""))
 PY
 log "Post-provision verification against ${GHOST_URL} OK."
+
+# ── 9. Apply site title + description via Admin Settings API ────────────────
+if apply_site_settings "$GHOST_ADMIN_API_KEY"; then
+  log "Site title/description applied via Admin Settings API."
+else
+  log "WARN: Site settings PUT failed — see ${LOG_FILE} for details. API key and owner creds are still valid."
+fi
+
 log "Done."

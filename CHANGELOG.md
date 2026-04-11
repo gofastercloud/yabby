@@ -126,6 +126,53 @@ where `0.MINOR.PATCH` bumps indicate:
   GitHub API level with `enforce_admins: false` so the maintainer
   retains an escape hatch.
 
+### Added — blog title/tagline + admin-creds delivery (2026-04-11)
+
+- **Wizard `step_blog_setup` now collects a blog title and tagline** up
+  front with a 3-way picker: (1) type them yourself, (2) auto-generate
+  with the local Gemma 4 model, (3) use defaults. The values land in
+  `~/.opendeclawed/secrets.env` as `GHOST_BLOG_TITLE` and
+  `GHOST_BLOG_DESCRIPTION` before `ghost-setup.sh` runs. Seed files can
+  pre-populate both keys via `external_optional` for non-interactive
+  installs.
+- **Auto-generate branch** posts a JSON-strict chat-completion request to
+  `http://127.0.0.1:11435/v1/chat/completions` using whatever mlx-vlm
+  model is already running. The picker shows the result with an
+  accept / regenerate / edit-manually loop (5 regenerate rounds, 3
+  bad-JSON failures → fallback to manual entry). New helpers:
+  `_call_mlx_json()` and `generate_blog_title_tagline()` in
+  `scripts/wizard.py`.
+- **`scripts/ghost-setup.sh::apply_site_settings()`** — new shell helper
+  that PUTs the `title` and `description` keys to
+  `/ghost/api/admin/settings/` using a freshly-minted JWT from the Admin
+  API key. Called in both the idempotent early-exit path and at the
+  end of a full provisioning run, so editing
+  `GHOST_BLOG_TITLE`/`GHOST_BLOG_DESCRIPTION` in `secrets.env` and
+  re-running `ghost-setup.sh` is now the supported "update site
+  settings" workflow. Refuses to clear an existing title if
+  `GHOST_BLOG_TITLE` is empty (never blanks a live blog).
+- **`scripts/blog-admin-show.sh`** — new standalone helper that reads
+  the already-generated `GHOST_OWNER_PASSWORD` + `GHOST_URL` from
+  `secrets.env` and Telegrams the login details to `TELEGRAM_USER_ID`.
+  Supports `--stdout` (print only) and `--both` (print + Telegram)
+  modes. Invoked once automatically at the end of a successful
+  `step_blog_setup` so fresh installs see the creds arrive in their bot
+  DM without manual intervention.
+- **Non-interactive / seed support:** `SEED_FIELDS_EXTERNAL_OPTIONAL`
+  gained `GHOST_BLOG_TITLE` and `GHOST_BLOG_DESCRIPTION`.
+  `_ni_prime_answers()` gained matching lookups so seeded runs fall
+  through to picker option 3 (defaults) unless the seed specifies
+  explicit values.
+
+### Security note
+
+`blog-admin-show.sh` deliberately reuses the existing security model:
+credentials live in `~/.opendeclawed/secrets.env` (mode 0600, FileVaulted
+host), and delivery is over TLS to a Telegram bot allow-listed to a
+single numeric user id. The script never logs the password and never
+rotates it. A `--stdout` mode exists for operators who don't want the
+credentials to touch Telegram at all.
+
 ## [0.4.0] — 2026-04-11
 
 > **Note on 0.3.0:** v0.3.0 exists in this changelog but was never tagged or
