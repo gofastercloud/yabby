@@ -31,7 +31,12 @@ services:
   # ── Ghost CMS ─────────────────────────────────────────────────────────────
   # Serves the blog. No internet access — internal network only.
   ghost:
-    image: ghost:5-alpine
+    # ghost 5.130.6-alpine (built 2026-02-01, ~69 days old on pin date
+    # 2026-04-11). Pinned to digest for supply-chain reproducibility —
+    # previously used the mutable `ghost:5-alpine` tag. Ghost 5.x is
+    # effectively frozen on this tag (5.130.6 is the latest 5-alpine build
+    # upstream); bumping to 6.x is a major version jump, out of scope.
+    image: ghost@sha256:a0506f3f05f5bdc6c950c5113cdcdb1e1f96fbf15f6dc0a39fc093c25348bdb5
     restart: unless-stopped
     read_only: false   # Ghost needs write access to its content dir
     security_opt:
