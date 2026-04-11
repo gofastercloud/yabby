@@ -51,8 +51,8 @@ fail()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
-OPENCLAW_CONTAINER="opendeclawed-openclaw-gateway-1"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
+OPENCLAW_CONTAINER="yabby-openclaw-gateway-1"
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 command -v docker &>/dev/null || die "docker not on PATH"
@@ -60,7 +60,7 @@ command -v jq &>/dev/null     || die "jq not on PATH (brew install jq)"
 command -v curl &>/dev/null   || die "curl not on PATH"
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "secrets.env not found at ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "secrets.env permissions ${PERMS}, expected 600"
@@ -75,7 +75,7 @@ if ! docker inspect -f '{{.State.Running}}' "$OPENCLAW_CONTAINER" 2>/dev/null | 
   die "${OPENCLAW_CONTAINER} is not running — start the stack first (scripts/start.sh)"
 fi
 
-printf "\n${BOLD}=== OpenDeclawed — verify-schedule canary ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — verify-schedule canary ===${RESET}\n\n"
 
 # ── 1. cron list ─────────────────────────────────────────────────────────────
 # The wizard registers jobs via `node dist/index.js cron add`, and its cleanup
@@ -149,7 +149,7 @@ done
 # ── 3. Telegram canary ───────────────────────────────────────────────────────
 printf "\n"
 info "Sending Telegram canary..."
-CANARY_TEXT="OpenDeclawed verify-schedule canary at $(date -Iseconds)"
+CANARY_TEXT="yabby verify-schedule canary at $(date -Iseconds)"
 
 TG_RESPONSE="$(curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
   -d "chat_id=${TELEGRAM_CHAT_ID}" \

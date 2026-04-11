@@ -5,13 +5,13 @@
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Open a private security advisory on GitHub:
-<https://github.com/gofastercloud/opendeclawed/security/advisories/new>
+<https://github.com/gofastercloud/yabby/security/advisories/new>
 
 We aim to respond within 48 hours and ship a fix within 7 days for critical issues.
 
 ## Security Architecture
 
-OpenDeclawed is built with defence-in-depth across nine layers:
+yabby is built with defence-in-depth across nine layers:
 
 | Layer | Implementation |
 |-------|---------------|
@@ -23,7 +23,7 @@ OpenDeclawed is built with defence-in-depth across nine layers:
 | Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, ProtectAI DeBERTa pre-filter on external content |
 | Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning, bash 5+ required |
 | Credential isolation | Resend API key held by gateway only; CalDAV uses local htpasswd creds |
-| Secrets management | `~/.opendeclawed/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh`/`bootstrap.sh` hard-require. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
+| Secrets management | `~/.yabby/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh`/`bootstrap.sh` hard-require. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
 
 ## Known Threat Model
 
@@ -55,7 +55,7 @@ verification both block it.
 
 ## Exec Model: `exec.host=gateway`
 
-OpenClaw supports multiple execution backends for tool calls. OpenDeclawed
+OpenClaw supports multiple execution backends for tool calls. yabby
 uses `exec.host=gateway` — tool calls execute inside the gateway container
 itself rather than spawning a separate exec container (acpx). This was
 chosen because:
@@ -140,8 +140,8 @@ All containers resolve DNS through Blocky (172.27.0.53). Egress-networked contai
 
 `scripts/scan-images.sh` runs grype against the SHA256-pinned images in
 `docker-compose.yml` + `docker-compose.blog.yml` once a day via launchd
-(`com.opendeclawed.scan-images`, 03:30 local). Critical findings trigger a
-Telegram alert; full results in `~/Library/Logs/opendeclawed/scan-images.log`.
+(`com.yabby.scan-images`, 03:30 local). Critical findings trigger a
+Telegram alert; full results in `~/Library/Logs/yabby/scan-images.log`.
 
 Grype is installed via Homebrew (`brew "grype"` in `Brewfile` — the Homebrew
 formula pins the source tarball by SHA256) and is the only supported install
@@ -163,7 +163,7 @@ curl -s http://0.0.0.0:11434/api/version && echo "EXPOSED — fix OLLAMA_HOST" |
 docker ps --format '{{.Ports}}' | grep '0.0.0.0' && echo "EXPOSED — investigate" || echo "OK"
 
 # Verify secrets file is owner-only
-stat -f '%OLp' ~/.opendeclawed/secrets.env   # expect: 600
+stat -f '%OLp' ~/.yabby/secrets.env   # expect: 600
 
 # Verify FileVault is enabled (at-rest encryption for secrets.env)
 fdesetup status | grep -q "FileVault is On" && echo "OK" || echo "FIX — enable FileVault"
@@ -175,7 +175,7 @@ grype docker-compose.yml
 trufflehog git file://. --only-verified
 
 # Verify OpenClaw version >= v2026.2.26 (CVE-2026-32922 fix)
-docker exec opendeclawed-openclaw-gateway-1 openclaw --version
+docker exec yabby-openclaw-gateway-1 openclaw --version
 ```
 
 ## CVE History (OpenClaw)
@@ -187,6 +187,6 @@ docker exec opendeclawed-openclaw-gateway-1 openclaw --version
 | CVE-2026-32025 | High | v2026.2.0 | Auth bypass on loopback WebSocket |
 | CVE-2026-30741 | — | v2026.1.15 | Prompt injection → code execution |
 
-OpenDeclawed's architecture mitigates all of these: no internet exposure, no ClawHub skills, auth enabled, WebSocket origin validation configured.
+yabby's architecture mitigates all of these: no internet exposure, no ClawHub skills, auth enabled, WebSocket origin validation configured.
 
 Minimum safe OpenClaw version: **v2026.2.26**. Pin this in docker-compose.yml and update deliberately.

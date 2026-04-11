@@ -3,10 +3,10 @@
 #
 # Runs on the Mini after docker-compose.blog.yml has brought Ghost up. Creates
 # the owner account via the setup endpoint, logs in to mint an admin session
-# cookie, creates an "opendeclawed" custom integration, and writes the owner
-# password + Admin API key into ~/.opendeclawed/secrets.env.
+# cookie, creates an "yabby" custom integration, and writes the owner
+# password + Admin API key into ~/.yabby/secrets.env.
 #
-# All HTTP to Ghost goes through `docker exec opendeclawed-ghost-1 node ...`
+# All HTTP to Ghost goes through `docker exec yabby-ghost-1 node ...`
 # against http://127.0.0.1:2368 inside the container. That bypasses the
 # Cloudflare Tunnel entirely so this works even if the tunnel is flaky, and
 # avoids TLS for the loopback hop. X-Forwarded-Proto: https is set so
@@ -24,7 +24,7 @@
 #     returns 500 "Failed to send email" because Ghost tries to send a new-
 #     device notification with no SMTP configured.
 #   - Environment variables AGENT_NAME, DOMAIN, GHOST_URL must be loadable
-#     from ~/.opendeclawed/.env + ~/.opendeclawed/secrets.env.
+#     from ~/.yabby/.env + ~/.yabby/secrets.env.
 #
 # Exit codes:
 #   0  success (setup performed OR already set up and verified)
@@ -39,11 +39,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
-CONTAINER="${GHOST_CONTAINER:-opendeclawed-ghost-1}"
+YABBY_DIR="${YABBY_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
+CONTAINER="${GHOST_CONTAINER:-yabby-ghost-1}"
 
-CONF_DIR="${HOME}/.opendeclawed"
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${CONF_DIR}/secrets.env}"
+CONF_DIR="${HOME}/.yabby"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${CONF_DIR}/secrets.env}"
 ENV_FILE="${CONF_DIR}/.env"
 LOG_FILE="${CONF_DIR}/logs/ghost-setup.log"
 
@@ -110,15 +110,15 @@ ghost_exec_node() {
     "$CONTAINER" node -e "$(cat)"
 }
 
-# Default "Powered by OpenDeclawed" footer block. Visually unobtrusive —
+# Default "Powered by yabby" footer block. Visually unobtrusive —
 # small, centred, reduced opacity, a single anchor to the project repo.
-# Operators can override via the OPENDECLAWED_BLOG_FOOTER_HTML env var
-# (loaded from ~/.opendeclawed/secrets.env).
+# Operators can override via the YABBY_BLOG_FOOTER_HTML env var
+# (loaded from ~/.yabby/secrets.env).
 DEFAULT_POWERED_BY_FOOTER='<div style="text-align:center;font-size:0.85em;opacity:0.6;margin:2em 0 1em;">
-  Powered by <a href="https://github.com/gofastercloud/opendeclawed" rel="noopener">OpenDeclawed</a> — your AI agent, off the grid.
+  Powered by <a href="https://github.com/gofastercloud/yabby" rel="noopener">yabby</a> — your AI agent, off the grid.
 </div>'
 
-# Apply a "Powered by OpenDeclawed" block to Ghost's global footer code
+# Apply a "Powered by yabby" block to Ghost's global footer code
 # injection slot (Settings → Code injection → Site footer, which maps to
 # the `codeinjection_foot` setting key).
 #
@@ -140,7 +140,7 @@ apply_powered_by_footer() {
     return 1
   fi
 
-  local footer_html="${OPENDECLAWED_BLOG_FOOTER_HTML:-$DEFAULT_POWERED_BY_FOOTER}"
+  local footer_html="${YABBY_BLOG_FOOTER_HTML:-$DEFAULT_POWERED_BY_FOOTER}"
 
   GHOST_FOOTER_HTML="$footer_html" ghost_exec_node >>"$LOG_FILE" 2>&1 <<'NODE' || return 1
 const http = require("http");
@@ -230,7 +230,7 @@ NODE
 # wrapper is safer and unambiguous. Repacking is done in-process with
 # Python's stdlib zipfile — no new runtime deps.
 #
-# Operator override: set OPENDECLAWED_BLOG_THEME=casper (or one of the
+# Operator override: set YABBY_BLOG_THEME=casper (or one of the
 # other supported themes — see BLOG_THEME_CATALOGUE below) in
 # secrets.env. Unknown values fall back to casper.
 #
@@ -357,7 +357,7 @@ NODE
 
 # Install + activate a SHA256-pinned upstream Ghost theme.
 #
-# Args: none (reads OPENDECLAWED_BLOG_THEME from env, defaults to casper).
+# Args: none (reads YABBY_BLOG_THEME from env, defaults to casper).
 # Returns 0 on success OR on clean no-op (theme already active, or
 # GHOST_SKIP_THEME=1). Non-zero on hard failure (hash mismatch, upload
 # rejected, etc.).
@@ -371,7 +371,7 @@ apply_blog_theme() {
     return 1
   fi
 
-  local requested="${OPENDECLAWED_BLOG_THEME:-casper}"
+  local requested="${YABBY_BLOG_THEME:-casper}"
   local entry=""
   local IFS_SAVE="$IFS"
   IFS=$'\n'
@@ -408,7 +408,7 @@ apply_blog_theme() {
 
   log "apply_blog_theme: requested=${theme_name} v${theme_version}"
 
-  local cache_dir="${HOME}/.opendeclawed/themes"
+  local cache_dir="${HOME}/.yabby/themes"
   mkdir -p "$cache_dir"
   # Pinned filename is under our control; upstream GitHub archive name
   # is case-sensitive (Casper-5.10.1.zip) but we store under our own.
@@ -468,7 +468,7 @@ apply_blog_theme() {
   # Copy repacked zip into the Ghost container, upload+activate via Node
   # using the session cookie. Ghost themes upload endpoint accepts a
   # multipart form with a single 'file' field.
-  if ! docker cp "$repack_zip" "${CONTAINER}:/tmp/opendeclawed-theme.zip" >/dev/null 2>&1; then
+  if ! docker cp "$repack_zip" "${CONTAINER}:/tmp/yabby-theme.zip" >/dev/null 2>&1; then
     log "apply_blog_theme: docker cp failed"
     return 1
   fi
@@ -501,7 +501,7 @@ function jreq(path, method, body, headers) {
 
 function uploadZip(path, cookie, zipPath) {
   return new Promise((resolve, reject) => {
-    const boundary = "----OpenDeclawedBoundary" + Math.random().toString(36).slice(2);
+    const boundary = "----yabbyBoundary" + Math.random().toString(36).slice(2);
     const head = Buffer.from(
       `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="file"; filename="theme.zip"\r\n` +
@@ -573,7 +573,7 @@ function uploadZip(path, cookie, zipPath) {
   const up = await uploadZip(
     "/ghost/api/admin/themes/upload/",
     cookie,
-    "/tmp/opendeclawed-theme.zip",
+    "/tmp/yabby-theme.zip",
   );
   if (up.status !== 200 && up.status !== 201) {
     console.log("theme: upload failed:", up.status, up.body.slice(0, 500));
@@ -604,7 +604,7 @@ function uploadZip(path, cookie, zipPath) {
 NODE
 
   # Clean the in-container zip
-  docker exec "$CONTAINER" rm -f /tmp/opendeclawed-theme.zip 2>/dev/null || true
+  docker exec "$CONTAINER" rm -f /tmp/yabby-theme.zip 2>/dev/null || true
 }
 
 # Generate a fresh welcome post body via the local mlx-vlm server.
@@ -814,7 +814,7 @@ url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/site/"
 req = urllib.request.Request(url, headers={
     "Authorization": f"Ghost {token}",
     "Accept-Version": "v5.0",
-    "User-Agent": "opendeclawed-ghost-setup/1.0",
+    "User-Agent": "yabby-ghost-setup/1.0",
 })
 try:
     with urllib.request.urlopen(req, timeout=10) as r:
@@ -864,7 +864,7 @@ fi
 # ── 4. Generate / recover owner password ─────────────────────────────────────
 if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
   if [[ "$SETUP_DONE" == "1" ]]; then
-    die 4 "Ghost is already set up but GHOST_OWNER_PASSWORD is not in secrets.env. Cannot recover the owner session without the password. Options: (a) reset the Ghost DB (docker volume rm opendeclawed_ghost-data), or (b) manually paste GHOST_OWNER_PASSWORD='<pw>' into ${SECRETS_FILE} and re-run."
+    die 4 "Ghost is already set up but GHOST_OWNER_PASSWORD is not in secrets.env. Cannot recover the owner session without the password. Options: (a) reset the Ghost DB (docker volume rm yabby_ghost-data), or (b) manually paste GHOST_OWNER_PASSWORD='<pw>' into ${SECRETS_FILE} and re-run."
   fi
   GHOST_OWNER_PASSWORD="$(openssl rand -base64 24 | tr -d '\n=/+' | cut -c1-28)Aa1!"
   export GHOST_OWNER_PASSWORD
@@ -952,7 +952,7 @@ function req(path, method, body, headers) {
   }
   const cookie = sc.map(c => c.split(";")[0]).join("; ");
 
-  // 2) Look for an existing "opendeclawed" integration (idempotency)
+  // 2) Look for an existing "yabby" integration (idempotency)
   const list = await req("/ghost/api/admin/integrations/?include=api_keys", "GET", null, {Cookie: cookie});
   if (list.status !== 200) {
     console.log(JSON.stringify({stage: "list", status: list.status, body: list.body.slice(0, 300)}));
@@ -960,7 +960,7 @@ function req(path, method, body, headers) {
   }
   let integrations = [];
   try { integrations = JSON.parse(list.body).integrations || []; } catch (e) {}
-  let existing = integrations.find(i => i.slug === "opendeclawed" || i.name === "opendeclawed");
+  let existing = integrations.find(i => i.slug === "yabby" || i.name === "yabby");
 
   let integration;
   if (existing) {
@@ -968,8 +968,8 @@ function req(path, method, body, headers) {
   } else {
     const create = await req("/ghost/api/admin/integrations/?include=api_keys", "POST", {
       integrations: [{
-        name: "opendeclawed",
-        description: "OpenDeclawed agent — headless blog publishing",
+        name: "yabby",
+        description: "yabby agent — headless blog publishing",
         type: "custom",
       }],
     }, {Cookie: cookie});
@@ -1085,7 +1085,7 @@ url = os.environ["GHOST_URL"].rstrip("/") + "/ghost/api/admin/site/"
 req = urllib.request.Request(url, headers={
     "Authorization": f"Ghost {token}",
     "Accept-Version": "v5.0",
-    "User-Agent": "opendeclawed-ghost-setup/1.0",
+    "User-Agent": "yabby-ghost-setup/1.0",
 })
 with urllib.request.urlopen(req, timeout=15) as r:
     data = json.loads(r.read())

@@ -46,12 +46,12 @@ fail() { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; }
 die()  { printf "${RED}[ABORT]${RESET} %s\n" "$*" >&2; exit 2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 MODEL=""
 PORT="11435"
 LABEL=""
-TASKS_FILE="${OPENDECLAWED_DIR}/tests/skill-bench-tasks.json"
+TASKS_FILE="${YABBY_DIR}/tests/skill-bench-tasks.json"
 OUT_FILE=""
 START_SERVER=false
 STOP_SERVER=false
@@ -75,7 +75,7 @@ done
 
 [[ -n "$LABEL" ]] || LABEL="$(printf '%s' "$MODEL" | sed 's|.*/||;s|[:.]|-|g')"
 TS="$(date +%Y%m%d-%H%M%S)"
-RESULTS_DIR="${OPENDECLAWED_DIR}/tests/skill-bench"
+RESULTS_DIR="${YABBY_DIR}/tests/skill-bench"
 mkdir -p "$RESULTS_DIR"
 [[ -n "$OUT_FILE" ]] || OUT_FILE="${RESULTS_DIR}/mlx-results-${LABEL}-${TS}.json"
 

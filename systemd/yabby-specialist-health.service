@@ -1,0 +1,13 @@
+[Unit]
+Description=yabby Specialist — Health Check
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/yabby
+ExecStart=/bin/bash /home/pi/yabby/scripts/health-check-specialist.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=yabby-specialist-health

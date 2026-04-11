@@ -3,9 +3,9 @@
 #
 # Creates a synthetic feed cache with realistic infosec articles,
 # runs wiki-compile.sh, then verifies the output files are valid.
-# Cleans up after itself (uses a temp wiki dir, not ~/.opendeclawed/wiki/).
+# Cleans up after itself (uses a temp wiki dir, not ~/.yabby/wiki/).
 #
-# Prerequisites: Ollama running with gemma4:26b or opendeclawed model.
+# Prerequisites: Ollama running with gemma4:26b or yabby model.
 #
 # Usage:
 #   bash scripts/test-wiki.sh
@@ -23,11 +23,11 @@ info()    { printf "  ${BLUE}[INFO]${RESET} %s\n" "$*"; }
 section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
 KEEP_OUTPUT="${KEEP_OUTPUT:-0}"
 
-# Temp directories — isolated from real ~/.opendeclawed
+# Temp directories — isolated from real ~/.yabby
 TEST_DIR="$(mktemp -d /tmp/wiki-test.XXXXXX)"
 TEST_WIKI_DIR="${TEST_DIR}/wiki"
 TEST_FEED_DIR="${TEST_DIR}/feed-cache"
@@ -140,7 +140,7 @@ pass "Synthetic feed cache created (7 articles)"
 
 # ── Patch wiki-compile.sh to use test dirs ────────────────────────────────────
 # We override the environment variables that wiki-compile.sh reads so it
-# writes to our temp dir instead of ~/.opendeclawed/
+# writes to our temp dir instead of ~/.yabby/
 section "Running wiki-compile.sh"
 
 info "This will call Ollama with a real 26B model — expect 30-120s..."
@@ -186,7 +186,7 @@ if [[ -f "${TEST_WIKI_DIR}/INDEX.md" ]]; then
   pass "INDEX.md created"
 
   # Verify INDEX.md has required structure
-  if grep -q "^# OpenDeclawed Security Wiki" "${TEST_WIKI_DIR}/INDEX.md"; then
+  if grep -q "^# yabby Security Wiki" "${TEST_WIKI_DIR}/INDEX.md"; then
     pass "INDEX.md has correct header"
   else
     fail "INDEX.md missing expected header"

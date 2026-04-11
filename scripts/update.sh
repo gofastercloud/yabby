@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/update.sh — Update OpenDeclawed in-place.
+# scripts/update.sh — Update yabby in-place.
 #
 # 1. Pulls latest git (fast-forward only — never rebases or force-pushes)
 # 2. Re-pins all Docker image digests in docker-compose.yml
@@ -65,30 +65,30 @@ check_upstream_mlx_prs() {
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Allow override from a persistent config file (written by the setup wizard).
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 
 # Read a single key=value pair from the config file. Never source the file.
 # Sourcing would allow arbitrary code execution if the agent were manipulated
-# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+# into writing shell code into ~/.yabby/config (Threat 2 in threat model).
 config_get() {
   [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
   grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
     | cut -d= -f2- | tr -d "\"'"
 }
 
-# OPENDECLAWED_DIR may be overridden by config; fall back to script-relative.
-_dir_override="$(config_get OPENDECLAWED_DIR)"
-[[ -n "$_dir_override" ]] && OPENDECLAWED_DIR="$_dir_override"
-OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
+# YABBY_DIR may be overridden by config; fall back to script-relative.
+_dir_override="$(config_get YABBY_DIR)"
+[[ -n "$_dir_override" ]] && YABBY_DIR="$_dir_override"
+YABBY_DIR="${YABBY_DIR:-$(dirname "$SCRIPT_DIR")}"
 
-printf "\n${BOLD}=== OpenDeclawed — Update ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — Update ===${RESET}\n\n"
 
 # ── 1. Git pull ────────────────────────────────────────────────────────────────
 info "Pulling latest from git..."
-cd "$OPENDECLAWED_DIR"
+cd "$YABBY_DIR"
 
 git fetch origin
 
@@ -108,7 +108,7 @@ fi
 # ── 2. Re-pin Docker image digests ───────────────────────────────────────────
 info "Re-pinning Docker image digests..."
 
-COMPOSE_FILE="${OPENDECLAWED_DIR}/docker-compose.yml"
+COMPOSE_FILE="${YABBY_DIR}/docker-compose.yml"
 CHANGED=0
 
 docker info &>/dev/null || die "Docker not running — start OrbStack first"
@@ -165,7 +165,7 @@ fi
 
 # ── 3. Rolling restart ────────────────────────────────────────────────────────
 info "Applying update — rolling docker compose up -d..."
-cd "$OPENDECLAWED_DIR"
+cd "$YABBY_DIR"
 docker compose up -d
 ok "docker compose up -d complete"
 
@@ -206,7 +206,7 @@ if command -v uv &>/dev/null; then
   # Kickstart the supervised mlx-vlm launchd service so the new binary is
   # picked up. If the user hasn't installed launchd agents yet (fresh
   # install / dev box), the service won't exist — warn rather than fail.
-  MLX_LABEL="com.opendeclawed.mlx-vlm"
+  MLX_LABEL="com.yabby.mlx-vlm"
   MLX_TARGET="gui/$(id -u)/${MLX_LABEL}"
   if launchctl print "$MLX_TARGET" &>/dev/null; then
     info "Kickstarting ${MLX_LABEL}..."

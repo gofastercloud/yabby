@@ -1,4 +1,4 @@
-"""OpenDeclawed Prompt Shield — FastAPI entrypoint.
+"""yabby Prompt Shield — FastAPI entrypoint.
 
 Transparent OpenAI-compatible proxy in front of mlx-vlm. Every incoming
 /v1/chat/completions request is classified for prompt injection via
@@ -100,7 +100,7 @@ async def lifespan(_app: FastAPI):
             await _http_client.aclose()
 
 
-app = FastAPI(title="opendeclawed-prompt-shield", lifespan=lifespan)
+app = FastAPI(title="yabby-prompt-shield", lifespan=lifespan)
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────

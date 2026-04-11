@@ -4,7 +4,7 @@
 # gateway via agent-exec.sh, so it works whether the LLM behind the
 # gateway is Ollama, mlx-lm.server, LM Studio's CLI, or anything else
 # OpenAI-compatible. The model swap is done by patching the deployed
-# ~/.opendeclawed/openclaw.json (snapshotting + restoring on exit) and
+# ~/.yabby/openclaw.json (snapshotting + restoring on exit) and
 # bouncing the gateway container.
 #
 # Usage:
@@ -45,15 +45,15 @@ fail() { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; }
 die()  { printf "${RED}[ABORT]${RESET} %s\n" "$*" >&2; exit 2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
-CONFIG_DIR="${HOME}/.opendeclawed"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
+CONFIG_DIR="${HOME}/.yabby"
 LIVE_OPENCLAW_JSON="${CONFIG_DIR}/openclaw.json"
-GATEWAY_CONTAINER="${OPENCLAW_CONTAINER:-opendeclawed-openclaw-gateway-1}"
+GATEWAY_CONTAINER="${OPENCLAW_CONTAINER:-yabby-openclaw-gateway-1}"
 
 MODEL=""
 NUM_CTX=""
 LABEL=""
-TASKS_FILE="${OPENDECLAWED_DIR}/tests/skill-bench-tasks.json"
+TASKS_FILE="${YABBY_DIR}/tests/skill-bench-tasks.json"
 OUT_FILE=""
 KEEP=false
 
@@ -80,7 +80,7 @@ if [[ -z "$LABEL" ]]; then
   LABEL="$(printf '%s' "$MODEL" | tr '/:.' '---')"
 fi
 TS="$(date +%Y%m%d-%H%M%S)"
-RESULTS_DIR="${OPENDECLAWED_DIR}/tests/skill-bench"
+RESULTS_DIR="${YABBY_DIR}/tests/skill-bench"
 mkdir -p "$RESULTS_DIR"
 [[ -n "$OUT_FILE" ]] || OUT_FILE="${RESULTS_DIR}/results-${LABEL}-${TS}.json"
 
@@ -108,7 +108,7 @@ trap restore_openclaw EXIT INT TERM
 # ── Helper: bounce the gateway container ────────────────────────────────────
 bounce_gateway() {
   info "Restarting gateway container..."
-  ( cd "$OPENDECLAWED_DIR" \
+  ( cd "$YABBY_DIR" \
     && docker compose -f docker-compose.yml up -d --force-recreate openclaw-gateway >/dev/null 2>&1 )
   # Wait for /healthz to come back
   for i in $(seq 1 60); do

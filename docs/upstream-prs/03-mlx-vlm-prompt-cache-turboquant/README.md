@@ -65,10 +65,10 @@ when `offset` is unavailable.
 
 Applied inline by `apply-mlx-patches.sh::patch_mlx_vlm_prompt_cache`
 using the same find/replace pattern as the other patches in that
-script. The marker line `LOCAL PATCH (OpenDeclawed, 2026-04-11):
+script. The marker line `LOCAL PATCH (yabby, 2026-04-11):
 TurboQuant` makes it idempotent.
 
-## Measured impact on the OpenDeclawed stack
+## Measured impact on the yabby stack
 
 Two back-to-back agent turns via `docker exec ... agent` on the live
 stack (M4 Pro 24 GB, Gemma 4 26B-A4B, ~26k-token system prompt):

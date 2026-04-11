@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/stop.sh — Graceful shutdown of the OpenDeclawed stack.
+# scripts/stop.sh — Graceful shutdown of the yabby stack.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -12,14 +12,14 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
-printf "\n${BOLD}=== OpenDeclawed — Stopping Stack ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — Stopping Stack ===${RESET}\n\n"
 
 # ── 1. Docker Compose down ────────────────────────────────────────────────────
 info "Stopping Docker sidecar stack..."
 if docker info &>/dev/null; then
   cd "$PROJECT_DIR"
   # Mirror start.sh: include the blog compose file if it was wired up.
-  SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+  SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
   COMPOSE_ARGS=(-f docker-compose.yml)
   if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
      && [[ -f "${PROJECT_DIR}/docker-compose.blog.yml" ]]; then
@@ -60,4 +60,4 @@ else
   warn "tailscale not on PATH — skipping"
 fi
 
-printf "\n${GREEN}${BOLD}OpenDeclawed stopped.${RESET}\n\n"
+printf "\n${GREEN}${BOLD}yabby stopped.${RESET}\n\n"

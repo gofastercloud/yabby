@@ -60,13 +60,13 @@ def test_yq_extracts_images_from_compose_files() -> None:
     #
     # Exception: images BUILT locally from source in this repo cannot be
     # pre-pinned to a registry digest in git because the digest doesn't
-    # exist until the image is built (and for opendeclawed/* that happens
+    # exist until the image is built (and for yabby/* that happens
     # at deploy time via scripts/install-launchd.sh, which overwrites the
     # image: line with a fresh digest). The supply-chain rule — "every
     # image from an external registry is SHA256-pinned" — still applies
     # in full force; the allowance here is narrow and explicit.
     assert len(lines) >= 5, f"expected >=5 images, got {lines}"
-    external = [ln for ln in lines if not ln.startswith("opendeclawed/")]
+    external = [ln for ln in lines if not ln.startswith("yabby/")]
     pinned = [ln for ln in external if "@sha256:" in ln]
     assert pinned == external, (
         f"unexpected unpinned external refs in main compose: {external}"

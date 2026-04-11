@@ -44,7 +44,7 @@ This writes Raspberry Pi OS Lite, injects `firstrun.sh` (generated from `scripts
 `firstrun.sh` runs automatically on first boot:
 - Sets hostname, locale, timezone
 - Installs dependencies: Docker CE, git, uv, tailscale, python3
-- Clones opendeclawed
+- Clones yabby
 - Starts Tailscale and joins the tailnet (Tailscale auth key baked in at provision time)
 - Pulls the Ollama sidecar image and the base model
 - Triggers `wizard.py --specialist`
@@ -56,7 +56,7 @@ uv run python3 scripts/wizard.py --specialist
 ```
 
 The wizard:
-- Reads config from `~/.opendeclawed/config` (written by `firstrun.sh` from provision-time values)
+- Reads config from `~/.yabby/config` (written by `firstrun.sh` from provision-time values)
 - Starts `docker-compose.specialist.yml`
 - Creates the composite `specialist` Ollama model: `ollama create specialist -f configs/Modelfile.specialist`
 - Installs and enables the systemd timers
@@ -107,7 +107,7 @@ See `openclaw/SOUL.specialist.md` for the agent-level escalation protocol.
 
 ## Authentication
 
-All inter-node API calls use `OPENCLAW_GATEWAY_AUTH` (a shared secret, stored in macOS Keychain on the primary and in `~/.opendeclawed/config` on the Pi). The Tailscale ACL restricts which tailnet devices can reach port 18789 — only devices tagged `tag:opendeclawed-node` can connect.
+All inter-node API calls use `OPENCLAW_GATEWAY_AUTH` (a shared secret, stored in macOS Keychain on the primary and in `~/.yabby/config` on the Pi). The Tailscale ACL restricts which tailnet devices can reach port 18789 — only devices tagged `tag:yabby-node` can connect.
 
 For new nodes: add the tag in the Tailscale admin console and add the node to the ACL policy before registration.
 
@@ -117,18 +117,18 @@ Specialist nodes are monitored by systemd timers (not launchd — these are Linu
 
 | Unit | Schedule | Purpose |
 |------|----------|---------|
-| `opendeclawed-specialist-health.timer` | Every 5 minutes | Health check (local Ollama, containers, Tailscale, primary reachability, disk) |
-| `opendeclawed-specialist-update.timer` | Sunday 03:00 | Pull latest git + images, update model, restart stack |
+| `yabby-specialist-health.timer` | Every 5 minutes | Health check (local Ollama, containers, Tailscale, primary reachability, disk) |
+| `yabby-specialist-update.timer` | Sunday 03:00 | Pull latest git + images, update model, restart stack |
 
 Enable on first boot:
 ```bash
-sudo systemctl enable --now opendeclawed-specialist-health.timer
-sudo systemctl enable --now opendeclawed-specialist-update.timer
+sudo systemctl enable --now yabby-specialist-health.timer
+sudo systemctl enable --now yabby-specialist-update.timer
 ```
 
 Check recent health logs:
 ```bash
-journalctl -u opendeclawed-specialist-health.service -n 50
+journalctl -u yabby-specialist-health.service -n 50
 ```
 
 ## Manual Operations
@@ -155,19 +155,19 @@ Add to your Tailscale ACL policy (`tailscale.com/admin/acls`):
 ```json
 {
   "tagOwners": {
-    "tag:opendeclawed-node": ["autogroup:owner"]
+    "tag:yabby-node": ["autogroup:owner"]
   },
   "acls": [
     {
       "action": "accept",
-      "src": ["tag:opendeclawed-node"],
-      "dst": ["tag:opendeclawed-node:18789"]
+      "src": ["tag:yabby-node"],
+      "dst": ["tag:yabby-node:18789"]
     }
   ]
 }
 ```
 
-Tag each specialist device: Settings → Machine → Tags → `tag:opendeclawed-node`.
+Tag each specialist device: Settings → Machine → Tags → `tag:yabby-node`.
 
 ## Open Questions
 

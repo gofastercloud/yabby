@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/reset.sh — Reset OpenDeclawed state for iterative testing.
+# scripts/reset.sh — Reset yabby state for iterative testing.
 #
 # Does NOT factory-reset the Mac or uninstall Ollama/OrbStack/Homebrew.
 # Scoped to undo what the wizard and start.sh do, so you can re-run the
@@ -25,7 +25,7 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 MODE="${1:---soft}"
 
@@ -33,7 +33,7 @@ MODE="${1:---soft}"
 teardown_docker() {
   if docker info &>/dev/null 2>&1; then
     info "Stopping Docker stack..."
-    cd "$OPENDECLAWED_DIR"
+    cd "$YABBY_DIR"
     docker compose down 2>/dev/null || true
     docker compose -f docker-compose.blog.yml down 2>/dev/null || true
     docker compose -f docker-compose.specialist.yml down 2>/dev/null || true
@@ -49,7 +49,7 @@ if [[ "$MODE" == "--docker-only" ]]; then
 fi
 
 # ── Soft reset: wizard state only ────────────────────────────────────────────
-STATE_FILE="${HOME}/.opendeclawed/wizard-state.json"
+STATE_FILE="${HOME}/.yabby/wizard-state.json"
 if [[ -f "$STATE_FILE" ]]; then
   rm "$STATE_FILE"
   ok "Wizard state cleared (${STATE_FILE})"
@@ -68,10 +68,10 @@ fi
 
 printf "\n${RED}${BOLD}HARD RESET${RESET}\n"
 printf "This will:\n"
-printf "  • Remove ~/.opendeclawed/config and wiki state\n"
-printf "  • Delete ~/.opendeclawed/secrets.env\n"
+printf "  • Remove ~/.yabby/config and wiki state\n"
+printf "  • Delete ~/.yabby/secrets.env\n"
 printf "  • Stop and remove all Docker containers + volumes\n"
-printf "  • Unload all opendeclawed launchd agents\n"
+printf "  • Unload all yabby launchd agents\n"
 printf "\n${YELLOW}Ollama models, Homebrew packages, and OrbStack are NOT touched.${RESET}\n"
 printf "\nType 'yes' to continue: "
 read -r CONFIRM
@@ -83,16 +83,16 @@ teardown_docker
 info "Unloading launchd agents..."
 AGENTS_DIR="${HOME}/Library/LaunchAgents"
 for label in \
-  com.opendeclawed.start \
-  com.opendeclawed.health \
-  com.opendeclawed.backup \
-  com.opendeclawed.tailscale \
-  com.opendeclawed.update \
-  com.opendeclawed.advisory-check \
-  com.opendeclawed.news-digest \
-  com.opendeclawed.blog-post \
-  com.opendeclawed.wiki-compile \
-  com.opendeclawed.heartbeat; do
+  com.yabby.start \
+  com.yabby.health \
+  com.yabby.backup \
+  com.yabby.tailscale \
+  com.yabby.update \
+  com.yabby.advisory-check \
+  com.yabby.news-digest \
+  com.yabby.blog-post \
+  com.yabby.wiki-compile \
+  com.yabby.heartbeat; do
   plist="${AGENTS_DIR}/${label}.plist"
   if [[ -f "$plist" ]]; then
     launchctl unload "$plist" 2>/dev/null || true
@@ -103,7 +103,7 @@ done
 ok "launchd agents removed"
 
 # Remove secrets file
-SECRETS_FILE="${HOME}/.opendeclawed/secrets.env"
+SECRETS_FILE="${HOME}/.yabby/secrets.env"
 if [[ -f "$SECRETS_FILE" ]]; then
   info "Removing secrets file..."
   # Best-effort overwrite before unlink — doesn't defeat SSD wear-levelling but
@@ -114,17 +114,17 @@ if [[ -f "$SECRETS_FILE" ]]; then
 fi
 
 # Remove config and state
-info "Removing ~/.opendeclawed/..."
-rm -f "${HOME}/.opendeclawed/config"
-rm -f "${HOME}/.opendeclawed/wizard-state.json"
-rm -f "${HOME}/.opendeclawed/wiki-processed-articles.txt"
+info "Removing ~/.yabby/..."
+rm -f "${HOME}/.yabby/config"
+rm -f "${HOME}/.yabby/wizard-state.json"
+rm -f "${HOME}/.yabby/wiki-processed-articles.txt"
 ok "Config and wizard state removed"
 
-# Note: we do NOT remove ~/.opendeclawed/wiki/ — that's the knowledge base.
+# Note: we do NOT remove ~/.yabby/wiki/ — that's the knowledge base.
 # Use --wipe-wiki to also remove that.
 if [[ "${2:-}" == "--wipe-wiki" ]]; then
   warn "Wiping wiki knowledge base..."
-  rm -rf "${HOME}/.opendeclawed/wiki/"
+  rm -rf "${HOME}/.yabby/wiki/"
   ok "Wiki wiped"
 fi
 

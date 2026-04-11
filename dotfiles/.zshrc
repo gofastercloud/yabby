@@ -1,5 +1,5 @@
 ################################################################
-# OpenDeclawed server zshrc — headless Mac Mini, SSH-first
+# yabby server zshrc — headless Mac Mini, SSH-first
 # Based on user dotfiles, adapted for server (no oh-my-posh,
 # no bun, no NVM; uses starship + mise instead).
 ################################################################
@@ -207,16 +207,16 @@ alias dce='docker compose exec'
 
 
 ############################
-# OpenDeclawed aliases
+# yabby aliases
 ############################
-# Override OPENDECLAWED_DIR in ~/.zshrc.local if installed elsewhere.
-export OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$HOME/opendeclawed}"
+# Override YABBY_DIR in ~/.zshrc.local if installed elsewhere.
+export YABBY_DIR="${YABBY_DIR:-$HOME/yabby}"
 
-alias od-start='bash "$OPENDECLAWED_DIR/scripts/start.sh"'
-alias od-stop='bash "$OPENDECLAWED_DIR/scripts/stop.sh"'
-alias od-health='bash "$OPENDECLAWED_DIR/scripts/health-check.sh"'
-alias od-logs='docker compose --project-directory "$OPENDECLAWED_DIR" logs -f'
-alias od-backup='bash "$OPENDECLAWED_DIR/scripts/backup.sh"'
+alias od-start='bash "$YABBY_DIR/scripts/start.sh"'
+alias od-stop='bash "$YABBY_DIR/scripts/stop.sh"'
+alias od-health='bash "$YABBY_DIR/scripts/health-check.sh"'
+alias od-logs='docker compose --project-directory "$YABBY_DIR" logs -f'
+alias od-backup='bash "$YABBY_DIR/scripts/backup.sh"'
 
 
 ############################
@@ -246,18 +246,18 @@ fi
 
 
 ############################
-# Secrets & OpenDeclawed env
+# Secrets & yabby env
 ############################
 # ~/.secrets: API keys and credentials (not tracked in git)
 if [ -f "$HOME/.secrets" ]; then
   source "$HOME/.secrets"
 fi
 
-# ~/.opendeclawed/.env: OpenDeclawed runtime env (convenience — also
+# ~/.yabby/.env: yabby runtime env (convenience — also
 # injected into Docker via env_file in docker-compose.yml)
-if [ -f "$HOME/.opendeclawed/.env" ]; then
+if [ -f "$HOME/.yabby/.env" ]; then
   set -a
-  source "$HOME/.opendeclawed/.env"
+  source "$HOME/.yabby/.env"
   set +a
 fi
 

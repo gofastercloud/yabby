@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/start.sh — Idempotent startup for the OpenDeclawed stack.
+# scripts/start.sh — Idempotent startup for the yabby stack.
 # Starts OrbStack, Ollama, and all Docker sidecar containers.
 # Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
@@ -25,14 +25,14 @@ die()     { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 # Resolve project dir from the script's own location — no hardcoded paths.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Allow override from a persistent config file (written by the setup wizard).
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 
 # Read a single key=value pair from the config file. Never source the file.
 # Sourcing would allow arbitrary code execution if the agent were manipulated
-# into writing shell code into ~/.opendeclawed/config (Threat 2 in threat model).
+# into writing shell code into ~/.yabby/config (Threat 2 in threat model).
 #
 # Returns the empty string (and exit 0) when the file or key is missing —
 # under bash 5.3 + set -o pipefail a "no match" grep propagates non-zero
@@ -45,16 +45,16 @@ config_get() {
   printf '%s' "${line#*=}" | tr -d "\"'"
 }
 
-# OPENDECLAWED_DIR may be overridden by config; fall back to script-relative.
+# YABBY_DIR may be overridden by config; fall back to script-relative.
 # bash 5.3 tightened `set -e` behaviour around `&&` chains where the left side
 # fails — use a plain `if` so an empty override doesn't kill the script.
-_dir_override="$(config_get OPENDECLAWED_DIR)"
+_dir_override="$(config_get YABBY_DIR)"
 if [[ -n "$_dir_override" ]]; then
-  OPENDECLAWED_DIR="$_dir_override"
+  YABBY_DIR="$_dir_override"
 fi
-OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
+YABBY_DIR="${YABBY_DIR:-$(dirname "$SCRIPT_DIR")}"
 
-printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — Starting Stack ===${RESET}\n\n"
 
 # ── Early secrets + env load ──────────────────────────────────────────────────
 # The workspace-seeding + envsubst pass below depends on OWNER_EMAIL /
@@ -69,10 +69,10 @@ printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
 # name) up front. The hard permission check + OrbStack liveness check in
 # section 2 below still fire — this is purely earlier availability of the
 # values, not a replacement of the later checks.
-if [[ -f "${HOME}/.opendeclawed/.env" ]]; then
-  set -a; source "${HOME}/.opendeclawed/.env"; set +a
+if [[ -f "${HOME}/.yabby/.env" ]]; then
+  set -a; source "${HOME}/.yabby/.env"; set +a
 fi
-_EARLY_SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+_EARLY_SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$_EARLY_SECRETS_FILE" ]]; then
   _EARLY_PERMS="$(stat -f '%OLp' "$_EARLY_SECRETS_FILE" 2>/dev/null || stat -c '%a' "$_EARLY_SECRETS_FILE" 2>/dev/null)"
   if [[ "$_EARLY_PERMS" == "600" ]]; then
@@ -83,7 +83,7 @@ fi
 
 # ── Concurrency lock ──────────────────────────────────────────────────────────
 # start.sh can legitimately be invoked from multiple paths simultaneously:
-#   - the `com.opendeclawed.start` launchd plist (RunAtLoad=true)
+#   - the `com.yabby.start` launchd plist (RunAtLoad=true)
 #   - the wizard's step_start_stack via tmux_run_job
 #   - a manual invocation by the operator
 # Without a lock the parallel runs race on `docker compose down/up`, and
@@ -91,8 +91,8 @@ fi
 # use". Pattern copied from scripts/resend-inbound-poll.sh:58 (H2 concurrency
 # guard), but with a wait loop instead of immediate exit because the wizard
 # expects start.sh to return only after the stack is actually up.
-mkdir -p "${HOME}/.opendeclawed"
-LOCK_DIR="${HOME}/.opendeclawed/start.sh.lock.d"
+mkdir -p "${HOME}/.yabby"
+LOCK_DIR="${HOME}/.yabby/start.sh.lock.d"
 MAX_WAIT=300  # 5 minutes
 WAITED=0
 while ! mkdir "$LOCK_DIR" 2>/dev/null; do
@@ -118,7 +118,7 @@ trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 if (( WAITED > 0 )); then
   info "Lock acquired after ${WAITED}s wait — verifying stack state..."
   if curl -sf -m 5 http://127.0.0.1:11435/v1/models >/dev/null 2>&1 \
-     && docker ps --format '{{.Names}}' | grep -q 'opendeclawed-openclaw-gateway-1'; then
+     && docker ps --format '{{.Names}}' | grep -q 'yabby-openclaw-gateway-1'; then
     ok "Stack already running (brought up by the other start.sh) — exiting cleanly"
     exit 0
   fi
@@ -126,7 +126,7 @@ if (( WAITED > 0 )); then
 fi
 
 # Ensure wiki directory exists (created on first start, populated by wiki-compile.sh)
-mkdir -p "${HOME}/.opendeclawed/wiki"/{threats,vulnerabilities,actors,concepts,context}
+mkdir -p "${HOME}/.yabby/wiki"/{threats,vulnerabilities,actors,concepts,context}
 
 # ── Seed workspace skills (idempotent) ────────────────────────────────────────
 # OpenClaw looks for skills in <workspace>/skills/ (highest precedence per
@@ -134,12 +134,12 @@ mkdir -p "${HOME}/.opendeclawed/wiki"/{threats,vulnerabilities,actors,concepts,c
 # into the workspace on every start so updates pulled via `git pull` flow to
 # the workspace without a wizard re-run. The workspace is bind-mounted into
 # the gateway container at /home/node/.openclaw/workspace.
-WORKSPACE_DIR="${HOME}/.opendeclawed/workspace"
+WORKSPACE_DIR="${HOME}/.yabby/workspace"
 mkdir -p "$WORKSPACE_DIR/skills"
-if [[ -d "${OPENDECLAWED_DIR}/openclaw/skills" ]]; then
+if [[ -d "${YABBY_DIR}/openclaw/skills" ]]; then
   # rsync would be ideal but isn't guaranteed on every Mac — use cp -R with
   # per-file overwrite. Skills are small so the extra work is negligible.
-  for skill_dir in "${OPENDECLAWED_DIR}/openclaw/skills"/*/; do
+  for skill_dir in "${YABBY_DIR}/openclaw/skills"/*/; do
     [[ -d "$skill_dir" ]] || continue
     skill_name="$(basename "$skill_dir")"
     mkdir -p "$WORKSPACE_DIR/skills/$skill_name"
@@ -150,8 +150,8 @@ fi
 # from the repo on every start so `git pull` updates flow through. SOUL.md
 # contains ${OPENCLAW_AGENT_NAME} placeholders, so envsubst it explicitly —
 # any other ${...} tokens are left alone (envsubst with an explicit allowlist).
-if [[ -d "${OPENDECLAWED_DIR}/openclaw/workspace" ]]; then
-  for ws_file in "${OPENDECLAWED_DIR}/openclaw/workspace"/*.md; do
+if [[ -d "${YABBY_DIR}/openclaw/workspace" ]]; then
+  for ws_file in "${YABBY_DIR}/openclaw/workspace"/*.md; do
     [[ -f "$ws_file" ]] || continue
     base="$(basename "$ws_file")"
     envsubst '${OPENCLAW_AGENT_NAME} ${OWNER_EMAIL} ${ASSISTANT_EMAIL} ${DOMAIN}' \
@@ -165,13 +165,13 @@ fi
 # allowlisted to a small set of vars so literal ${foo} tokens elsewhere
 # survive untouched.
 while IFS= read -r -d '' src; do
-  rel="${src#${OPENDECLAWED_DIR}/openclaw/skills/}"
+  rel="${src#${YABBY_DIR}/openclaw/skills/}"
   dst="$WORKSPACE_DIR/skills/$rel"
   mkdir -p "$(dirname "$dst")"
   envsubst '${OWNER_EMAIL} ${ASSISTANT_EMAIL} ${DOMAIN} ${AGENT_NAME}' \
     < "$src" > "$dst"
   chmod +x "$dst"
-done < <(find "${OPENDECLAWED_DIR}/openclaw/skills" -type f -name '*.sh' -print0 2>/dev/null)
+done < <(find "${YABBY_DIR}/openclaw/skills" -type f -name '*.sh' -print0 2>/dev/null)
 
 # ── 1. OrbStack ───────────────────────────────────────────────────────────────
 info "Checking OrbStack..."
@@ -187,10 +187,10 @@ fi
 docker info &>/dev/null || die "OrbStack failed to start — Docker socket not available"
 ok "OrbStack running"
 
-# ── 2. Load secrets from ~/.opendeclawed/secrets.env ──────────────────────────
+# ── 2. Load secrets from ~/.yabby/secrets.env ──────────────────────────
 # Secrets are stored in a 0600 file, owned by the user. FileVault provides
 # at-rest encryption (verified by install.sh). The wizard populates this file.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 info "Loading secrets from ${SECRETS_FILE}..."
 
 if [[ ! -f "$SECRETS_FILE" ]]; then
@@ -213,7 +213,7 @@ set +a
 # LIFE_FIREWALL_ENV is deliberately gone: Stalwart has been replaced by Radicale
 # and Resend, neither of which needs a smarthost relay env file.
 export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Declawed}"
-export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.opendeclawed/.env}"
+export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.yabby/.env}"
 
 # Specialist tokens are now plain env vars in secrets.env (SPECIALIST_*_TOKEN).
 # The wizard appends them at register-specialist time; `set -a; source` above
@@ -234,7 +234,7 @@ MLX_HOST="${MLX_HOST:-127.0.0.1}"
 MLX_PORT="${MLX_PORT:-11435}"
 MLX_KV_BITS="${MLX_KV_BITS:-3}"
 MLX_KV_SCHEME="${MLX_KV_SCHEME:-turboquant}"
-MLX_LOG="${HOME}/Library/Logs/opendeclawed/mlx-vlm.log"
+MLX_LOG="${HOME}/Library/Logs/yabby/mlx-vlm.log"
 mkdir -p "$(dirname "$MLX_LOG")"
 
 info "Checking mlx-vlm.server..."
@@ -245,17 +245,17 @@ fi
 if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
   ok "mlx-vlm.server already running"
 else
-  # Prefer the launchd-managed service (com.opendeclawed.mlx-vlm), installed
+  # Prefer the launchd-managed service (com.yabby.mlx-vlm), installed
   # by scripts/install-launchd.sh. That gives us KeepAlive crash recovery and
   # a daily kickstart at 04:00. Fall back to a direct nohup launch only if
   # the user hasn't run install-launchd.sh yet (e.g. first wizard run before
   # the launchd agents are installed).
-  if launchctl list 2>/dev/null | grep -q com.opendeclawed.mlx-vlm; then
+  if launchctl list 2>/dev/null | grep -q com.yabby.mlx-vlm; then
     info "mlx-vlm.server not running — kickstarting launchd service..."
-    launchctl kickstart "gui/$(id -u)/com.opendeclawed.mlx-vlm" 2>/dev/null \
+    launchctl kickstart "gui/$(id -u)/com.yabby.mlx-vlm" 2>/dev/null \
       || warn "launchctl kickstart failed — check ${MLX_LOG}"
   else
-    warn "com.opendeclawed.mlx-vlm launchd service not installed yet."
+    warn "com.yabby.mlx-vlm launchd service not installed yet."
     warn "Falling back to one-shot nohup launch — run scripts/install-launchd.sh to supervise."
     # --prefill-step-size was removed after M3 (807ebf5) was shown to OOM
     # Metal on 20k+ prompts on this hardware. Default (512) is the safe
@@ -303,10 +303,10 @@ fi
 # ── 6. Grype scan (non-blocking background) ───────────────────────────────────
 if command -v grype &>/dev/null; then
   info "Running Grype vulnerability scan in background..."
-  LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+  LOG_DIR="${HOME}/Library/Logs/yabby"
   mkdir -p "$LOG_DIR"
   (
-    cd "$OPENDECLAWED_DIR"
+    cd "$YABBY_DIR"
     grep -E '^\s+image:' docker-compose.yml \
       | awk '{print $2}' \
       | while read -r img; do
@@ -321,21 +321,21 @@ else
 fi
 
 # ── 7. Docker Compose up ──────────────────────────────────────────────────────
-# openclaw-gateway has a nested-mount situation: ~/.opendeclawed is mounted
-# read-only at /home/node/.opendeclawed, and the openclaw-data named volume is
-# mounted on top at /home/node/.opendeclawed/state. Docker cannot create the
+# openclaw-gateway has a nested-mount situation: ~/.yabby is mounted
+# read-only at /home/node/.yabby, and the openclaw-data named volume is
+# mounted on top at /home/node/.yabby/state. Docker cannot create the
 # state/ directory inside the read-only parent at runtime, so it must already
 # exist on the host before `docker compose up`. Pre-create it here.
-mkdir -p "${HOME}/.opendeclawed/state"
+mkdir -p "${HOME}/.yabby/state"
 
 info "Starting Docker sidecar stack..."
-cd "$OPENDECLAWED_DIR"
+cd "$YABBY_DIR"
 
 # Conditionally include the blog compose file. Detect deployment by the
 # presence of GHOST_URL in secrets.env (set by the wizard's blog step).
 COMPOSE_ARGS=(-f docker-compose.yml)
 if [[ -f "$SECRETS_FILE" ]] && grep -q '^GHOST_URL=' "$SECRETS_FILE" \
-   && [[ -f "${OPENDECLAWED_DIR}/docker-compose.blog.yml" ]]; then
+   && [[ -f "${YABBY_DIR}/docker-compose.blog.yml" ]]; then
   COMPOSE_ARGS+=(-f docker-compose.blog.yml)
   info "Blog stack enabled (GHOST_URL set) — including docker-compose.blog.yml"
 fi
@@ -397,7 +397,7 @@ print(bad)
 done
 
 # ── 9. Tailscale serve for Dozzle ─────────────────────────────────────────────
-# Conditional on TAILSCALE_EXIT_NODE=true (set in ~/.opendeclawed/config or Keychain).
+# Conditional on TAILSCALE_EXIT_NODE=true (set in ~/.yabby/config or Keychain).
 TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-$(config_get TAILSCALE_EXIT_NODE)}"
 TAILSCALE_EXIT_NODE="${TAILSCALE_EXIT_NODE:-false}"
 if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]] && command -v tailscale &>/dev/null; then
@@ -432,16 +432,16 @@ printf "  Radicale CalDAV http://127.0.0.1:5232\n"
 # ── 11. Persistent tmux monitoring session ────────────────────────────────────
 # Services run under launchd/Docker (proper crash recovery). The tmux session
 # provides a named dashboard you can attach to from any SSH session:
-#   ssh claw-ts -t 'tmux attach -t opendeclawed'
+#   ssh claw-ts -t 'tmux attach -t yabby'
 if command -v tmux &>/dev/null; then
-  SESSION="opendeclawed"
+  SESSION="yabby"
   if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     # logs window — live container log stream
     tmux new-session -d -s "$SESSION" -n "logs" \
-      "cd ${OPENDECLAWED_DIR} && docker compose logs -f; exec bash"
+      "cd ${YABBY_DIR} && docker compose logs -f; exec bash"
     # health window — watch health check every 60s
     tmux new-window -t "${SESSION}:" -n "health" \
-      "watch -n 60 bash ${OPENDECLAWED_DIR}/scripts/health-check.sh 2>&1; exec bash"
+      "watch -n 60 bash ${YABBY_DIR}/scripts/health-check.sh 2>&1; exec bash"
     # shell window — interactive shell, selected by default
     tmux new-window -t "${SESSION}:" -n "shell"
     tmux select-window -t "${SESSION}:shell"
@@ -459,4 +459,4 @@ else
   warn "tmux not found — skipping monitoring session (brew install tmux)"
 fi
 
-printf "\n${GREEN}${BOLD}OpenDeclawed started successfully.${RESET}\n\n"
+printf "\n${GREEN}${BOLD}yabby started successfully.${RESET}\n\n"

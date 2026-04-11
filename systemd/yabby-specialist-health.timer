@@ -1,0 +1,11 @@
+[Unit]
+Description=yabby Specialist — Health Check Timer (every 5 minutes)
+Requires=yabby-specialist-health.service
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=yabby-specialist-health.service
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,4 @@
-"""Pytest fixtures shared by the OpenDeclawed unit test suite.
+"""Pytest fixtures shared by the yabby unit test suite.
 
 The wizard ships as a runnable script (`scripts/wizard.py`), not an
 installable package. We add `scripts/` to `sys.path` once here so tests

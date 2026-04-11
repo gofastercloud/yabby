@@ -1,19 +1,19 @@
 # Thanks
 
-OpenDeclawed is ~300 lines of wizard code, ~2000 lines of bash, a
+yabby is ~300 lines of wizard code, ~2000 lines of bash, a
 handful of Docker Compose files, and a lot of careful configuration.
 Everything else — the parts that do the actual work — was written by
 other people, for free, and given away under licences that let us
 glue it together into something useful.
 
 This file is where we say thank you, link to their projects, and
-encourage anyone using OpenDeclawed to do the same.
+encourage anyone using yabby to do the same.
 
 ---
 
 ## The runtime stack
 
-These are the services that run on your Mac when OpenDeclawed is up.
+These are the services that run on your Mac when yabby is up.
 Every one of them is doing heavy lifting that we don't have to.
 
 ### Inference
@@ -52,7 +52,7 @@ the local patches.
 
 ## Libraries under the wizard
 
-The Python bits of OpenDeclawed (`scripts/wizard.py`,
+The Python bits of yabby (`scripts/wizard.py`,
 `scripts/news-digest.sh` embedded Python, various shell-embedded
 python3 blocks) lean on:
 
@@ -97,7 +97,7 @@ could have the thing. Both deserve thanks, but the solo-maintainer
 case is worth calling out:
 
 - **[@Blaizzy](https://github.com/Blaizzy)** — mlx-vlm. The project
-  whose existence keeps OpenDeclawed viable on 24 GB Apple Silicon.
+  whose existence keeps yabby viable on 24 GB Apple Silicon.
   His PR [#995](https://github.com/Blaizzy/mlx-vlm/pull/995) is the
   reason our warm agent turns are ~24× faster than our cold ones.
 - **[@0xERR0R](https://github.com/0xERR0R)** — Blocky. Calm,
@@ -118,22 +118,22 @@ case is worth calling out:
 
 ## License notes on copyleft services
 
-OpenDeclawed's own code is MIT-licensed. We deploy several services
+yabby's own code is MIT-licensed. We deploy several services
 under stronger licences (AGPL-3.0 for SearXNG and TruffleHog, GPL-3.0
 for Radicale, GPL-2.0/GPL-3.0 for some CLI tools like `bash`, `git`,
 `gnupg`). This is legal and compatible for one reason:
 
-**OpenDeclawed does not modify, link to, or redistribute the source of
+**yabby does not modify, link to, or redistribute the source of
 these projects.** We ship configuration files, install scripts, and a
 wizard that pulls pre-built upstream container images and binaries.
 Each service runs as an independent network process in its own
-container, talking to OpenDeclawed over HTTP / DNS / the filesystem.
+container, talking to yabby over HTTP / DNS / the filesystem.
 
 Under both the GPL's "mere aggregation" exception and AGPL's scope
 (which applies to *modified* network services), this is aggregation,
 not derivation. If you modify SearXNG, Radicale, or TruffleHog
 yourself, *their* licences apply to your modifications — not to the
-MIT-licensed OpenDeclawed glue code that happens to deploy them.
+MIT-licensed yabby glue code that happens to deploy them.
 
 This is the same model [Yunohost](https://yunohost.org/),
 [Sandstorm](https://sandstorm.io/), and
@@ -148,15 +148,15 @@ pre-built images or customized forks of the services, check with one.
 This project depends on specific AI models and agent frameworks
 maintained by large commercial research labs. Those vendors don't
 need our thanks — they are doing fine, their marketing departments
-have budgets, and the reason OpenDeclawed exists at all is to route
+have budgets, and the reason yabby exists at all is to route
 around them. If you're reading this to figure out whose inference
 weights we load, the wizard prints them. That's enough.
 
 That said: **legal and operational transparency is not optional**.
 The default model (Gemma 4 from Google) ships with its own Terms of
 Use and a Prohibited Use Policy that you, the operator running
-OpenDeclawed on your own hardware, must accept. The agent runtime
-(OpenClaw) has its own license. OpenDeclawed does not redistribute
+yabby on your own hardware, must accept. The agent runtime
+(OpenClaw) has its own license. yabby does not redistribute
 either of these — we configure them, and you load them at runtime
 from upstream registries.
 
@@ -172,5 +172,5 @@ maintainers we actually want to celebrate.
 
 ## Did we miss you?
 
-If you maintain an OpenDeclawed dependency that isn't credited here,
+If you maintain an yabby dependency that isn't credited here,
 open an issue or PR. Attribution is a living file.

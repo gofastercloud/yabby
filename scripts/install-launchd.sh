@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/install-launchd.sh — Generate and install launchd agents for OpenDeclawed.
+# scripts/install-launchd.sh — Generate and install launchd agents for yabby.
 #
 # Generates personalised plist files from templates, using the actual paths of
 # this installation. Installs them to ~/Library/LaunchAgents/ and loads them.
@@ -16,15 +16,15 @@ warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 LAUNCH_AGENTS_DIR="${HOME}/Library/LaunchAgents"
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 
 # Detect the shell PATH that includes Homebrew (needed for launchd which has minimal PATH)
 BREW_PREFIX="$(brew --prefix 2>/dev/null || echo '/opt/homebrew')"
 LAUNCHD_PATH="${HOME}/.local/bin:${BREW_PREFIX}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-printf "\n${BOLD}=== OpenDeclawed — launchd Agent Installer ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — launchd Agent Installer ===${RESET}\n\n"
 
 mkdir -p "$LAUNCH_AGENTS_DIR"
 mkdir -p "$LOG_DIR"
@@ -80,7 +80,7 @@ write_plist() {
   die "Failed to load ${label} after 2 attempts. Check 'launchctl print-disabled ${domain}' and 'launchctl error 5' for the underlying issue."
 }
 
-# ── 0. com.opendeclawed.mlx-vlm ──────────────────────────────────────────────
+# ── 0. com.yabby.mlx-vlm ──────────────────────────────────────────────
 # Run mlx_vlm.server as a supervised launchd service. KeepAlive=true so crashes
 # are restarted automatically. Started before everything else because start.sh
 # now just checks that mlx-vlm is up (rather than launching it itself).
@@ -94,12 +94,12 @@ write_plist() {
 # HF_HOME is pinned explicitly so the model cache lives where the user expects
 # it (and so the launchd PATH search doesn't end up using /var/root/.cache).
 MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
-write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.mlx-vlm</string>
+    <string>com.yabby.mlx-vlm</string>
 
     <key>ProgramArguments</key>
     <array>
@@ -171,23 +171,23 @@ write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"
 </dict>
 </plist>"
 
-# ── 0b. com.opendeclawed.mlx-vlm-restart ─────────────────────────────────────
+# ── 0b. com.yabby.mlx-vlm-restart ─────────────────────────────────────
 # Daily kickstart of the mlx-vlm service at 04:00 to mitigate any cumulative
 # memory drift / Metal heap fragmentation. Cheap insurance — a full reload
 # takes ~8 s and we have no active agents at 04:00 local. Points at the user
 # domain via gui/\$UID/... — launchctl's manage-target syntax.
-write_plist "com.opendeclawed.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.mlx-vlm-restart</string>
+    <string>com.yabby.mlx-vlm-restart</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
         <string>-c</string>
-        <string>echo \"[mlx-vlm-restart] kickstarting at \$(date)\" &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.opendeclawed.mlx-vlm\"</string>
+        <string>echo \"[mlx-vlm-restart] kickstarting at \$(date)\" &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.yabby.mlx-vlm\"</string>
     </array>
 
     <key>RunAtLoad</key>
@@ -219,20 +219,20 @@ write_plist "com.opendeclawed.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\
 </dict>
 </plist>"
 
-# ── 1. com.opendeclawed.start ─────────────────────────────────────────────────
+# ── 1. com.yabby.start ─────────────────────────────────────────────────
 # Runs start.sh at login. KeepAlive=false: start.sh exits after launching the
 # Docker stack, so launchd should not restart it.
-write_plist "com.opendeclawed.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.start</string>
+    <string>com.yabby.start</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/start.sh</string>
+        <string>${YABBY_DIR}/scripts/start.sh</string>
     </array>
 
     <!-- Run at login -->
@@ -253,7 +253,7 @@ write_plist "com.opendeclawed.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
     </dict>
 
     <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
+    <string>${YABBY_DIR}</string>
 
     <key>StandardOutPath</key>
     <string>${LOG_DIR}/start.log</string>
@@ -263,19 +263,19 @@ write_plist "com.opendeclawed.start" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>"
 
-# ── 2. com.opendeclawed.health ────────────────────────────────────────────────
+# ── 2. com.yabby.health ────────────────────────────────────────────────
 # 5-minute health monitoring. Sends Slack/Telegram alerts on failure.
-write_plist "com.opendeclawed.health" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.health" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.health</string>
+    <string>com.yabby.health</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/health-check.sh</string>
+        <string>${YABBY_DIR}/scripts/health-check.sh</string>
     </array>
 
     <!-- Run every 5 minutes -->
@@ -291,7 +291,7 @@ write_plist "com.opendeclawed.health" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
     </dict>
 
     <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
+    <string>${YABBY_DIR}</string>
 
     <key>StandardOutPath</key>
     <string>${LOG_DIR}/health.log</string>
@@ -301,19 +301,19 @@ write_plist "com.opendeclawed.health" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 </dict>
 </plist>"
 
-# ── 3. com.opendeclawed.backup ────────────────────────────────────────────────
+# ── 3. com.yabby.backup ────────────────────────────────────────────────
 # Hourly restic backup at :00 of every hour.
-write_plist "com.opendeclawed.backup" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.backup" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.backup</string>
+    <string>com.yabby.backup</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/backup.sh</string>
+        <string>${YABBY_DIR}/scripts/backup.sh</string>
     </array>
 
     <!-- Every hour on the hour -->
@@ -332,7 +332,7 @@ write_plist "com.opendeclawed.backup" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
     </dict>
 
     <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
+    <string>${YABBY_DIR}</string>
 
     <key>StandardOutPath</key>
     <string>${LOG_DIR}/backup.log</string>
@@ -342,10 +342,10 @@ write_plist "com.opendeclawed.backup" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 </dict>
 </plist>"
 
-# ── 4. com.opendeclawed.tailscale ─────────────────────────────────────────────
+# ── 4. com.yabby.tailscale ─────────────────────────────────────────────
 # Ensures Tailscale is up at login. --advertise-exit-node is conditional.
 # Check config to decide whether to add the flag.
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 TAILSCALE_EXIT_NODE="false"
 if [[ -f "$CONFIG_FILE" ]]; then
   # Read TAILSCALE_EXIT_NODE explicitly — never source the config file
@@ -368,12 +368,12 @@ else
   info "Tailscale will NOT advertise as exit node (set TAILSCALE_EXIT_NODE=true to change)"
 fi
 
-write_plist "com.opendeclawed.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.tailscale</string>
+    <string>com.yabby.tailscale</string>
 
     <key>ProgramArguments</key>
     <array>
@@ -406,22 +406,22 @@ write_plist "com.opendeclawed.tailscale" "<?xml version=\"1.0\" encoding=\"UTF-8
 </dict>
 </plist>"
 
-# ── 5. com.opendeclawed.resend-inbound ────────────────────────────────────────
+# ── 5. com.yabby.resend-inbound ────────────────────────────────────────
 # Every 60 seconds: poll Resend for newly received emails and drop them into
-# the maildir at ~/.opendeclawed/inbox/new. OpenClaw reads from there.
+# the maildir at ~/.yabby/inbox/new. OpenClaw reads from there.
 # Resend's rate limit is 5 req/sec/team — a single poll uses 1 list call + N
 # retrievals, so 1/min sits well under that even with bursty inbound.
-write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.resend-inbound" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.resend-inbound</string>
+    <string>com.yabby.resend-inbound</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/resend-inbound-poll.sh</string>
+        <string>${YABBY_DIR}/scripts/resend-inbound-poll.sh</string>
     </array>
 
     <key>StartInterval</key>
@@ -436,7 +436,7 @@ write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"
     </dict>
 
     <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
+    <string>${YABBY_DIR}</string>
 
     <key>StandardOutPath</key>
     <string>${LOG_DIR}/resend-inbound-poll.log</string>
@@ -446,19 +446,19 @@ write_plist "com.opendeclawed.resend-inbound" "<?xml version=\"1.0\" encoding=\"
 </dict>
 </plist>"
 
-# ── 5. com.opendeclawed.update ────────────────────────────────────────────────
+# ── 5. com.yabby.update ────────────────────────────────────────────────
 # Weekly update: Sunday 03:00. Pulls latest git, re-pins images, rolling restart.
-write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.update</string>
+    <string>com.yabby.update</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/update.sh</string>
+        <string>${YABBY_DIR}/scripts/update.sh</string>
     </array>
 
     <!-- Weekly: Sunday at 03:00 -->
@@ -481,7 +481,7 @@ write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
     </dict>
 
     <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
+    <string>${YABBY_DIR}</string>
 
     <key>StandardOutPath</key>
     <string>${LOG_DIR}/update.log</string>
@@ -498,7 +498,7 @@ write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 # --light-context`, registered by scripts/wizard.py::step_register_cron_jobs.
 # The agent invokes scripts/check-advisories.sh and scripts/scan-images.sh
 # via its `exec` tool — host scripts/ is bind-mounted read-only at
-# /opt/opendeclawed-scripts (docker-compose.yml). Both scripts still Telegram
+# /opt/yabby-scripts (docker-compose.yml). Both scripts still Telegram
 # directly for their own domain alerts (per-advisory, per-delta); the cron
 # announce channel relays a one-line run summary for operator observability.
 # See CLAUDE.md § Scheduled work for the "openclaw cron is the default"
@@ -521,17 +521,17 @@ write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 # entry lives in scripts/wizard.py::CRON_JOBS as "Daily news roundup"
 # and invokes the existing scripts/post-daily-blog.sh via the agent's
 # exec tool. The script is bind-mounted into the gateway container at
-# /opt/opendeclawed-scripts (see docker-compose.yml).
+# /opt/yabby-scripts (see docker-compose.yml).
 
-# ── 11. com.opendeclawed.vdirsyncer-sync ─────────────────────────────────────
+# ── 11. com.yabby.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
 # Config: ~/.config/vdirsyncer/config (materialised by wizard).
-write_plist "com.opendeclawed.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+write_plist "com.yabby.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.vdirsyncer-sync</string>
+    <string>com.yabby.vdirsyncer-sync</string>
 
     <key>ProgramArguments</key>
     <array>
@@ -562,31 +562,31 @@ write_plist "com.opendeclawed.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 printf "\n${BOLD}=== Installed Agents ===${RESET}\n"
-printf "  com.opendeclawed.mlx-vlm          — mlx_vlm.server supervised (KeepAlive, TurboQuant)\n"
-printf "  com.opendeclawed.mlx-vlm-restart  — daily kickstart of mlx-vlm at 04:00\n"
-printf "  com.opendeclawed.start            — runs start.sh at login\n"
-printf "  com.opendeclawed.health           — health check every 5 minutes\n"
-printf "  com.opendeclawed.backup           — restic backup every hour\n"
-printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
-printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
-printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
-printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
+printf "  com.yabby.mlx-vlm          — mlx_vlm.server supervised (KeepAlive, TurboQuant)\n"
+printf "  com.yabby.mlx-vlm-restart  — daily kickstart of mlx-vlm at 04:00\n"
+printf "  com.yabby.start            — runs start.sh at login\n"
+printf "  com.yabby.health           — health check every 5 minutes\n"
+printf "  com.yabby.backup           — restic backup every hour\n"
+printf "  com.yabby.tailscale        — tailscale up at login\n"
+printf "  com.yabby.resend-inbound   — Resend inbound poll every 60 seconds\n"
+printf "  com.yabby.update           — weekly update (Sun 03:00)\n"
+printf "  com.yabby.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n"
 printf "${BOLD}Scheduled jobs now running via native OpenClaw cron:${RESET}\n"
 printf "  news-digest, daily-news-roundup, calendar-summary,\n"
 printf "  email-prioritize, rss-summarize, wiki-compile,\n"
 printf "  advisory-check, container-vuln-scan — all registered via\n"
 printf "  the wizard's step_register_cron_jobs step and visible via:\n"
-printf "      docker exec opendeclawed-openclaw-gateway-1 node dist/index.js cron list\n"
+printf "      docker exec yabby-openclaw-gateway-1 node dist/index.js cron list\n"
 printf "\n"
 printf "${BOLD}Optional: system-level VRAM cap${RESET}\n"
-printf "  launchd/com.opendeclawed.iogpu-cap.plist.template — raise\n"
+printf "  launchd/com.yabby.iogpu-cap.plist.template — raise\n"
 printf "  iogpu.wired_limit_mb to 20 GB. NOT installed automatically\n"
 printf "  (system-level, requires sudo). See plist header for install steps.\n"
 printf "\n${BOLD}Logs:${RESET} %s\n" "$LOG_DIR"
 printf "\n${BOLD}To check status:${RESET}\n"
-printf "  launchctl list | grep opendeclawed\n"
+printf "  launchctl list | grep yabby\n"
 printf "\n${BOLD}To unload all agents:${RESET}\n"
-printf "  for plist in %s/com.opendeclawed.*.plist; do launchctl unload \"\$plist\"; done\n" \
+printf "  for plist in %s/com.yabby.*.plist; do launchctl unload \"\$plist\"; done\n" \
   "$LAUNCH_AGENTS_DIR"
 printf "\n${GREEN}${BOLD}launchd agents installed and loaded.${RESET}\n\n"

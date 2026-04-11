@@ -12,8 +12,8 @@ warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 prompt(){ printf "${BOLD}%s${RESET} " "$*"; }
 
-# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Secrets from ~/.yabby/secrets.env ──────────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
@@ -21,13 +21,13 @@ set -a; source "$SECRETS_FILE"; set +a
 
 [[ -n "${RESTIC_PASSWORD:-}" ]] || die "RESTIC_PASSWORD not set in ${SECRETS_FILE}"
 
-DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/opendeclawed"
+DEFAULT_BACKUP_DEST="/Volumes/EXTNVMESSD1/backups/yabby"
 RESTIC_REPOSITORY="${BACKUP_DEST:-$DEFAULT_BACKUP_DEST}"
 export RESTIC_REPOSITORY
 
 [[ -d "$RESTIC_REPOSITORY" ]] || die "Repository not found at ${RESTIC_REPOSITORY}"
 
-printf "\n${BOLD}=== OpenDeclawed Restore Helper ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby Restore Helper ===${RESET}\n\n"
 
 # ── 1. List snapshots ─────────────────────────────────────────────────────────
 info "Available snapshots:"
@@ -51,7 +51,7 @@ read -r CHOICE
 case "$CHOICE" in
   1)
     # Safe default: restore to a temp directory for review
-    RESTORE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/opendeclawed-restore-XXXXXX")"
+    RESTORE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yabby-restore-XXXXXX")"
     info "Restoring snapshot ${SNAPSHOT_ID} to ${RESTORE_DIR}..."
     restic restore "$SNAPSHOT_ID" --target "$RESTORE_DIR"
     ok "Restored to: ${RESTORE_DIR}"
@@ -66,12 +66,12 @@ case "$CHOICE" in
     printf "\n${BOLD}Examples:${RESET}\n"
     printf "  /Users/YOU/.openclaw/openclaw.json   — restore just the agent config\n"
     printf "  /Users/YOU/.openclaw/                — restore entire openclaw dir\n"
-    printf "  /Users/YOU/.opendeclawed/radicale/   — restore Radicale CalDAV data\n"
+    printf "  /Users/YOU/.yabby/radicale/   — restore Radicale CalDAV data\n"
     printf "  docker-volumes/openclaw-data.tar.gz  — restore the openclaw-data volume archive\n\n"
     prompt "Path to restore (as it appears in the snapshot):"
     read -r RESTORE_PATH
 
-    RESTORE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/opendeclawed-restore-XXXXXX")"
+    RESTORE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yabby-restore-XXXXXX")"
     info "Restoring '${RESTORE_PATH}' from snapshot ${SNAPSHOT_ID} to ${RESTORE_DIR}..."
     restic restore "$SNAPSHOT_ID" --target "$RESTORE_DIR" --include "$RESTORE_PATH"
     ok "Restored to: ${RESTORE_DIR}"

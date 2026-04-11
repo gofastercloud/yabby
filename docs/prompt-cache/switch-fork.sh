@@ -16,7 +16,7 @@
 #   - Passing --rollback reinstalls upstream 0.4.4 and removes the gateway
 #     override
 #
-# This script deliberately refuses to run unless OPENDECLAWED_ALLOW_UNVERIFIED_FORK=1
+# This script deliberately refuses to run unless YABBY_ALLOW_UNVERIFIED_FORK=1
 # is set in the environment, because the fork fails our 14-day supply-chain
 # age gate as of 2026-04-10.
 
@@ -24,7 +24,7 @@ set -euo pipefail
 
 FORK_REPO="https://github.com/eloe/mlx-vlm.git"
 FORK_COMMIT="eacb55854b18d4eba98a297a6e883ea2365d4998"  # feature/combined-bastion HEAD as of 2026-04-08
-CONFIG_DIR="${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}"
+CONFIG_DIR="${YABBY_CONFIG_DIR:-$HOME/.yabby}"
 PATCHES_DIR="${CONFIG_DIR}/patches"
 COMPOSE_OVERRIDE="${CONFIG_DIR}/docker-compose.override.yml"
 
@@ -34,8 +34,8 @@ ok()   { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
 warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
-if [[ "${OPENDECLAWED_ALLOW_UNVERIFIED_FORK:-}" != "1" ]]; then
-  die "eloe/mlx-vlm fails the 14-day supply-chain age gate. Read docs/prompt-cache/TODO.md, review the fork diff, then re-run with OPENDECLAWED_ALLOW_UNVERIFIED_FORK=1"
+if [[ "${YABBY_ALLOW_UNVERIFIED_FORK:-}" != "1" ]]; then
+  die "eloe/mlx-vlm fails the 14-day supply-chain age gate. Read docs/prompt-cache/TODO.md, review the fork diff, then re-run with YABBY_ALLOW_UNVERIFIED_FORK=1"
 fi
 
 # 1. Install the fork into a SCRATCH tool dir first. Do NOT clobber the live
@@ -61,7 +61,7 @@ uv tool install --reinstall "git+${FORK_REPO}@${FORK_COMMIT}" || die "live fork 
 #    fork already fixes those bugs. DO NOT edit apply-mlx-patches.sh until we
 #    have confirmed whether the fork subsumes both patches.
 info "Re-running apply-mlx-patches.sh (expect warnings on fork install)..."
-"${OPENDECLAWED_DIR:-$(dirname "$0")/../..}/scripts/apply-mlx-patches.sh" || warn "apply-mlx-patches.sh had non-zero exit — audit whether the fork already has these fixes"
+"${YABBY_DIR:-$(dirname "$0")/../..}/scripts/apply-mlx-patches.sh" || warn "apply-mlx-patches.sh had non-zero exit — audit whether the fork already has these fixes"
 
 # 4. Patch the OpenClaw gateway bundle via a bind mount
 mkdir -p "$PATCHES_DIR"
@@ -88,8 +88,8 @@ fi
 
 # 6. Restart services
 info "Restarting mlx-vlm and openclaw-gateway..."
-launchctl kickstart -k "gui/$UID/com.opendeclawed.mlx-vlm" || warn "mlx-vlm kickstart failed (not installed?)"
-docker compose -f "${OPENDECLAWED_DIR:-$(dirname "$0")/../..}/docker-compose.yml" -f "$COMPOSE_OVERRIDE" \
+launchctl kickstart -k "gui/$UID/com.yabby.mlx-vlm" || warn "mlx-vlm kickstart failed (not installed?)"
+docker compose -f "${YABBY_DIR:-$(dirname "$0")/../..}/docker-compose.yml" -f "$COMPOSE_OVERRIDE" \
   up -d --no-deps openclaw-gateway || die "gateway restart failed"
 
 ok "fork + gateway patch applied"

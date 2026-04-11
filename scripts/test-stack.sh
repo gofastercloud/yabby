@@ -20,7 +20,7 @@ warn()    { printf "  ${YELLOW}!${RESET} %s\n" "$*"; }
 section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 TEARDOWN=false
 NO_START=false
 
@@ -34,7 +34,7 @@ done
 teardown_on_exit() {
   if [[ "$TEARDOWN" == "true" ]]; then
     printf "\n${YELLOW}Tearing down stack...${RESET}\n"
-    cd "$OPENDECLAWED_DIR"
+    cd "$YABBY_DIR"
     docker compose down 2>/dev/null || true
     printf "${GREEN}Stack down.${RESET}\n"
   fi
@@ -53,8 +53,8 @@ if ! docker info &>/dev/null 2>&1; then
 fi
 pass "Docker / OrbStack running"
 
-if [[ ! -f "${OPENDECLAWED_DIR}/docker-compose.yml" ]]; then
-  printf "${RED}docker-compose.yml not found at ${OPENDECLAWED_DIR}${RESET}\n"
+if [[ ! -f "${YABBY_DIR}/docker-compose.yml" ]]; then
+  printf "${RED}docker-compose.yml not found at ${YABBY_DIR}${RESET}\n"
   exit 1
 fi
 pass "docker-compose.yml found"
@@ -71,14 +71,14 @@ done
 if [[ ${#MISSING_VARS[@]} -gt 0 ]]; then
   warn "Missing env vars: ${MISSING_VARS[*]}"
   warn "Secrets-dependent containers may not start — that's expected in test mode"
-  warn "Run the wizard first to populate ~/.opendeclawed/secrets.env, then source it:"
-  warn "  set -a; source ~/.opendeclawed/secrets.env; set +a"
+  warn "Run the wizard first to populate ~/.yabby/secrets.env, then source it:"
+  warn "  set -a; source ~/.yabby/secrets.env; set +a"
 fi
 
 # ── Start stack ───────────────────────────────────────────────────────────────
 section "Stack Startup"
 
-cd "$OPENDECLAWED_DIR"
+cd "$YABBY_DIR"
 
 if [[ "$NO_START" == "true" ]]; then
   warn "Skipping compose up (--no-start)"

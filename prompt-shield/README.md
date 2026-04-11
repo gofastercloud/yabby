@@ -1,10 +1,10 @@
-# opendeclawed-prompt-shield
+# yabby-prompt-shield
 
 Injection-screening proxy in front of `mlx_vlm.server`.
 
-This subproject lives inside the OpenDeclawed repo. It is **not** a
+This subproject lives inside the yabby repo. It is **not** a
 standalone library — it is a deployment-coupled component of the
-OpenDeclawed stack. See [`docs/prompt-shield-architecture.md`](../docs/prompt-shield-architecture.md)
+yabby stack. See [`docs/prompt-shield-architecture.md`](../docs/prompt-shield-architecture.md)
 for the full design rationale and threat model.
 
 ## What it does
@@ -75,7 +75,7 @@ keeps this fast (< 1 s) by avoiding torch entirely.
 ## Building the image
 
 ```sh
-docker build -t opendeclawed/prompt-shield:dev prompt-shield/
+docker build -t yabby/prompt-shield:dev prompt-shield/
 ```
 
 First build pulls the base images and the DeBERTa model (~400 MB
@@ -105,4 +105,4 @@ stable — the rest of the code treats the classifier as an opaque
 ## Changelog
 
 See the root [`CHANGELOG.md`](../CHANGELOG.md). This subproject
-versions in lockstep with the OpenDeclawed parent project.
+versions in lockstep with the yabby parent project.

@@ -12,7 +12,7 @@ ok()    { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
 warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 prompt(){ printf "${BOLD}%s${RESET} " "$*"; }
 
-printf "\n${BOLD}=== OpenDeclawed — macOS Server Defaults ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — macOS Server Defaults ===${RESET}\n\n"
 printf "This script configures macOS for headless, always-on server operation.\n"
 printf "Sudo is required for system-level settings.\n\n"
 

@@ -1,5 +1,5 @@
 ---
-# OpenDeclawed project site — Jekyll + just-the-docs
+# yabby project site — Jekyll + just-the-docs
 # Served from /docs/site on the main branch via GitHub Pages.
 #
 # Only files under docs/site/ are processed by Jekyll. The rest of
@@ -7,12 +7,12 @@
 # MODELS.md) stays as plain markdown rendered by GitHub's normal
 # blob viewer and is NOT swept into the site build.
 
-title: OpenDeclawed
+title: yabby
 description: >-
   Your AI agent. Off the grid. Under your roof. A one-command
   installer for a hardened, fully local AI agent stack on Apple
   Silicon Macs.
-url: "https://bordersquirrel.io"
+url: "https://getyabby.com"
 baseurl: ""
 
 # just-the-docs — Apache-2.0, zero JS bundler, dark/light toggle,
@@ -36,32 +36,32 @@ search:
 # and "View on GitHub" aux links.
 gh_edit_link: true
 gh_edit_link_text: "Edit this page on GitHub"
-gh_edit_repository: "https://github.com/gofastercloud/opendeclawed"
+gh_edit_repository: "https://github.com/gofastercloud/yabby"
 gh_edit_branch: "main"
 gh_edit_source: docs/site
 gh_edit_view_mode: "tree"
 
 # Footer — MIT license notice + the repo link. Rendered under every page.
 footer_content: >-
-  &copy; 2026 OpenDeclawed contributors. Code
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/LICENSE">MIT-licensed</a>.
+  &copy; 2026 yabby contributors. Code
+  <a href="https://github.com/gofastercloud/yabby/blob/main/LICENSE">MIT-licensed</a>.
   See
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/THANKS.md">THANKS</a>,
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/SECURITY.md">SECURITY</a>,
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>,
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md">Changelog</a>.
+  <a href="https://github.com/gofastercloud/yabby/blob/main/THANKS.md">THANKS</a>,
+  <a href="https://github.com/gofastercloud/yabby/blob/main/SECURITY.md">SECURITY</a>,
+  <a href="https://github.com/gofastercloud/yabby/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>,
+  <a href="https://github.com/gofastercloud/yabby/blob/main/CHANGELOG.md">Changelog</a>.
   Model licensing is a separate thing &mdash; read
-  <a href="https://github.com/gofastercloud/opendeclawed/blob/main/docs/MODELS.md">docs/MODELS.md</a>.
+  <a href="https://github.com/gofastercloud/yabby/blob/main/docs/MODELS.md">docs/MODELS.md</a>.
   No analytics. No cookies. No telemetry.
 
 # Aux links top-right.
 aux_links:
   "GitHub":
-    - "https://github.com/gofastercloud/opendeclawed"
+    - "https://github.com/gofastercloud/yabby"
   "Changelog":
-    - "https://github.com/gofastercloud/opendeclawed/blob/main/CHANGELOG.md"
+    - "https://github.com/gofastercloud/yabby/blob/main/CHANGELOG.md"
   "Security":
-    - "https://github.com/gofastercloud/opendeclawed/blob/main/SECURITY.md"
+    - "https://github.com/gofastercloud/yabby/blob/main/SECURITY.md"
 aux_links_new_tab: true
 
 # Favicon is injected via _includes/head_custom.html (below).

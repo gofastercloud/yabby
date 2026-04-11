@@ -1,6 +1,6 @@
 # Performance — inference backend and measured baselines
 
-Production inference for OpenDeclawed runs on **`mlx_vlm.server` 0.4.4** serving
+Production inference for yabby runs on **`mlx_vlm.server` 0.4.4** serving
 **`mlx-community/gemma-4-26b-a4b-it-4bit`** (Gemma 4 26B-A4B, 4-bit weights,
 3.8B active params on each forward pass) with **TurboQuant 3-bit KV cache
 compression**. Target hardware: Apple Silicon Mac Mini, M4 Pro, 24 GB unified
@@ -242,7 +242,7 @@ policy (`maxHistoryShare: 0.3`, `keepRecentTokens: 4000`).
     4000, reserveTokens: 8000 }` — fixes a silent session-history accumulation
     footgun where the dogfood session had grown to 55k-token prompts because
     the sessions jsonl was append-only and nothing was pruning it.
-  - New auth profile at `~/.opendeclawed/agents/assistant/agent/auth-profiles.json`
+  - New auth profile at `~/.yabby/agents/assistant/agent/auth-profiles.json`
     for the `mlx-lm` provider name (the gateway enforces auth for any provider
     except `ollama`; mlx-vlm itself ignores the key).
   - Egress firewall rule added for port 11435 (previously only 11434 was
@@ -300,7 +300,7 @@ warmup prompt gives the 76 tok/s headline).
       --model "mlx-lm/mlx-community/gemma-4-26b-a4b-it-4bit" \
       --label gemma4-gateway-mlxvlm
 
-This snapshots the live `~/.opendeclawed/openclaw.json`, patches
+This snapshots the live `~/.yabby/openclaw.json`, patches
 `agents.defaults.model` to the requested tag, bounces the gateway container,
 runs each task through `scripts/agent-exec.sh`, and restores the original
 config on exit (unless `--keep` is passed). Results land in
@@ -361,7 +361,7 @@ Things we didn't do but could, roughly in order of effort-to-payoff:
 
 ## Historical note — the pre-migration Ollama configuration
 
-Before 2026-04-10, OpenDeclawed ran Ollama 0.20.4 serving `gemma4:26b`
+Before 2026-04-10, yabby ran Ollama 0.20.4 serving `gemma4:26b`
 (Q4_K_M GGUF, 25.8 B params, ~15 GB on disk) via the `--ollama-engine` Go
 runner with `library=Metal`. Environment: `OLLAMA_FLASH_ATTENTION=1`,
 `OLLAMA_KV_CACHE_TYPE=q4_0`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NUM_PARALLEL=1`,

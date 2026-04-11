@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/reset-local-state.sh — Nuke local OpenDeclawed state for a clean rebuild.
+# scripts/reset-local-state.sh — Nuke local yabby state for a clean rebuild.
 #
 # Purpose: simulate a fresh Mac Mini install WITHOUT rotating external API
 # credentials or requiring physical access. The rehearsal flow is:
@@ -15,12 +15,12 @@
 #     for a true-fresh run)
 #
 # NUKES by default:
-#   - All Docker containers/volumes/networks/images belonging to opendeclawed
-#   - All com.opendeclawed.* launchd agents
+#   - All Docker containers/volumes/networks/images belonging to yabby
+#   - All com.yabby.* launchd agents
 #   - uv-installed mlx-vlm (which carries our local patches)
-#   - Everything under ~/.opendeclawed/ including secrets.env (unless
+#   - Everything under ~/.yabby/ including secrets.env (unless
 #     --preserve-secrets is passed)
-#   - ~/Library/Logs/opendeclawed/
+#   - ~/Library/Logs/yabby/
 #
 # Safety gates:
 #   - Default mode is --dry-run. To actually delete anything you must pass
@@ -79,7 +79,7 @@ Options:
   --dry-run              List what would be deleted (default).
   --execute              Actually delete. Requires --i-know-what-im-doing.
   --i-know-what-im-doing Belt-and-braces safety gate for --execute.
-  --preserve-secrets     Keep ~/.opendeclawed/{secrets.env,.env,config,seed.json}.
+  --preserve-secrets     Keep ~/.yabby/{secrets.env,.env,config,seed.json}.
   --nuke-hf-cache        Also nuke the HuggingFace cache for gemma-4-26b-a4b-it-4bit.
                          (~15 GB. Adds ~8 min to next install.)
   -h, --help             Show this help.
@@ -111,14 +111,14 @@ if (( EXECUTE == 1 )) && (( KNOW_WHAT == 0 )); then
 fi
 
 if (( EXECUTE == 1 )); then
-  LOG_FILE="/tmp/opendeclawed-reset-$(date +%Y%m%dT%H%M%S).log"
+  LOG_FILE="/tmp/yabby-reset-$(date +%Y%m%dT%H%M%S).log"
   : > "$LOG_FILE" || { printf "Cannot write log file: %s\n" "$LOG_FILE" >&2; exit 1; }
 fi
 
 MODE_LABEL="DRY-RUN"
 (( EXECUTE == 1 )) && MODE_LABEL="EXECUTE"
 
-printf "\n${BOLD}OpenDeclawed local-state reset — mode: %s${RESET}\n" "$MODE_LABEL"
+printf "\n${BOLD}yabby local-state reset — mode: %s${RESET}\n" "$MODE_LABEL"
 printf "Host: %s  User: %s  Date: %s\n" "$(hostname)" "$USER" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
 (( EXECUTE == 1 )) && printf "Log file: %s\n" "$LOG_FILE"
 
@@ -193,14 +193,14 @@ rm_path() {
 }
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-OD_DIR="${HOME}/.opendeclawed"
+OD_DIR="${HOME}/.yabby"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 
 # =============================================================================
 # Investigation (runs in both modes so the operator can see findings)
 # =============================================================================
-heading "Investigation: suspicious paths under ~/.opendeclawed/"
+heading "Investigation: suspicious paths under ~/.yabby/"
 
 investigate_qqbot() {
   printf "\n${BOLD}-- qqbot/ --${RESET}\n" | tee -a "${LOG_FILE:-/dev/null}" >/dev/null 2>&1 || true
@@ -306,30 +306,30 @@ else
     warn "no compose files found in $REPO_DIR — skipping compose down"
   fi
 
-  # Containers matching opendeclawed
-  OD_CONTAINERS="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^(opendeclawed|openclaw)' || true)"
+  # Containers matching yabby
+  OD_CONTAINERS="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^(yabby|openclaw)' || true)"
   if [[ -n "$OD_CONTAINERS" ]]; then
     local_count=$(printf "%s\n" "$OD_CONTAINERS" | wc -l | tr -d ' ')
     info "matching containers: $local_count"
     printf "%s\n" "$OD_CONTAINERS" | while IFS= read -r c; do log_line "  - $c"; done
     add_items "$local_count"
     if (( EXECUTE == 1 )); then
-      didd "docker rm -f <opendeclawed containers>"
+      didd "docker rm -f <yabby containers>"
       printf "%s\n" "$OD_CONTAINERS" | xargs -I{} docker rm -f {} >/dev/null 2>&1 || true
     else
       would "docker rm -f  (the $local_count containers above)"
     fi
   else
-    info "no opendeclawed/openclaw containers present"
+    info "no yabby/openclaw containers present"
   fi
 
   run_cmd "docker container prune -f" docker container prune -f
 
   # Volumes: list project volumes before pruning so the dry-run is specific.
-  OD_VOLUMES="$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E '^opendeclawed' || true)"
+  OD_VOLUMES="$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E '^yabby' || true)"
   if [[ -n "$OD_VOLUMES" ]]; then
     vcount=$(printf "%s\n" "$OD_VOLUMES" | wc -l | tr -d ' ')
-    info "named opendeclawed volumes: $vcount"
+    info "named yabby volumes: $vcount"
     printf "%s\n" "$OD_VOLUMES" | while IFS= read -r v; do log_line "  - $v"; done
     add_items "$vcount"
   fi
@@ -337,7 +337,7 @@ else
     docker volume prune -f
 
   # Networks
-  OD_NETWORKS="$(docker network ls --format '{{.Name}}' 2>/dev/null | grep -E '^(opendeclawed|openclaw)' || true)"
+  OD_NETWORKS="$(docker network ls --format '{{.Name}}' 2>/dev/null | grep -E '^(yabby|openclaw)' || true)"
   if [[ -n "$OD_NETWORKS" ]]; then
     ncount=$(printf "%s\n" "$OD_NETWORKS" | wc -l | tr -d ' ')
     info "matching networks: $ncount"
@@ -345,7 +345,7 @@ else
     add_items "$ncount"
     if (( EXECUTE == 1 )); then
       printf "%s\n" "$OD_NETWORKS" | xargs -I{} docker network rm {} >/dev/null 2>&1 || true
-      didd "docker network rm <opendeclawed networks>"
+      didd "docker network rm <yabby networks>"
     else
       would "docker network rm  (the $ncount networks above)"
     fi
@@ -353,13 +353,13 @@ else
   run_cmd "docker network prune -f" docker network prune -f
 
   # Images matching our stack
-  info "scanning images for opendeclawed stack tags..."
+  info "scanning images for yabby stack tags..."
   ALL_IMAGES="$(docker images --format '{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}' 2>/dev/null || true)"
   MATCHED_IMAGES=""
   while IFS=$'\t' read -r repo_tag id size; do
     [[ -z "$repo_tag" ]] && continue
     case "$repo_tag" in
-      opendeclawed-*|opendeclawed_*|\
+      yabby-*|yabby_*|\
       ghcr.io/openclaw/*|\
       searxng/searxng*|\
       ghost:*|ghost*|\
@@ -400,16 +400,16 @@ fi
 # =============================================================================
 # Category: launchd agents
 # =============================================================================
-heading "Category: launchd agents (com.opendeclawed.*)"
+heading "Category: launchd agents (com.yabby.*)"
 bump_category
 
 LAUNCH_DIR="${HOME}/Library/LaunchAgents"
 shopt -s nullglob
-PLISTS=( "$LAUNCH_DIR"/com.opendeclawed.*.plist )
+PLISTS=( "$LAUNCH_DIR"/com.yabby.*.plist )
 shopt -u nullglob
 
 if (( ${#PLISTS[@]} == 0 )); then
-  info "no com.opendeclawed.*.plist files found"
+  info "no com.yabby.*.plist files found"
 else
   info "found ${#PLISTS[@]} plist(s)"
   for p in "${PLISTS[@]}"; do
@@ -421,7 +421,7 @@ else
   log_line ""
   info "fix-forward targets (info only, not modified here):"
   for failing in vdirsyncer-sync start health; do
-    lbl="com.opendeclawed.$failing"
+    lbl="com.yabby.$failing"
     if [[ -f "$LAUNCH_DIR/$lbl.plist" ]]; then
       log_line "  - $lbl  (reported failing; needs investigation after rebuild)"
     fi
@@ -474,9 +474,9 @@ for bin in ~/.local/bin/mlx_vlm.server ~/.local/bin/mlx_vlm.generate \
 done
 
 # =============================================================================
-# Category: ~/.opendeclawed/
+# Category: ~/.yabby/
 # =============================================================================
-heading "Category: ~/.opendeclawed/ contents"
+heading "Category: ~/.yabby/ contents"
 bump_category
 
 if [[ ! -d "$OD_DIR" ]]; then
@@ -517,12 +517,12 @@ else
 fi
 
 # =============================================================================
-# Category: ~/Library/Logs/opendeclawed/
+# Category: ~/Library/Logs/yabby/
 # =============================================================================
-heading "Category: ~/Library/Logs/opendeclawed/"
+heading "Category: ~/Library/Logs/yabby/"
 bump_category
 
-LOGS_DIR="${HOME}/Library/Logs/opendeclawed"
+LOGS_DIR="${HOME}/Library/Logs/yabby"
 if [[ -d "$LOGS_DIR" ]]; then
   rm_path "$LOGS_DIR"
 else
@@ -560,7 +560,7 @@ if (( NUKE_HF_CACHE == 0 )); then
   log_line "  - HuggingFace cache for gemma-4-26b-a4b-it-4bit"
 fi
 if (( PRESERVE_SECRETS == 1 )); then
-  log_line "  - ~/.opendeclawed/{secrets.env,.env,config,seed.json}"
+  log_line "  - ~/.yabby/{secrets.env,.env,config,seed.json}"
 fi
 
 # =============================================================================
@@ -575,7 +575,7 @@ if (( EXECUTE == 1 )); then
   log_line ""
   log_line "${GREEN}${BOLD}Reset complete.${RESET}"
   log_line "Next steps:"
-  log_line "  1. Restore your seed file into ~/.opendeclawed/ (or pass it to the wizard)"
+  log_line "  1. Restore your seed file into ~/.yabby/ (or pass it to the wizard)"
   log_line "  2. Run ./install.sh from the repo"
   log_line "Log saved to: $LOG_FILE"
 else

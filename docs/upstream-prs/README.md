@@ -1,7 +1,7 @@
 # Upstream PR artefacts
 
 This directory contains **pre-written upstream bug reports and pull requests**
-for two small bugs in the Apple MLX ecosystem that OpenDeclawed had to patch
+for two small bugs in the Apple MLX ecosystem that yabby had to patch
 locally in order to get `mlx_vlm.server` working as an inference backend for
 the OpenClaw agent gateway. Both patches currently live in
 [`scripts/apply-mlx-patches.sh`](../../scripts/apply-mlx-patches.sh) and are
@@ -53,7 +53,7 @@ Assuming you want to submit `01-mlx-lm-gemma4-empty-match` upstream:
    ```
 3. **Apply the patch** from this directory:
    ```sh
-   git apply /path/to/opendeclawed/docs/upstream-prs/01-mlx-lm-gemma4-empty-match/patch.diff
+   git apply /path/to/yabby/docs/upstream-prs/01-mlx-lm-gemma4-empty-match/patch.diff
    ```
 4. **Run the upstream test suite** (don't skip this — `pre-commit` / ruff /
    mypy will likely reject the PR otherwise):
@@ -68,7 +68,7 @@ Assuming you want to submit `01-mlx-lm-gemma4-empty-match` upstream:
    gh pr create \
      --repo ml-explore/mlx-lm \
      --title "fix(gemma4): return [] instead of raising on empty tool-call match" \
-     --body-file /path/to/opendeclawed/docs/upstream-prs/01-mlx-lm-gemma4-empty-match/PR.md
+     --body-file /path/to/yabby/docs/upstream-prs/01-mlx-lm-gemma4-empty-match/PR.md
    ```
 
 Same pattern for `02-mlx-vlm-streaming-toolcall-leak/` against `Blaizzy/mlx-vlm`.
