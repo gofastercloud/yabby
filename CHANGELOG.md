@@ -16,6 +16,39 @@ where `0.MINOR.PATCH` bumps indicate:
 
 ## [Unreleased]
 
+_No changes yet._
+
+## [0.4.0] — 2026-04-11
+
+> **Note on 0.3.0:** v0.3.0 exists in this changelog but was never tagged or
+> released publicly — it was the internal milestone where the Ollama retirement
+> landed on disk. v0.4.0 is the first post-v0.2.0 tagged release and includes
+> everything from the 0.3.0 changelog entry plus the mlx-vlm cutover, the
+> forensic-audit cleanup arc, dress-rehearsal tooling, prompt-cache vendoring,
+> and the skill-reliability round-2 fixes.
+
+### Release highlights
+
+- **Inference backend cutover: Ollama → `mlx_vlm.server` 0.4.4** serving
+  Gemma 4 26B-A4B with TurboQuant 3-bit KV compression. ~1.5× faster decode
+  and ~17× faster cold start vs the Ollama Metal baseline on M4 Pro 24 GB.
+- **Prompt prefix caching** via vendored `Blaizzy/mlx-vlm#995` + local
+  TurboQuant shape-fix: warm back-to-back agent turns see a **~24× end-to-end
+  speedup** (144 708 ms → 5 949 ms on 25 906-token prompts).
+- **Dress-rehearsal rebuild flow** validated twice end-to-end. 13 fix-forward
+  bugs surfaced and fixed. `docs/dress-rehearsal.md` is now the canonical
+  repeatable-rebuild runbook.
+- **Session-history bloat root-caused and fixed** — the "read tool is broken"
+  symptom was actually cumulative transcript growth pushing prefills past the
+  Metal wired-memory ceiling. `agent-exec.sh` now defaults to a fresh session
+  per call; `session.maintenance` tightened; native `openclaw cron` replaces
+  launchd for 6 LLM-invoking jobs, each running with `--session isolated`.
+- **Service-restored Telegram alert** on fail→pass transitions, no more
+  every-5-min "all good" spam.
+- **Egress firewall: port 80 allowed from gateway** so bundled OpenClaw
+  skills (weather, etc.) that default to HTTP work without per-skill
+  overrides. Threat-model rationale inline in `configs/egress-firewall.sh`.
+
 Post-0.3.0 work dominated by the **mlx-vlm cutover** (Ollama retired as
 the native inference backend, replaced by `mlx_vlm.server` 0.4.4 serving
 Gemma 4 26B-A4B with TurboQuant 3-bit KV compression) and a large
