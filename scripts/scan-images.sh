@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# scripts/scan-images.sh — Daily vulnerability scan of the SHA256-pinned
+# Docker images referenced from docker-compose.yml and docker-compose.blog.yml.
+#
+# Supply-chain notes (read before editing):
+#   - grype is installed via Homebrew (`brew "grype"` in Brewfile). The
+#     Homebrew formula pins the source tarball by SHA256, so we trust
+#     `brew install grype` as the ONLY install path. This script MUST NOT
+#     bootstrap grype via `curl | sh`, download a release binary directly,
+#     or auto-update grype. A newer version = a new Brewfile bump in a
+#     reviewed PR.
+#   - The vuln DB is fetched from Anchore's official listing (grype's
+#     built-in default: https://grype.anchore.io/databases/...). We do
+#     NOT override `GRYPE_DB_UPDATE_URL` or point at a third-party mirror.
+#   - This script is read-only: it scans digests, it does NOT pull newer
+#     tags, rewrite compose files, or touch the live stack. If findings
+#     land, they are surfaced via Telegram + log — operator decides.
+#
+# Safety notes (read before editing):
+#   - NEVER run this script under `bash -x` or `set -x`. It sources
+#     ~/.opendeclawed/secrets.env to pick up TELEGRAM_BOT_TOKEN — tracing
+#     would dump that credential into the transcript/log. The standard
+#     `set -a; source; set +a` pattern is used below, and that's the only
+#     pattern that should ever touch secrets.env in this codebase.
+#   - If grype is not installed, the script logs "grype not found, skipping"
+#     and exits 0. The scheduled job is advisory and must degrade gracefully.
+#
+# Schedule: daily 03:30 local time via launchd (com.opendeclawed.scan-images),
+# sandwiched between backup :00 and the mlx-vlm kickstart at 04:00.
+#
+# Exit codes:
+#   0 — no critical findings (or grype unavailable / nothing to scan)
+#   1 — at least one image has grype "Critical" severity findings
+#   2 — scanner itself failed (grype db update broken, yq missing, etc.)
+set -euo pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
+BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
+
+info() { printf "${BLUE}[INFO]${RESET}  %s\n" "$*"; }
+ok()   { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
+warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
+die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 2; }
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+
+# ── Logging ──────────────────────────────────────────────────────────────
+LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_FILE="${LOG_DIR}/scan-images.log"
+mkdir -p "$LOG_DIR"
+# Rotate >5 MB, matching the rss-summarize / check-advisories convention.
+if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]]; then
+  mv "$LOG_FILE" "${LOG_FILE}.1"
+fi
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+printf "\n${BOLD}=== scan-images — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
+
+# ── Graceful degradation: grype is not a hard dep of the main stack ──────
+if ! command -v grype >/dev/null 2>&1; then
+  warn "grype not found on PATH — skipping vulnerability scan"
+  warn "install via 'brew bundle --file=${OPENDECLAWED_DIR}/Brewfile' (DO NOT curl|sh)"
+  exit 0
+fi
+
+command -v yq   >/dev/null 2>&1 || die "yq is required (brew install yq)"
+command -v jq   >/dev/null 2>&1 || die "jq is required (brew install jq)"
+command -v curl >/dev/null 2>&1 || die "curl is required"
+
+GRYPE_VERSION="$(grype version 2>/dev/null | awk '/^Version:/ {print $2}')"
+info "grype version: ${GRYPE_VERSION:-unknown}"
+
+# ── Secrets (Telegram) ───────────────────────────────────────────────────
+# NEVER trace this block. See supply-chain/safety notes at the top.
+SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+if [[ -f "$SECRETS_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$SECRETS_FILE"
+  set +a
+fi
+: "${TELEGRAM_BOT_TOKEN:=}"
+: "${TELEGRAM_USER_ID:=}"
+
+# ── Collect pinned images ────────────────────────────────────────────────
+COMPOSE_FILES=(
+  "${OPENDECLAWED_DIR}/docker-compose.yml"
+  "${OPENDECLAWED_DIR}/docker-compose.blog.yml"
+)
+
+declare -a IMAGES=()
+for cf in "${COMPOSE_FILES[@]}"; do
+  if [[ ! -f "$cf" ]]; then
+    warn "compose file not found: ${cf} — skipping"
+    continue
+  fi
+  # `yq '.services[].image'` yields one image ref per line; strip nulls/blanks.
+  while IFS= read -r ref; do
+    [[ -z "$ref" || "$ref" == "null" || "$ref" == "---" ]] && continue
+    IMAGES+=("$ref")
+  done < <(yq '.services[].image' "$cf" 2>/dev/null || true)
+done
+
+if (( ${#IMAGES[@]} == 0 )); then
+  warn "no images extracted from compose files — nothing to scan"
+  exit 0
+fi
+
+info "collected ${#IMAGES[@]} image reference(s):"
+for ref in "${IMAGES[@]}"; do
+  printf "   - %s\n" "$ref"
+done
+
+# ── Update grype's vuln DB (Anchore official; no third-party mirror) ─────
+info "updating grype vuln DB (anchore official source)"
+if ! grype db update; then
+  die "grype db update failed — refusing to scan against a stale DB"
+fi
+
+# ── Scan loop ────────────────────────────────────────────────────────────
+TMP_DIR="$(mktemp -d -t scan-images.XXXXXX)"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+declare -a CRITICAL_LINES=()     # "image|CVE|package|description"
+declare -a SUMMARY_LINES=()
+TOTAL_CRIT=0
+TOTAL_HIGH=0
+TOTAL_MED=0
+TOTAL_LOW=0
+
+for ref in "${IMAGES[@]}"; do
+  safe="$(printf '%s' "$ref" | tr '/:@' '___')"
+  out="${TMP_DIR}/${safe}.json"
+  info "scanning: ${ref}"
+
+  # We do NOT use --fail-on here: we want the full JSON for aggregation,
+  # and we compute the overall exit code ourselves at the end.
+  if ! grype "$ref" -o json --quiet > "$out" 2> "${out}.err"; then
+    warn "grype failed on ${ref}:"
+    tail -c 1000 "${out}.err" || true
+    SUMMARY_LINES+=("${ref}  [scan failed]")
+    continue
+  fi
+
+  # Count severities from this image's report.
+  counts_raw="$(jq -r '
+    [.matches[]?.vulnerability.severity // "Unknown"]
+    | group_by(.) | map({key: .[0], value: length}) | from_entries
+  ' "$out" 2>/dev/null || echo '{}')"
+
+  c_crit=$(jq -r '.Critical // 0' <<<"$counts_raw")
+  c_high=$(jq -r '.High // 0'     <<<"$counts_raw")
+  c_med=$(jq  -r '.Medium // 0'   <<<"$counts_raw")
+  c_low=$(jq  -r '.Low // 0'      <<<"$counts_raw")
+
+  TOTAL_CRIT=$(( TOTAL_CRIT + c_crit ))
+  TOTAL_HIGH=$(( TOTAL_HIGH + c_high ))
+  TOTAL_MED=$(( TOTAL_MED  + c_med  ))
+  TOTAL_LOW=$(( TOTAL_LOW  + c_low  ))
+
+  SUMMARY_LINES+=("$(printf '%s  crit=%s high=%s med=%s low=%s' \
+    "$ref" "$c_crit" "$c_high" "$c_med" "$c_low")")
+
+  if (( c_crit > 0 )); then
+    # Pull the first few critical findings for the alert body.
+    while IFS= read -r line; do
+      CRITICAL_LINES+=("${ref}|${line}")
+    done < <(jq -r '
+      .matches[]?
+      | select(.vulnerability.severity == "Critical")
+      | "\(.vulnerability.id)|\(.artifact.name // "?")|\(.vulnerability.description // "" | gsub("[\r\n]+"; " ") | .[0:160])"
+    ' "$out")
+  fi
+done
+
+# ── Emit the summary table to the log ────────────────────────────────────
+printf "\n${BOLD}=== Scan summary ===${RESET}\n"
+for line in "${SUMMARY_LINES[@]}"; do
+  printf '  %s\n' "$line"
+done
+printf "${BOLD}Totals:${RESET} critical=%d high=%d medium=%d low=%d\n" \
+  "$TOTAL_CRIT" "$TOTAL_HIGH" "$TOTAL_MED" "$TOTAL_LOW"
+
+# ── Alert on criticals ───────────────────────────────────────────────────
+if (( TOTAL_CRIT == 0 )); then
+  ok "no critical findings across ${#IMAGES[@]} image(s)"
+  exit 0
+fi
+
+warn "${TOTAL_CRIT} critical finding(s) across scanned images — alerting"
+
+# Build a message capped at ~3500 chars (Telegram ceiling is 4096).
+header="OpenDeclawed: container vuln scan — ${TOTAL_CRIT} CRITICAL finding(s)
+host: $(hostname -s) | $(date '+%Y-%m-%d %H:%M %Z')
+totals: crit=${TOTAL_CRIT} high=${TOTAL_HIGH} med=${TOTAL_MED} low=${TOTAL_LOW}
+
+affected:"
+
+body=""
+for line in "${CRITICAL_LINES[@]}"; do
+  # line is "image|CVE|package|description"
+  IFS='|' read -r img cve pkg desc <<<"$line"
+  # Shorten the image ref to registry/repo@sha256:12chars for readability.
+  short_img="${img%@sha256:*}"
+  digest="${img##*@sha256:}"
+  if [[ "$digest" != "$img" ]]; then
+    short_img="${short_img}@${digest:0:12}"
+  fi
+  entry="- ${cve}  ${pkg}  [${short_img}]"
+  [[ -n "$desc" ]] && entry+=$'\n'"    ${desc}"
+  candidate="${body}${entry}"$'\n'
+  # Stop appending once we'd blow past the cap (leave room for header+footer).
+  if (( ${#candidate} + ${#header} > 3400 )); then
+    body+=$'\n'"… (truncated — see ${LOG_FILE})"
+    break
+  fi
+  body="$candidate"
+done
+
+message="${header}
+${body}
+log: ${LOG_FILE}"
+
+if [[ -n "$TELEGRAM_BOT_TOKEN" && -n "$TELEGRAM_USER_ID" ]]; then
+  if curl -sf -m 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+       -d "chat_id=${TELEGRAM_USER_ID}" \
+       --data-urlencode "text=${message}" \
+       >/dev/null; then
+    ok "telegram alert delivered"
+  else
+    warn "telegram alert delivery failed (non-fatal)"
+  fi
+else
+  warn "telegram credentials missing — skipping alert"
+fi
+
+# Exit 1 so launchd / operator notices.
+exit 1
