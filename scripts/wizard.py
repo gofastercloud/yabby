@@ -3545,12 +3545,19 @@ def _register_cron(
     name: str,
     schedule: str,
     message: str,
-    tools: str = "exec,read,write,edit,web_search,web_fetch",
 ) -> int:
     """Register an isolated-session cron job via the openclaw gateway CLI.
 
     Runs on the Mini. Sources secrets.env first so TELEGRAM_USER_ID and TZ
     are available for the --tz / --to flags. Returns the remote exit code.
+
+    Note: openclaw 2026.3.24 removed the `--tools` CLI flag. Tool
+    allowlisting for cron-triggered agent turns now follows the
+    agent's global `tools.allow` / `tools.deny` config in openclaw.json
+    rather than being per-job. The previous per-job override was never
+    doing anything load-bearing anyway — every cron entry in this file
+    was passing the same full allowlist that matches the agent's
+    global default.
     """
     inner = (
         f"node dist/index.js cron add "
@@ -3559,7 +3566,6 @@ def _register_cron(
         f'--tz "${{TZ:-UTC}}" '
         f"--session isolated "
         f"--light-context "
-        f"--tools {shlex.quote(tools)} "
         f"--message {shlex.quote(message)} "
         f"--announce --channel telegram "
         f'--to "${{TELEGRAM_USER_ID}}"'
