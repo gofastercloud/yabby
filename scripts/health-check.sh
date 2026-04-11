@@ -31,9 +31,15 @@ OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 CONFIG_FILE="${HOME}/.opendeclawed/config"
 
 config_get() {
-  [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
-  grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null \
-    | cut -d= -f2- | tr -d "\"'"
+  [[ -f "$CONFIG_FILE" ]] || { printf ""; return 0; }
+  # Under bash 5.3 + set -o pipefail, a "no match" from grep propagates
+  # non-zero through the pipeline and kills the script at the call site.
+  # Resolve to a captured variable first so we can normalise to empty
+  # string + exit 0 on no-match. Same pattern as scripts/start.sh.
+  local line
+  line="$(grep -m1 "^${1}=" "$CONFIG_FILE" 2>/dev/null || true)"
+  [[ -z "$line" ]] && { printf ""; return 0; }
+  printf '%s' "${line#*=}" | tr -d "\"'"
 }
 
 # ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
