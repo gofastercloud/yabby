@@ -1520,7 +1520,7 @@ baseline.
   (prefill tok/s goes from ~500 to ~44 789 on warm calls).
 
 - **`scripts/update.sh` upstream-PR drift check** (earlier, commit
-  `63753b6`) already polls ml-explore/mlx-lm#1142 and
+  `53c78f8`) already polls ml-explore/mlx-lm#1142 and
   Blaizzy/mlx-vlm#974; now also watches Blaizzy/mlx-vlm#995 implicitly
   via the same drift-check mechanism so when any of the three merges
   we get a warning to retire the local patch. See
@@ -1616,7 +1616,7 @@ baseline.
   source.
 - **Prompt cache:** cold 25 906 tok → 144 708 ms; warm (same prefix)
   → 5 949 ms. ~24× speedup, ~100× on prefill rate.
-- **Telegram DM allowlist:** earlier fix (`9e6ef61`) baking
+- **Telegram DM allowlist:** earlier fix (`a9c4fcf`) baking
   `TELEGRAM_USER_ID` into `allowFrom[]` / `defaultTo` at wizard
   render time; verified live via sending a DM to the bot and
   getting the dispatch fire cleanly.
@@ -1627,7 +1627,7 @@ baseline.
 
 ### Added
 
-- **`mlx_vlm.server` as the native inference backend** (commit `70c5015`).
+- **`mlx_vlm.server` as the native inference backend** (commit `f6670b0`).
   Gemma 4 26B-A4B via `mlx-community/gemma-4-26b-a4b-it-4bit`, launched
   with `--kv-bits 3 --kv-quant-scheme turboquant`. Measured on M4 Pro
   24 GB: peak wired RAM ~18.7 GB at 21k-token prompts, prompt prefill
@@ -1646,20 +1646,20 @@ baseline.
   by us, `Blaizzy/mlx-vlm#974` opened independently one day before our
   session — we left a supportive comment with our reproduction).
 - **`scripts/skill-bench.sh`** — backend-agnostic benchmark harness
-  (`a8866ee`). Snapshots `~/.opendeclawed/openclaw.json`, patches
+  (`6dce31d`). Snapshots `~/.opendeclawed/openclaw.json`, patches
   `agents.defaults.model` / num_ctx / max_kv_size, recreates the gateway,
   runs every task in `tests/skill-bench-tasks.json`, records pass/fail,
   latency, tokens, and replies. Four grade modes: `contains`, `regex`,
   `exit-code`, `side-effect`. Used for the three-way Gemma 4 vs
   Qwen3-14B vs Qwen3-30B-A3B-2507 selection bake-off.
-- **`scripts/mlx-bench.sh`** — direct-to-mlx bench harness (`a61908e`)
+- **`scripts/mlx-bench.sh`** — direct-to-mlx bench harness (`c1684cd`)
   bypassing the OpenClaw gateway, for pure model behaviour measurements.
 - **`tests/skill-bench/RECOMMENDATION-2026-04-10.md`** — canonical write-up
   of the mlx-vlm migration: what was tested, what won, why, and the
   debugging that got us there. `tests/skill-bench/*.json` contains the
   raw bench results for Gemma 4, Qwen3-14B, and Qwen3-30B-A3B-2507
   (direct-to-mlx and gateway-routed).
-- **`docs/performance.md`** — full rewrite (`a6a3ad3`) of the measured
+- **`docs/performance.md`** — full rewrite (`7e2d426`) of the measured
   baseline: lede, comparison tables vs the Ollama baseline, TurboQuant
   sizing math for 8k/16k/32k/65k contexts, migration story, reproduction
   commands, future optimisation levers, historical note.
@@ -1667,22 +1667,22 @@ baseline.
   mlx-vlm bugs. ISSUE.md, PR.md, patch.diff per bug, plus a README
   status table with `gh`/`git` commands. Status now "tracked upstream"
   for both.
-- **`docs/tests/e2e-test-plan.md`** (`443f63e`) — 13-section runbook
+- **`docs/tests/e2e-test-plan.md`** (`d64aa40`) — 13-section runbook
   covering 30 tests across ~45-90 min: infrastructure smoke, gateway
   smoke, agent-invoked skills, email in/out, RSS advisory pipeline,
   news digest, blog posting, calendar, scheduled jobs, failure modes,
   teardown, and a plan for extending `scripts/test-skills.sh`.
-- **`scripts/notify-on-failure.sh`** (`807ebf5` H3) — generic wrapper
+- **`scripts/notify-on-failure.sh`** (`6ed4390` H3) — generic wrapper
   that sends a Telegram alert with the last 1500 bytes of output when
   a wrapped command exits non-zero. Used to wrap the `advisory-check`
   launchd plist. Safe no-op if `TELEGRAM_BOT_TOKEN` is missing.
-- **`launchd/com.opendeclawed.iogpu-cap.plist.template`** (`807ebf5` M4)
+- **`launchd/com.opendeclawed.iogpu-cap.plist.template`** (`6ed4390` M4)
   — opt-in system LaunchDaemon that runs `sysctl iogpu.wired_limit_mb=20480`
   at boot. Not installed automatically (root-level daemon, different
   install semantics). Plist includes plutil-clean header documenting
   manual `launchctl bootstrap system` install and `bootout` uninstall.
 - **`com.opendeclawed.mlx-vlm` launchd agent** — supervised mlx-vlm.server
-  (`a6a3ad3`). `RunAtLoad=true`, `KeepAlive={SuccessfulExit:false}`,
+  (`7e2d426`). `RunAtLoad=true`, `KeepAlive={SuccessfulExit:false}`,
   `ProcessType=Interactive` (GPU scheduler bias), SoftResourceLimit
   `NOFILE=4096` (default 256 is not enough for mmap'd weight shards),
   `HF_HOME` pinned to `~/.cache/huggingface`. TurboQuant flags baked into
@@ -1691,12 +1691,12 @@ baseline.
 - **`com.opendeclawed.mlx-vlm-restart` launchd agent** — daily 04:00
   `launchctl kickstart -k` of the mlx-vlm service as insurance against
   cumulative memory drift. ~8s reload, no scheduled agents at that hour.
-- **`session.maintenance` in `openclaw.json`** (`807ebf5` M5):
+- **`session.maintenance` in `openclaw.json`** (`6ed4390` M5):
   `mode=enforce`, `pruneAfter=14d`, `maxEntries=200`, `rotateBytes=5mb`,
   `maxDiskBytes=500mb`, `resetArchiveRetention=7d`. Root fix for the
   565 KB / 1249-line JSONL session runaway from the dogfood install.
 - **Native `openclaw cron` replaces launchd for 6 LLM-invoking jobs**
-  (`807ebf5` H5). `scripts/wizard.py` gained `_register_cron()` +
+  (`6ed4390` H5). `scripts/wizard.py` gained `_register_cron()` +
   `step_register_cron_jobs()` (step 21). Registers news-digest (daily
   10:00), blog-post (daily 10:30), email-prioritize (every 15 min),
   rss-summarize (daily 07:45), calendar-summary (daily 07:55),
@@ -1707,14 +1707,14 @@ baseline.
 
 ### Changed
 
-- **Inference backend: Ollama → mlx-vlm** (`70c5015`). `install.sh` now
+- **Inference backend: Ollama → mlx-vlm** (`f6670b0`). `install.sh` now
   runs `uv tool install mlx-vlm` then `scripts/apply-mlx-patches.sh`.
   `Brewfile` drops `brew "ollama"`. `scripts/start.sh`, `stop.sh`, and
   `health-check.sh` rewritten to manage `mlx_vlm.server` on
   `127.0.0.1:11435` (probe `/v1/models`, not `/api/version`).
   `configs/egress-firewall.sh` gateway allow rule 11434 → 11435.
   `scripts/ollama-tune-brew.sh` deleted.
-- **`openclaw.json` provider switch** (`70c5015`):
+- **`openclaw.json` provider switch** (`f6670b0`):
   `models.providers.ollama` → `models.providers.mlx-lm`; `baseUrl` now
   `http://host.docker.internal:11435/v1`; model id `${OLLAMA_MODEL_TAG}`
   → `${MLX_MODEL_ID}`; `agents.defaults.model` prefix `ollama/` →
@@ -1728,7 +1728,7 @@ baseline.
   `memoryFlush` enabled with `softThresholdTokens 4000`. Caps session
   history growth — root cause of the 55k-token prompts seen during
   gateway testing.
-- **`openclaw.json` `tools.allow` restored** (`a6a3ad3`) after a
+- **`openclaw.json` `tools.allow` restored** (`7e2d426`) after a
   prompt-size audit: `group:runtime`, `group:fs`, `web_search`,
   `web_fetch`. `group:sessions` dropped (single-agent solo deploy);
   `x_search` excluded (no Twitter API key, no skill uses it).
@@ -1736,17 +1736,17 @@ baseline.
   tool-def inlining — it was unbounded session history, now fixed by
   `compaction` + `session.maintenance`. ~65-line budget-math comment
   lives above `tools.allow` in the file.
-- **`openclaw.json` bootstrap budget** (`0587d5a`):
+- **`openclaw.json` bootstrap budget** (`93ca432`):
   `bootstrapMaxChars 4000 → 16384`, `bootstrapTotalMaxChars 12000 → 32768`.
   The prior caps were silently truncating `SOUL.md` (~13.5k chars) and
   `AGENTS.md` (~7.8k chars) to ~3.7k each — gutting prompt-injection
   defences and the agent-handover protocol. Verified via
   skill-bench long-context-recall.
-- **`openclaw.json` `heartbeat`** (`807ebf5` M1): added
+- **`openclaw.json` `heartbeat`** (`6ed4390` M1): added
   `lightContext: true` + `isolatedSession: true`. Heartbeat prefill
   drops from ~20k tokens to ~1-2k tokens — the model no longer
   re-prefills the workspace bootstrap every 30 minutes.
-- **`scripts/wizard.py` mlx model selection** (`70c5015`):
+- **`scripts/wizard.py` mlx model selection** (`f6670b0`):
   `step_ollama_model` → `step_mlx_model` presents a table of candidate
   HF repo ids (Gemma 4 default, Qwen3-14B and Qwen3-30B-A3B-2507 as
   alternatives). Writes
@@ -1754,27 +1754,27 @@ baseline.
   dummy key for the `mlx-lm` provider (the gateway requires profile
   presence for any provider name except the hardcoded `ollama` bypass;
   mlx-vlm itself ignores the key).
-- **`scripts/update.sh`** (`807ebf5` C1): replaced the Ollama-era
+- **`scripts/update.sh`** (`6ed4390` C1): replaced the Ollama-era
   `ollama pull` + `ollama create -f configs/Modelfile` block with
   `uv tool upgrade mlx-vlm && bash apply-mlx-patches.sh &&
   launchctl kickstart ...com.opendeclawed.mlx-vlm`.
-- **`scripts/wiki-compile.sh`** (`807ebf5` C2) — all three Ollama
+- **`scripts/wiki-compile.sh`** (`6ed4390` C2) — all three Ollama
   `/api/generate` call sites ported to mlx-vlm's OpenAI-compat
   `/v1/chat/completions`. Response extraction via
   `jq -r '.choices[0].message.content'`. Now sources `MLX_*` vars from
   `secrets.env` to match the rest of the stack.
-- **`scripts/start.sh` defers to launchd when available** (`a6a3ad3`):
+- **`scripts/start.sh` defers to launchd when available** (`7e2d426`):
   if `launchctl list` shows `com.opendeclawed.mlx-vlm`, start.sh just
   kickstarts the service. Falls back to nohup-launch only on first
   wizard run before launchd plists are installed.
 - **Native SearXNG search provider replaces `mcp-searxng` bridge**
-  (`807ebf5` H6). `docker-compose.yml` drops the `mcp-searxng` service.
+  (`6ed4390` H6). `docker-compose.yml` drops the `mcp-searxng` service.
   `openclaw.json` empties `mcp.servers`, adds
   `tools.web.search.provider: "searxng"` and the stock `searxng`
   plugin entry with the internal base URL. `research/SKILL.md` and
   `workspace/TOOLS.md` updated: `searxng__searxng_web_search` →
   `web_search`, `searxng__web_url_read` → `web_fetch` (7 replacements).
-- **`clean-rebuild backports from post-dogfood audit` (`a2c9f7c`):**
+- **`clean-rebuild backports from post-dogfood audit` (`26ddbdb`):**
   `start.sh` now seeds `SOUL.md`/`HEARTBEAT.md`/`AGENTS.md`/`TOOLS.md`
   into the workspace on every start; re-renders skill `*.sh` files
   with `envsubst` so `${OWNER_EMAIL}` and friends are baked in
@@ -1786,14 +1786,14 @@ baseline.
   radicale image SHA256-pinned; `wizard.py step_configs` persists
   `OPENDECLAWED_CONFIG_DIR`, `OWNER_EMAIL`, `ASSISTANT_EMAIL`, `DOMAIN`,
   `AGENT_NAME`, `TAILSCALE_FQDN` to `~/.opendeclawed/.env`.
-- **Concurrency locks on scheduled scripts** (`807ebf5` H2):
+- **Concurrency locks on scheduled scripts** (`6ed4390` H2):
   `email-prioritize.sh`, `rss-summarize.sh`, `news-digest.sh` all
   gained the mkdir-based lock pattern from `resend-inbound-poll.sh`,
   with `kill -0`-based stale detection and EXIT/INT/TERM traps.
 - **`rss-summarize.sh` calls the rendered workspace copy of
-  `send-email.sh`** (`807ebf5` H4), not the unrendered repo template
+  `send-email.sh`** (`6ed4390` H4), not the unrendered repo template
   that still contained literal `${OWNER_EMAIL}`.
-- **`.pre-commit-config.yaml` secret scanner hardened** (`807ebf5` C4):
+- **`.pre-commit-config.yaml` secret scanner hardened** (`6ed4390` C4):
   removed `docs/` from `ignore_paths`, anchored the regex to `^(...)$`,
   null-delimited the staged-files loop, added 8 missing token patterns
   (GitHub PATs incl. fine-grained, OpenAI `sk-proj-`/`sk-svcacct-`/
@@ -1801,37 +1801,37 @@ baseline.
 
 ### Removed
 
-- **Ollama** as the Mac Mini inference backend (`70c5015`). Brewfile
+- **Ollama** as the Mac Mini inference backend (`f6670b0`). Brewfile
   entry, `ollama-tune-brew.sh`, `OLLAMA_*` env vars, the start.sh
   Ollama section, and all references across wizard.py, start.sh,
   stop.sh, health-check.sh, update.sh, and wiki-compile.sh.
   (The specialist-nodes path still uses Ollama on separate RPi/Mac
   hardware — intentionally out of scope.)
-- **`configs/Modelfile`** (`a2c9f7c`) — custom Ollama Modelfile
+- **`configs/Modelfile`** (`26ddbdb`) — custom Ollama Modelfile
   template. v0.3.0 already stopped using it; the file is now gone.
   `wizard.py` step 3's Modelfile-rsync-and-create block and step 10's
   Modelfile-patching block are both removed.
-- **`scripts/trigger-task.sh`** (`a2c9f7c`) — POSTs to `/api/sessions`
+- **`scripts/trigger-task.sh`** (`26ddbdb`) — POSTs to `/api/sessions`
   which OpenClaw 2026.4 removed. `scripts/agent-exec.sh` is the
   canonical dispatcher; the blog-post launchd plist migrated over.
-- **`launchd/*.plist.template`** (10 files, `a2c9f7c`) — dead code.
+- **`launchd/*.plist.template`** (10 files, `26ddbdb`) — dead code.
   `scripts/install-launchd.sh` writes all plists inline via its
   `write_plist` helper. The templates had been drifting out of sync.
-- **`mcp-searxng` service** (`807ebf5` H6) — replaced by the native
+- **`mcp-searxng` service** (`6ed4390` H6) — replaced by the native
   SearXNG provider in `openclaw.json`.
-- **6 LLM-invoking launchd plists** (`807ebf5` H5) — replaced by
+- **6 LLM-invoking launchd plists** (`6ed4390` H5) — replaced by
   `openclaw cron` entries (see Added). ~236 lines from
   `install-launchd.sh`.
 
 ### Fixed
 
 - **`install.sh` supply-chain: `curl | sh` → `brew install uv`**
-  (`4812def`). The bootstrap was running
+  (`00a38b9`). The bootstrap was running
   `curl -LsSf https://astral.sh/uv/install.sh | sh` with no checksum /
   signature verification — compromised astral.sh or MITM would get RCE
   on the install host. Switched to `brew install uv` (Homebrew formula
   pins the source SHA256). Brewfile declaration stays.
-- **`wizard.py remote_run` shell-injection hardening** (`e40729f`).
+- **`wizard.py remote_run` shell-injection hardening** (`f1783df`).
   Four call sites fixed: `tmux_run_job()` now `shlex.quote`s `window` /
   `log_file` / `exit_file`; `step_calendars` MKCALENDAR path-validates
   `radicale_user` and calendar `name` against `[A-Za-z0-9_-]+` before
@@ -1841,60 +1841,60 @@ baseline.
   `[A-Za-z0-9._-]+` rather than blindly trusting `id -un`. None were
   exploitable today but all were fragile.
 - **`update.sh` / `update-specialist.sh` T2 source-config regression**
-  (`807ebf5` C1). Replaced the
+  (`6ed4390` C1). Replaced the
   `[[ -f $CONFIG_FILE ]] && source $CONFIG_FILE` pattern (which would
   execute any shell code in `~/.opendeclawed/config` via the
   bind-mount) with the grep-based `config_get` helper.
 - **`health-check.sh` alert path dies on unset `SLACK_WEBHOOK`**
-  (`807ebf5` C3). Under `set -euo pipefail` the alert block crashed
+  (`6ed4390` C3). Under `set -euo pipefail` the alert block crashed
   with `SLACK_WEBHOOK: unbound variable` BEFORE the Telegram fallback
   could run. Defaulted `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN`,
   `TELEGRAM_CHAT_ID`, and `RESTIC_PASSWORD` to empty inside the alert
   block while keeping fail-fast for the main checks.
-- **`wizard.py` auth-profile path shlex-quoted `~`** (`807ebf5` H1).
+- **`wizard.py` auth-profile path shlex-quoted `~`** (`6ed4390` H1).
   Single-quoted `~` suppresses tilde expansion; added `_remote_home()`
   (resolves remote `$HOME` once per session) and
   `_resolve_remote_path()`. `remote_write_file` now resolves before
   quoting. All 4 `remote_write_file` sites audited; only the vdirsyncer
   config write had a `~`-prefix path.
-- **`wizard.py` `append_env` writes `$HOME` literally** (`807ebf5` M6).
+- **`wizard.py` `append_env` writes `$HOME` literally** (`6ed4390` M6).
   Now `os.path.expanduser(os.path.expandvars(str(value)))` before
   writing; values with whitespace / `#` / quote chars get properly
   quoted for `.env` parsers.
-- **`compaction.reserveTokens` silently floored at 20000** (`807ebf5`
+- **`compaction.reserveTokens` silently floored at 20000** (`6ed4390`
   C5). Set `reserveTokensFloor: 0` explicitly so our 12000 setting
   actually sticks. Verified `maxHistoryShare` and `tools.exec.security
   "full"` are real schema fields (the `sandbox explain` output doesn't
   show them because sandbox and `tools.exec` are independent subsystems
   — documented inline).
-- **mlx-vlm fictional version string `0.9.0` → `0.4.4`** (`e89254f`,
-  partial `807ebf5`). Upstream Blaizzy/mlx-vlm has no 0.9.0 release;
-  `uv` was silently resolving the fake pin to the real 0.4.4. `807ebf5`
-  dropped the pin from `install.sh`; `e89254f` swept every remaining
+- **mlx-vlm fictional version string `0.9.0` → `0.4.4`** (`4bb7c0f`,
+  partial `6ed4390`). Upstream Blaizzy/mlx-vlm has no 0.9.0 release;
+  `uv` was silently resolving the fake pin to the real 0.4.4. `6ed4390`
+  dropped the pin from `install.sh`; `4bb7c0f` swept every remaining
   reference across `CLAUDE.md`, `.env.example`, `Brewfile`, `start.sh`,
   `apply-mlx-patches.sh`, `wizard.py`, `docs/performance.md`,
   `docs/upstream-prs/`, and `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
   User-facing install messages drop the pin entirely; measured/tested
   artefacts pin to concrete `0.4.4`.
-- **`agents.list[0].model` cutover miss** (`a6a3ad3`) —
+- **`agents.list[0].model` cutover miss** (`7e2d426`) —
   `ollama/${OLLAMA_MODEL_TAG}` → `mlx-lm/${MLX_MODEL_ID}`.
 
 ### Security
 
-- **Pre-commit secret scanner now covers `docs/`** (`807ebf5` C4) with
+- **Pre-commit secret scanner now covers `docs/`** (`6ed4390` C4) with
   anchored regex, null-delimited file loop, and 8 additional token
   patterns (see Changed).
 - **`update.sh` / `update-specialist.sh` no longer source
-  user-writable config files** (`807ebf5` C1) — threat model T2. Uses
+  user-writable config files** (`6ed4390` C1) — threat model T2. Uses
   the grep-based `config_get` helper.
 - **`health-check.sh` alert path hardened** against unset-variable
-  crashes (`807ebf5` C3) so genuine failures actually reach the
+  crashes (`6ed4390` C3) so genuine failures actually reach the
   operator via Telegram.
 - **Shell-injection hardening across `wizard.py remote_run`**
-  (`e40729f`) — see Fixed.
-- **Supply-chain: `uv` installed via `brew`** (`4812def`) instead of
+  (`f1783df`) — see Fixed.
+- **Supply-chain: `uv` installed via `brew`** (`00a38b9`) instead of
   unverified `curl | sh`.
-- **Two upstream mlx bugs tracked publicly** (`458e83e`):
+- **Two upstream mlx bugs tracked publicly** (`8a9373f`):
   `ml-explore/mlx-lm#1142` (opened by us, fixes #1125) and
   `Blaizzy/mlx-vlm#974` (opened independently; our local patch #2 will
   retire when their stricter `_streamable_prefix` fix merges — it
@@ -1939,20 +1939,20 @@ commits:
 
 - **`wizard.py::store_remote_secret` crashed with
   `errSecInteractionNotAllowed`** when writing to the Mac Keychain in
-  any headless context (commit `931e30a`). Per `CLAUDE.md` +
+  any headless context (commit `dcfdfa0`). Per `CLAUDE.md` +
   `SECURITY.md`, Keychain was already rejected as a secret store;
   every caller already writes the same value to `secrets.env` via its
   paired `store_secret` / `append_env` call. Made the function a no-op
   with a deprecation comment — all call sites remain valid.
 - **`wizard.py::step_cloudflare_dns` hard-exited after 3 failed token
-  validation attempts** (`931e30a`), correct for interactive typo
+  validation attempts** (`dcfdfa0`), correct for interactive typo
   correction but wrong for non-interactive where the seeded token may
   be stale. In `NON_INTERACTIVE` mode the step now verifies once and,
   on failure, warns + skips DNS record provisioning (trusts that a
   prior install has already created the records). Still marks the
   step complete.
 - **`wizard.py::step_generate_configs` never wrote the radicale config
-  or users file** (`931e30a`). The container crash-looped with
+  or users file** (`dcfdfa0`). The container crash-looped with
   `Failed to load config file '/config/config'` on every fresh install
   because `configs/radicale-config` was never copied into
   `~/.opendeclawed/radicale/config/`. Step 10 now mkdirs the config +
@@ -1961,22 +1961,22 @@ commits:
   separate `health` account, consuming `RADICALE_PASSWORD` and
   `RADICALE_HEALTH_PASSWORD` from the seed generator.
 - **`wizard.py::tmux_run_job` hardcoded `_ssh_base()` for log tail
-  + exit poll** (`f87c190` / `300e6d0`). In `LOCAL_MODE` this tried
+  + exit poll** (`bd16bed` / `1a86ca5`). In `LOCAL_MODE` this tried
   to SSH to a non-existent `~/.ssh/opendeclawed` key on
   `localhost`. Added a `LOCAL_MODE` branch that spawns a local
   `bash -c` subprocess for both the tail and the poll.
 - **`start.sh` missing `--remove-orphans`** on `docker compose up`
-  (`1080d09`) meant stale containers from a prior crashed run
+  (`e3397d1`) meant stale containers from a prior crashed run
   survived across restarts — `mcp-searxng-1` kept coming back as an
   orphan after the H6 cleanup removed its service definition.
-- **`start.sh` had no pre-`down` sweep** (`1080d09`). `--remove-orphans`
+- **`start.sh` had no pre-`down` sweep** (`e3397d1`). `--remove-orphans`
   only removes containers for services that no longer exist in the
   compose file; half-created "Created"-state containers from a
   crashed `up` attempt survived and caused `container name already in
   use` errors on the next run. Added `docker compose down
   --remove-orphans` before `up` — idempotent on a healthy stack,
   a no-op on a clean host.
-- **`start.sh` had no concurrency lock** (`9d02791`). Installing the
+- **`start.sh` had no concurrency lock** (`c6a3582`). Installing the
   launchd plists via `install-launchd.sh` fires `com.opendeclawed.start`
   immediately (`RunAtLoad=true`), racing the wizard's own
   `tmux_run_job`-spawned `start.sh`. Both then fought over
@@ -1986,7 +1986,7 @@ commits:
   (`start.sh` is expected to return only once the stack is up) and
   an early-exit-if-healthy optimisation for the second runner.
 - **`docker-compose.yml` radicale healthcheck hardcoded
-  `health:health`** (`f00307c`) but the wizard generated a random
+  `health:health`** (`c0ca211`) but the wizard generated a random
   `RADICALE_HEALTH_PASSWORD`. Result: healthcheck failed with HTTP
   401 on every install; gateway's `depends_on: radicale:
   service_healthy` blocked it from starting; wizard step 21 always
@@ -1995,14 +1995,14 @@ commits:
   sources `secrets.env` before running `docker compose` so the var
   is available at compose parse time.
 - **`docker-compose.yml` gateway `env_file` only loaded `.env`**
-  (`52dce61`), not `secrets.env`. `openclaw.json` uses
+  (`7361f52`), not `secrets.env`. `openclaw.json` uses
   `secret://OPENCLAW_GATEWAY_TOKEN` style references which resolve
   at runtime from the gateway process's env vars. Result:
   `docker exec gateway node dist/index.js cron add` failed with
   `GatewaySecretRefUnavailableError` for every one of the 6 native
   cron jobs. Added `secrets.env` as a second `env_file` entry.
-- **`--prefill-step-size 4096` (`807ebf5` M3) OOMs Metal on our
-  hardware** (`b06d9cd`). Team G's claim was based on lmstudio-js
+- **`--prefill-step-size 4096` (`6ed4390` M3) OOMs Metal on our
+  hardware** (`a810922`). Team G's claim was based on lmstudio-js
   #507 — different model, different silicon. On our M4 Pro 24 GB +
   Gemma 4 26B-A4B + TurboQuant KV + ~21k-token prompts it reliably
   crashes with `[METAL] Command buffer execution failed:
@@ -2011,7 +2011,7 @@ commits:
   `terminated`. Reverted to the mlx-vlm default (512); kept the
   `MLX_PREFILL_STEP_SIZE` env hook in `start.sh` for future
   experimentation but not as a default.
-- **`start.sh` loaded secrets AFTER `envsubst`** (`d942fbf`). Skill
+- **`start.sh` loaded secrets AFTER `envsubst`** (`0708794`). Skill
   scripts like `send-email.sh` have `${OWNER_EMAIL}` placeholders that
   must be baked in at install time (the security boundary against
   attacker-controlled recipients). The envsubst pass ran before the
@@ -2020,7 +2020,7 @@ commits:
   outbound mail on every install. Added an early-load block for
   `.env` + `secrets.env` right after the banner.
 - **`tests/verify-schedule.sh` asserted CLI-flag substrings instead
-  of structured JSON fields** (`f347153`). Team B flagged the risk in
+  of structured JSON fields** (`28b9c62`). Team B flagged the risk in
   their report: "Dave will discover this on first run and can swap
   to a looser match if needed." The openclaw CLI stores cron jobs as
   structured JSON with concrete fields (`sessionTarget`,
@@ -2061,11 +2061,11 @@ verify on first fire" caveat in the H5 cron migration.
 
 ### Second dress-rehearsal pass (2026-04-11)
 
-One new bug surfaced, fixed in commit `6c225da`:
+One new bug surfaced, fixed in commit `6a6b45b`:
 
 - **`install-launchd.sh::write_plist()` printed `[OK] Loaded:` even
   when the load silently failed.** The plist comment I added in
-  `b06d9cd` (the `--prefill-step-size` revert) contained literal
+  `a810922` (the `--prefill-step-size` revert) contained literal
   double-hyphen CLI flag names, which XML forbids inside comments
   per the spec. `plutil -lint` correctly rejected the file, but
   `launchctl load -w` was more lenient and just silently ignored the
@@ -2130,7 +2130,7 @@ in `docs/dress-rehearsal.md` is now validated end-to-end.
   `scripts/apply-mlx-patches.sh` once merged.
 - **`specialist-firstrun.sh.template:26`** has the same T2
   source-config regression pattern as `update.sh` (C1). Flagged during
-  the `807ebf5` audit but not touched — specialist-nodes still use
+  the `6ed4390` audit but not touched — specialist-nodes still use
   Ollama, was out of scope for the Mini cleanup. Fix it when the
   specialist-nodes path comes back into scope.
 - **Telegram cron `--to user:${TELEGRAM_USER_ID}` format** is
@@ -2149,7 +2149,7 @@ in `docs/dress-rehearsal.md` is now validated end-to-end.
   external reviewers / 1 contributor it fails our supply-chain gate.
   Draft `switch-fork.sh` / `gateway-patch.sh` / `verify-prompt-cache.sh`
   are ready; re-evaluate trust once the repo crosses 14 days.
-- **Hard rebuild (wizard Option B) pending.** The `807ebf5` cleanup
+- **Hard rebuild (wizard Option B) pending.** The `6ed4390` cleanup
   arc was applied in-place; a clean wipe + re-wizard run on the real
   Mini is still outstanding.
 - **`docs/tests/e2e-test-plan.md` has never been executed.** 30 tests,
