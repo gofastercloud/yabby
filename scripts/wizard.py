@@ -3431,13 +3431,39 @@ CRON_JOBS: list[dict[str, str]] = [
         "schedule": "0 10 * * *",
         "message": "Run the news-digest workflow: fetch today's security RSS feeds, summarise the top stories, and deliver a concise Telegram summary.",
     },
-    # "Blog post" cron entry removed — the daily blog post is now a
-    # host-side launchd job (com.opendeclawed.post-daily-blog) running
-    # scripts/post-daily-blog.sh directly against mlx-vlm + the Ghost
-    # Admin API. It doesn't need the OpenClaw session/agent machinery
-    # (the previous entry called the post-blog skill via the gateway
-    # which only ever created drafts anyway). See
-    # scripts/install-launchd.sh for the plist.
+    {
+        # Daily news roundup blog post. Published at 15:00 local time
+        # (Australia/Sydney) = 05:00 UTC. The agent invokes the existing
+        # scripts/post-daily-blog.sh via its `exec` tool — the host
+        # scripts/ directory is bind-mounted read-only into the gateway
+        # container at /opt/opendeclawed-scripts (see docker-compose.yml).
+        #
+        # This is deliberately routed through openclaw cron + an agent
+        # turn rather than a standalone launchd plist, per the
+        # "no magic outside the openclaw ecosystem" architectural rule
+        # (CLAUDE.md § Scheduled work). The agent's delivery channel
+        # (--announce --channel telegram) ships the resulting summary
+        # to the operator. The script itself is idempotent by slug
+        # (`daily-YYYY-MM-DD`) so re-runs on the same day are no-ops.
+        "name": "Daily news roundup",
+        "schedule": "0 5 * * *",
+        "message": (
+            "Publish today's daily news roundup blog post. "
+            "Use your `exec` tool to run: "
+            "`bash /opt/opendeclawed-scripts/post-daily-blog.sh`. "
+            "The script is self-contained: it fetches the RSS feeds, "
+            "enriches the top items via SearXNG, calls the local "
+            "mlx-vlm server for the post body, publishes to Ghost, "
+            "and sends its own Telegram with the post URL. "
+            "It is idempotent by date-slug — re-runs on the same day "
+            "exit 0 with 'already exists'. "
+            "When the script finishes, your final response should be a "
+            "one-paragraph summary: whether a new post was created or "
+            "it was a no-op, the post URL if any, and any notable "
+            "warnings from the script's stdout. Keep it under 400 "
+            "characters — the announce channel will Telegram this as-is."
+        ),
+    },
     {
         "name": "Email prioritize",
         "schedule": "*/15 * * * *",
