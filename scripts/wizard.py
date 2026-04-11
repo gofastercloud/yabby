@@ -3431,11 +3431,13 @@ CRON_JOBS: list[dict[str, str]] = [
         "schedule": "0 10 * * *",
         "message": "Run the news-digest workflow: fetch today's security RSS feeds, summarise the top stories, and deliver a concise Telegram summary.",
     },
-    {
-        "name": "Blog post",
-        "schedule": "30 10 * * *",
-        "message": "Write and publish a blog post based on today's security news via the post-blog skill. Target 800-1200 words. Draft-only unless the user has explicitly approved auto-publishing.",
-    },
+    # "Blog post" cron entry removed — the daily blog post is now a
+    # host-side launchd job (com.opendeclawed.post-daily-blog) running
+    # scripts/post-daily-blog.sh directly against mlx-vlm + the Ghost
+    # Admin API. It doesn't need the OpenClaw session/agent machinery
+    # (the previous entry called the post-blog skill via the gateway
+    # which only ever created drafts anyway). See
+    # scripts/install-launchd.sh for the plist.
     {
         "name": "Email prioritize",
         "schedule": "*/15 * * * *",

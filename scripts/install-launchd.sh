@@ -569,16 +569,65 @@ write_plist "com.opendeclawed.scan-images" "<?xml version=\"1.0\" encoding=\"UTF
 </dict>
 </plist>"
 
-# ── 8-10 removed ─────────────────────────────────────────────────────────────
-# The news-digest, blog-post, calendar-summary, email-prioritize,
-# rss-summarize, and wiki-compile plists were deleted in the migration from
-# launchd-driven scheduled LLM turns to native OpenClaw cron. The wizard's
+# ── 8,10 removed ─────────────────────────────────────────────────────────────
+# The news-digest, calendar-summary, email-prioritize, rss-summarize, and
+# wiki-compile plists were deleted in the migration from launchd-driven
+# scheduled LLM turns to native OpenClaw cron. The wizard's
 # `step_register_cron_jobs` registers these as `openclaw cron add` entries
 # with `--session isolated --light-context`, which prevents the scheduled
 # turns from polluting the main agent session (the root cause of the 565 KB
 # session JSONL runaway hit during the dogfood install). See
 # `scripts/wizard.py::step_register_cron_jobs` and
 # `tests/skill-bench/RECOMMENDATION-2026-04-10.md` for details.
+#
+# post-daily-blog (section 9 below) is the exception: it calls mlx-vlm
+# DIRECTLY and the Ghost Admin API DIRECTLY, without ever touching the
+# gateway container or an agent session. The reason the other LLM-
+# invoking jobs moved to openclaw cron (session JSONL runaway) doesn't
+# apply here, so a plain launchd plist is the right fit.
+
+# ── 9. com.opendeclawed.post-daily-blog ──────────────────────────────────────
+# Daily at 09:00 local time: fetch RSS + SearXNG, hand to mlx-vlm,
+# publish to Ghost with slug=daily-YYYY-MM-DD and tag=bot-authored,
+# send a Telegram link on success. Idempotent by slug — running twice in
+# a day is a no-op. Wrapped in notify-on-failure.sh so a non-zero exit
+# (mlx-vlm down, Ghost down, LLM garbage output, etc.) also alerts via
+# Telegram. See scripts/post-daily-blog.sh for the pipeline details.
+write_plist "com.opendeclawed.post-daily-blog" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.post-daily-blog</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
+        <string>post-daily-blog</string>
+        <string>--</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/post-daily-blog.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>9</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/post-daily-blog.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/post-daily-blog.log</string>
+</dict>
+</plist>"
 
 # ── 11. com.opendeclawed.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
@@ -629,10 +678,11 @@ printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 sec
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
 printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min (wrapped in notify-on-failure)\n"
 printf "  com.opendeclawed.scan-images      — daily container vuln scan at 03:30 (grype, notify-on-failure)\n"
+printf "  com.opendeclawed.post-daily-blog  — daily LLM blog post at 09:00 (mlx-vlm + Ghost + Telegram)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n"
 printf "${BOLD}LLM-invoking scheduled jobs are now native OpenClaw cron:${RESET}\n"
-printf "  news-digest, blog-post, calendar-summary, email-prioritize,\n"
+printf "  news-digest, calendar-summary, email-prioritize,\n"
 printf "  rss-summarize, wiki-compile — all registered via the wizard's\n"
 printf "  step_register_cron_jobs step and visible via:\n"
 printf "      docker exec opendeclawed-openclaw-gateway-1 node dist/index.js cron list\n"
