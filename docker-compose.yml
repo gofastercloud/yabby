@@ -79,9 +79,16 @@ services:
       OPENDECLAWED_STATE_DIR: "/home/node/.openclaw"
       OPENDECLAWED_LOG_DIR: "/home/node/.openclaw/logs"
     extra_hosts:
-      # Resolves host.docker.internal to the Docker host bridge IP so the agent
-      # can reach Ollama running natively on the host.
-      - "host.docker.internal:host-gateway"
+      # v0.6.0: host.docker.internal is HIJACKED to point at the prompt-shield
+      # container's static egress IP, NOT the real Docker host bridge. This
+      # is the load-bearing trick that keeps openclaw.json untouched while
+      # routing every LLM call through the injection-screening proxy — the
+      # gateway still reads "http://host.docker.internal:11435/v1" from its
+      # config, has no knowledge that a proxy exists, and cannot bypass it.
+      # Direct egress to the real host:11435 is additionally denied by the
+      # egress firewall (configs/egress-firewall.sh § gateway). See
+      # docs/prompt-shield-architecture.md for the full design.
+      - "host.docker.internal:172.28.0.40"
     volumes:
       # HOST side: ~/.opendeclawed/ is OpenDeclawed's installer convention.
       # CONTAINER side: ~/.openclaw/ is OpenClaw's upstream convention — the
@@ -174,6 +181,111 @@ services:
       searxng:
         condition: service_healthy
       radicale:
+        condition: service_healthy
+      prompt-shield:
+        condition: service_healthy
+
+  # ── prompt-shield ─────────────────────────────────────────────────────────
+  # v0.6.0: injection-screening proxy in front of mlx_vlm.server. See
+  # docs/prompt-shield-architecture.md for the design rationale and threat
+  # model. Defence-in-depth, not a load-bearing security control — the real
+  # controls are the egress firewall and the isolated-session cron model.
+  #
+  # Callers (currently just openclaw-gateway, via the extra_hosts hijack
+  # above) see a standard OpenAI-compatible endpoint at
+  #   http://host.docker.internal:11435/v1
+  # and have no idea a proxy exists. That's the whole point — see the
+  # "Strict separation of controls" section of the architecture doc.
+  #
+  # Hardening:
+  #   - Distroless Python base (no shell, no package manager, no coreutils)
+  #   - read_only root, tmpfs for /tmp
+  #   - cap_drop ALL, no-new-privileges, non-root UID 65532
+  #   - Single worker (DeBERTa model is ~800 MB resident; replicating it
+  #     per worker would OOM the 1 GB container limit)
+  prompt-shield:
+    # Built from ./prompt-shield/ by `docker compose build prompt-shield`
+    # (or implicitly by `docker compose up`). Unlike the other images in
+    # this file, the prompt-shield image is BUILT locally from source in
+    # this repo and has no external registry digest to pin — the supply
+    # chain is the git history + signed commits. scripts/scan-images.sh
+    # deliberately skips images prefixed with `opendeclawed/` for the
+    # same reason (see the filter in that script).
+    build:
+      context: ./prompt-shield
+      dockerfile: Dockerfile
+    image: opendeclawed/prompt-shield:dev
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    restart: unless-stopped
+    user: "65532:65532"
+    environment:
+      TZ: ${TZ:-UTC}
+      # Real upstream mlx-vlm. Resolved via the extra_hosts entry below,
+      # which points at host-gateway (the actual Docker host bridge) —
+      # distinct from the gateway's hijacked value.
+      PROMPT_SHIELD_UPSTREAM: "http://host.docker.internal:11435/v1"
+      PROMPT_SHIELD_UPSTREAM_TIMEOUT: "300"
+      LOG_LEVEL: "INFO"
+    env_file:
+      # secrets.env supplies TELEGRAM_BOT_TOKEN + TELEGRAM_USER_ID so
+      # rejection alerts can fire. Any other vars in secrets.env are
+      # inert here — the Shield reads only those two.
+      - ${OPENDECLAWED_SECRETS_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/secrets.env}
+    tmpfs:
+      # Distroless + read_only root means Python needs a writable /tmp for
+      # matplotlib-style temp files (transformers touches it during model
+      # warmup). 32 MB is plenty.
+      - /tmp:size=32m,mode=1777
+    extra_hosts:
+      # Shield talks to the REAL mlx_vlm.server on the macOS host via the
+      # Docker host-gateway magic. This is the unmodified historical
+      # behaviour that the gateway USED to have — the hijack on the
+      # gateway's extra_hosts (above) is what redirects through here.
+      - "host.docker.internal:host-gateway"
+    networks:
+      openclaw-egress:
+        # Static IP — must stay in sync with:
+        #   docker-compose.yml gateway.extra_hosts (hijack target)
+        #   configs/egress-firewall.sh PROMPT_SHIELD_IP
+        #   docs/prompt-shield-architecture.md topology section
+        ipv4_address: 172.28.0.40
+    dns:
+      # Blocky's egress leg — the Shield is not on openclaw-internal so it
+      # can't reach 172.27.0.53 directly.
+      - 172.28.0.53
+    labels:
+      # Dozzle picks this up automatically via the Docker socket watch;
+      # these labels just surface it in the UI with a readable name.
+      dev.dozzle.group: "opendeclawed"
+      dev.dozzle.name: "prompt-shield"
+    healthcheck:
+      # Internal /healthz — 200 when classifier is loaded. Uses distroless
+      # stdlib urllib (no curl/wget in the image).
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:11435/healthz', timeout=2).status==200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Model load from the baked-in /opt/hf-cache takes ~5s; 60s gives
+      # headroom for slow first boots.
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          # DeBERTa-v3-base peaks around 800 MB resident on CPU. 1024 MB
+          # leaves headroom for Python + httpx + asyncio + uvicorn.
+          memory: 1024m
+          cpus: "1.0"
+    depends_on:
+      blocky:
         condition: service_healthy
 
   # ── radicale ──────────────────────────────────────────────────────────────

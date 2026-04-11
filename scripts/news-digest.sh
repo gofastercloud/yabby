@@ -439,29 +439,10 @@ if [[ ! -s "$TMP_PROMPT" ]]; then
   die "Prompt file is empty — aborting"
 fi
 
-# ── Prompt injection pre-filter ───────────────────────────────────────────────
-# Screen the article content (from 16 external RSS feeds) for injection payloads
-# before it reaches the agent. guard.py uses ProtectAI's DeBERTa-v3-base
-# prompt-injection-v2 (ungated, Apache 2.0, ~30-50ms CPU per check on M4 Pro).
-# Exit 1 (injection detected) → abort. Exit 2 (model unavailable) → warn + continue.
-GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
-if [[ -f "$GUARD_SCRIPT" ]]; then
-  info "Running prompt injection guard on feed content..."
-  GUARD_RC=0
-  python3 "$GUARD_SCRIPT" --source "news-digest feed content" < "$TMP_PROMPT" || GUARD_RC=$?
-  if [[ $GUARD_RC -eq 1 ]]; then
-    warn "Prompt injection detected in feed content — aborting digest to prevent agent manipulation"
-    warn "Check ${LOG_FILE} for details. Remove the flagged item from feeds and re-run."
-    exit 1
-  elif [[ $GUARD_RC -eq 2 ]]; then
-    warn "guard.py unavailable (model not installed?) — proceeding without injection screening"
-    warn "Install: uv pip install transformers torch"
-  else
-    ok "Feed content passed injection guard"
-  fi
-else
-  warn "guard.py not found — skipping injection screening"
-fi
+# Injection screening is handled by the Prompt Shield container — see
+# docs/prompt-shield-architecture.md. The agent-exec dispatch below
+# routes through the gateway, which transparently goes through the
+# Shield on every LLM call.
 
 # ── Dispatch to OpenClaw via agent-exec ──────────────────────────────────────
 # Agent-exec shells into the gateway container and runs `openclaw agent` with

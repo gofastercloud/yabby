@@ -440,7 +440,7 @@ rehearsal does not.
 | **Cloudflare tunnel CREATE path** | Our wizard creates the tunnel via REST API on first run. Every rehearsal preserves the tunnel id, so we test the **idempotent reuse** path on every pass — we have not exercised the create-from-scratch path since v0.4.0. |
 | **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `bordersquirrel.io`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
 | **The interactive wizard (no `--seed`)** | Every rehearsal uses `--seed` non-interactive mode. The Rich TUI prompt code paths are completely untested in the rehearsal. |
-| **`transformers` + `torch` + DeBERTa guard model download** | ~500 MB on first `uv sync --extra guard`. Currently degrades fail-open if missing — verified during rehearsals — but the install path was never exercised. |
+| **Prompt Shield container build path (v0.6.0+)** | The prompt-shield image is built from source in `prompt-shield/` by `docker compose build prompt-shield`. First build pulls the Python base + torch CPU wheel + transformers + sentencepiece + pre-downloads the ~370 MB DeBERTa-v3 classifier INTO the image so runtime is offline. Cold build is slow (~10-15 min) and any HuggingFace outage during build blocks the whole install. Subsequent builds hit the layer cache. Replaces the pre-v0.6.0 `uv sync --extra guard` host-level install. See `docs/prompt-shield-architecture.md`. |
 
 ### Medium-risk gaps
 
