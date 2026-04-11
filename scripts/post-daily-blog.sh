@@ -423,6 +423,38 @@ if [[ $RSS_RC -ne 0 ]]; then
 fi
 ok "RSS + SearXNG payload built ($(wc -c < "$TMP_PAYLOAD") bytes)"
 
+# ── Prompt injection guard ─────────────────────────────────────────────────
+# Stopgap until the v0.6.0 opendeclawed-prompt-proxy ships. Screens the
+# concatenated RSS titles + article snippets + SearXNG results before
+# handing to mlx-vlm. Mirrors the pattern from rss-summarize.sh / news-digest.sh.
+# Fail-open on model unavailable (exit 2): the agent's SOUL.md spotlighting
+# is the backstop, and v0.6.0 will replace this with network-level enforcement.
+GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
+if [[ -f "$GUARD_SCRIPT" ]]; then
+  # Extract every title/summary/search-snippet into one plain-text blob for the guard
+  GUARD_TEXT="$(PAYLOAD_FILE="$TMP_PAYLOAD" python3 -c "
+import json, os, sys
+p = json.load(open(os.environ['PAYLOAD_FILE'], 'r', encoding='utf-8'))
+parts = []
+for item in p.get('items', []):
+    parts.append(item.get('title', ''))
+    parts.append(item.get('summary', ''))
+    for r in (item.get('searxng_results') or []):
+        parts.append(r.get('title', ''))
+        parts.append(r.get('content', ''))
+sys.stdout.write('\n'.join(x for x in parts if x))
+" 2>/dev/null || true)"
+  if [[ -n "$GUARD_TEXT" ]]; then
+    GUARD_RC=0
+    printf '%s' "$GUARD_TEXT" | uv run python "$GUARD_SCRIPT" --source "post-daily-blog RSS+SearXNG content" || GUARD_RC=$?
+    case "$GUARD_RC" in
+      0) ok "RSS+SearXNG content passed injection guard" ;;
+      1) die 4 "Prompt injection detected in daily-blog source content — aborting post" ;;
+      2) warn "guard.py unavailable — proceeding without screening (v0.6.0 proxy will make this impossible)" ;;
+    esac
+  fi
+fi
+
 # ── LLM call: hand payload to mlx-vlm, parse structured JSON response ─────
 info "Calling mlx-vlm for blog post generation..."
 TMP_LLM_OUT="$(mktemp /tmp/daily-blog-llm.XXXXXX.json)"

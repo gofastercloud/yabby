@@ -70,6 +70,14 @@ services:
       # list-calendar) need the in-container path to secrets.env. They check
       # this env var before falling back to $HOME/.opendeclawed/secrets.env.
       OPENDECLAWED_SECRETS_FILE: "/home/node/.openclaw/secrets.env"
+      # State + log dirs for host-side scripts invoked via the agent's `exec`
+      # tool (check-advisories.sh, future migrated cron jobs). Both point at
+      # the bind-mounted ~/.opendeclawed → /home/node/.openclaw region so
+      # their dedup state files survive container restarts and stay in sync
+      # with anything the host writes. Scripts honour these env vars with
+      # a ${HOME}/.opendeclawed fallback for direct host invocation.
+      OPENDECLAWED_STATE_DIR: "/home/node/.openclaw"
+      OPENDECLAWED_LOG_DIR: "/home/node/.openclaw/logs"
     extra_hosts:
       # Resolves host.docker.internal to the Docker host bridge IP so the agent
       # can reach Ollama running natively on the host.

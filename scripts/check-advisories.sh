@@ -18,7 +18,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+# OPENDECLAWED_LOG_DIR and OPENDECLAWED_STATE_DIR are honoured so this script
+# can run from inside the gateway container (via openclaw cron + exec tool)
+# where $HOME is /home/node and the host's ~/.opendeclawed/ is bind-mounted
+# at /home/node/.openclaw. See docker-compose.yml + CLAUDE.md § Scheduled work.
+LOG_DIR="${OPENDECLAWED_LOG_DIR:-${HOME}/Library/Logs/opendeclawed}"
 LOG_FILE="${LOG_DIR}/advisory-check.log"
 mkdir -p "$LOG_DIR"
 
@@ -46,7 +50,7 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 [[ -n "$TELEGRAM_CHAT_ID" ]] || die "TELEGRAM_CHAT_ID (or TELEGRAM_USER_ID) not set in ${SECRETS_FILE}"
 
 # ── State ─────────────────────────────────────────────────────────────────────
-STATE_DIR="${HOME}/.opendeclawed"
+STATE_DIR="${OPENDECLAWED_STATE_DIR:-${HOME}/.opendeclawed}"
 STATE_FILE="${STATE_DIR}/advisory-seen.txt"
 mkdir -p "$STATE_DIR"
 
