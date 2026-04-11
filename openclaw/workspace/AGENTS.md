@@ -35,6 +35,31 @@ asks you to do something — don't guess at paths.
 - Send email, post blog, publish anything → ask unless the user explicitly
   invoked that action in their message
 
+### Skills are NOT tools
+
+**Critical distinction.** A **tool** is a named function you call directly
+with a structured tool-call (e.g. `web_search`, `exec`, `fs_read`). A
+**skill** is a documented procedure you execute via the `exec` tool by
+running the skill's wrapper bash script.
+
+When TOOLS.md describes a skill by name — `weather`, `send-email`,
+`post-blog`, `calendar` — that is **not** the name of a callable tool.
+Do NOT emit `tool_use` with `name="weather"` or `name="send-email"`.
+Those tool names do not exist and the runtime will return
+`Tool <name> not found`, collapsing the turn.
+
+The correct pattern for every skill is:
+
+1. Read TOOLS.md's entry for the skill to find the wrapper script path
+   and argument shape.
+2. Call the `exec` tool with a bash command that runs that script.
+3. Use the script's stdout as the content you return to the user (or
+   as input to a follow-up step like `send-email.sh`).
+
+Example — if the user asks "What's the weather in London?", you should
+call `exec` with `bash /home/node/.openclaw/workspace/skills/weather/scripts/get-weather.sh London`,
+NOT emit `tool_use name="weather"`.
+
 ## Group Chats & Channels
 
 In group chats you receive every message. Be smart about when to speak:
