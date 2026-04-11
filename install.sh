@@ -158,10 +158,26 @@ ok "mlx-vlm installed"
 #      the end. OpenAI-compatible clients (OpenClaw's gateway) end up with
 #      both the raw text and parsed calls, and trust the wrong one.
 # Both are applied by scripts/apply-mlx-patches.sh (idempotent).
-if [[ -f "${PROJECT_DIR:-$(pwd)}/scripts/apply-mlx-patches.sh" ]]; then
-  info "Applying local mlx-lm + mlx-vlm patches..."
-  bash "${PROJECT_DIR:-$(pwd)}/scripts/apply-mlx-patches.sh" \
+#
+# Locate the patch script in priority order:
+#   1. PROJECT_DIR override (operator can point us at an explicit clone)
+#   2. install.sh's own directory via BASH_SOURCE (works for `bash install.sh`
+#      from a clone, but BASH_SOURCE is empty/`-` for `curl | bash`)
+#   3. $(pwd) as the last-resort fallback
+# In curl|bash mode none of these will resolve to a clone, so the patch
+# step is skipped here and the wizard re-applies it during the SSH-driven
+# Mini install — see scripts/wizard.py step_install_dir.
+INSTALL_SH_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
+  INSTALL_SH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || INSTALL_SH_DIR=""
+fi
+PATCH_DIR="${PROJECT_DIR:-${INSTALL_SH_DIR:-$(pwd)}}"
+if [[ -f "${PATCH_DIR}/scripts/apply-mlx-patches.sh" ]]; then
+  info "Applying local mlx-lm + mlx-vlm patches from ${PATCH_DIR}..."
+  bash "${PATCH_DIR}/scripts/apply-mlx-patches.sh" \
     || warn "mlx patch application had issues — check output above"
+else
+  info "No local clone detected — wizard will apply mlx patches during the Mini install."
 fi
 
 # ── Mini connection details ───────────────────────────────────────────────────
