@@ -18,6 +18,47 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.3] — 2026-04-11
+
+**Cleanup fix for a stale openclaw plugin config entry discovered during
+the v0.6.x dress rehearsal.**
+
+`openclaw/openclaw.json` carried a `plugins.entries.searxng` block that
+configured the `searxng` plugin back in the 2026.3.x era. openclaw
+2026.3.24 stopped shipping `searxng` as a discrete plugin, so the block
+became a no-op and the CLI started logging this warning on every
+invocation:
+
+```
+plugins.entries.searxng: plugin not found: searxng
+  (stale config entry ignored; remove it from plugins config)
+```
+
+The warning was emitted inside a TUI-formatted box on stdout and then
+repeated ~50 times as a plain-text warning. Any script that piped
+`cron runs` / `cron list` / etc. through jq hit a parse error because
+the warning contaminated the JSON output — which broke the first
+attempt at writing the weather-skill debug probe in the same
+rehearsal.
+
+### Fixed
+
+- **`openclaw/openclaw.json`**: removed the `plugins.entries.searxng`
+  block. web_search via SearXNG still works unchanged through the
+  native `tools.web.search.provider: searxng` config line (which
+  reads `SEARXNG_BASE_URL` set in `docker-compose.yml`). No plugin
+  registration is needed for that path in 2026.3.24+.
+
+### Verified
+
+- `docker compose restart openclaw-gateway` + `openclaw cron list`
+  now produces clean JSON / TUI output with no "Config warnings" box
+  and no repeated plain-text spam.
+- Existing web_search tool path continues to work (previous rehearsal
+  evidence: cron probe `tool-probe-canary` returned
+  "2026-04-11 14:41 UTC" via web_search + SearXNG, validated before
+  this fix).
+
 ## [0.6.2] — 2026-04-11
 
 **HOTFIX for Prompt Shield classifier performance regression discovered

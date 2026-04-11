@@ -306,24 +306,17 @@
   },
 
   // ── Plugins ──────────────────────────────────────────────────────────────
-  // The stock `searxng` plugin ships disabled. Enable it explicitly and
-  // point it at our in-cluster SearXNG (reachable from the gateway via
-  // the openclaw-internal network). This replaces the old mcp-searxng
-  // sidecar which wrapped SearXNG over MCP/SSE.
-  "plugins": {
-    "entries": {
-      "searxng": {
-        "enabled": true,
-        "config": {
-          "webSearch": {
-            "baseUrl": "http://172.27.0.30:8080",
-            "categories": "general,news",
-            "language": "en"
-          }
-        }
-      }
-    }
-  },
+  // NOTE: the `searxng` plugin entry was removed in v0.6.3 after openclaw
+  // 2026.3.24 stopped shipping it as a discrete plugin. The CLI was loudly
+  // logging `plugins.entries.searxng: plugin not found: searxng (stale
+  // config entry ignored; remove it from plugins config)` on every call,
+  // dumping ~50 copies of that message into stdout for cron turns and
+  // contaminating anything piping `cron runs` through jq.
+  //
+  // web_search via SearXNG still works via tools.web.search.provider
+  // above, which uses the native web_search tool pointed at
+  // SEARXNG_BASE_URL (set in docker-compose.yml). No plugin config is
+  // required for that path in 2026.3.24+.
 
   // ── Channels ─────────────────────────────────────────────────────────────
   // Telegram only. dmPolicy=allowlist + allowFrom=[TELEGRAM_USER_ID] means
