@@ -24,6 +24,120 @@ parallel Opus agent teams. See `tests/skill-bench/RECOMMENDATION-2026-04-10.md`
 for the full migration story and `docs/performance.md` for the measured
 baseline.
 
+### Added — prompt prefix caching (2026-04-11)
+
+- **Blaizzy/mlx-vlm#995 + TurboQuant shape-fix** vendored in
+  `docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/` and applied
+  idempotently by `scripts/apply-mlx-patches.sh::patch_mlx_vlm_prompt_cache`.
+  PR #995 (from `@eloe`, OPEN upstream) adds a module-level
+  `_prompt_cache_states` dict, `get_prompt_cache_state()` helper, TTL
+  eviction, and `prompt_cache_state=` wiring through `stream_generate`
+  in all four generation paths. On top of that, our local TurboQuant
+  shape-fix corrects the cache-validation guard at `generate.py:780`
+  which used `c.keys.shape[2]` — for TurboQuant-quantized caches that
+  reflects the group size (1024), not the token offset, so every
+  cache-reuse attempt failed with `Cache shape mismatch: expected
+  seq=N, got 1024`. Fix trusts `c.offset` first.
+  Filed upstream feedback at
+  [Blaizzy/mlx-vlm#995 (comment)](https://github.com/Blaizzy/mlx-vlm/pull/995#issuecomment-4228263066).
+
+  **Measured impact on the live stack:** turn 1 (cold, 25 906 tok)
+  144 708 ms → turn 2 (warm, cache hit) **5 949 ms** — **~24× end-to-end
+  speedup** on back-to-back agent turns, or ~100× on raw prefill
+  (prefill tok/s goes from ~500 to ~44 789 on warm calls).
+
+- **`scripts/update.sh` upstream-PR drift check** (earlier, commit
+  `63753b6`) already polls ml-explore/mlx-lm#1142 and
+  Blaizzy/mlx-vlm#974; now also watches Blaizzy/mlx-vlm#995 implicitly
+  via the same drift-check mechanism so when any of the three merges
+  we get a warning to retire the local patch. See
+  `docs/upstream-prs/03-*/README.md` for the retirement criteria.
+
+### Added — service-restored Telegram alert (2026-04-11)
+
+- `scripts/health-check.sh` now persists last-known status in
+  `~/.opendeclawed/state/health-last-status` (tab-separated:
+  `<status>\t<failure-list>`) and emits alerts only on state
+  **transitions**:
+  - pass → fail: the existing failure alert (unchanged behaviour)
+  - fail → pass: new **`✅ service restored`** alert with the list
+    of previously-failing checks so the operator can correlate with
+    any mitigation they ran
+  - pass → pass / fail → fail: silent (no every-5-min `all good` spam)
+
+### Fixed — skill reliability, round 2 (2026-04-11)
+
+- **Session-history bloat was masquerading as a `read` tool bug.**
+  Every scripted `agent-exec.sh` call inherited the default
+  `agent:assistant:main` session, which accumulated turns across every
+  failed test during the dress rehearsal and subsequent debugging
+  session. Transcript grew to 148 JSONL entries / 71 KB, per-turn
+  prompt grew from ~21 000 tokens (baseline, safe) to ~26 214 tokens
+  (right at the 24 GB Metal wired-memory ceiling), cold prefills
+  started OOMing intermittently with
+  `[METAL] Command buffer execution failed: Insufficient Memory`
+  around the 20k-token mark, mlx-vlm aborted mid-stream, the gateway
+  surfaced a terminated LLM stream which the agent mistook for a
+  tool failure, and the retry loop appended more history to the
+  already-bloated session. Debug display was `⚠️ 📖 Read: from X
+  failed` with no details — the `from X` prefix is OpenClaw's own
+  `resolveReadDetail()` pretty-print, not a malformed model
+  argument. Read itself was never broken.
+
+- **`scripts/agent-exec.sh` now defaults to a fresh session per call.**
+  Historically inherited `agent:assistant:main`; now passes a random
+  `+1-555-019-NNNN` E.164 number via the documented `-t` flag which
+  the `openclaw agent` CLI treats as "Start a new session" per its
+  own `--help` example. `--reuse-session` flag added for the rare
+  case where you want to continue the last conversation (interactive
+  debugging). The cron jobs from H5 were already using
+  `--session isolated` — this extends the same isolation to ad-hoc
+  and scripted callers. Note: the CLI's own `--session-id <uuid>`
+  flag is silently ignored on the embedded agent path in OpenClaw
+  2026.4.9 — tracked as a deferred follow-up.
+
+- **`openclaw/openclaw.json session.maintenance` tightened** from
+  `maxEntries:200 / pruneAfter:14d / rotateBytes:5mb` to
+  `maxEntries:30 / pruneAfter:48h / rotateBytes:1mb /
+  maxDiskBytes:200mb`. Inline comment in the config walks through the
+  TurboQuant memory math — at ~21k tokens the stack sits at ~18.7 GB
+  peak wired (measured); at ~26k tokens the linear scaling pushes
+  peak to ~23.2 GB, right at the ceiling, and random Metal allocator
+  state tips it over. Pruning harder prevents the transcript ever
+  reaching that prompt size in the first place. Mode stays `enforce`.
+
+- **`openclaw/skills/weather/SKILL.md`** (new workspace override).
+  The bundled OpenClaw weather skill at `/app/skills/weather/SKILL.md`
+  inside the gateway container uses `curl "wttr.in/..."` which
+  defaults to **HTTP (port 80)**. The `opendeclawed-egress-firewall`
+  container's ruleset blocks outbound port 80 from the gateway source
+  — only 11435 (mlx-vlm) and 443 (HTTPS) are allowed. Every plain-HTTP
+  weather query timed out. Workspace override forces `https://wttr.in/...`
+  in every example command, with an in-file note warning future
+  maintainers not to drop the `https://` because the firewall will
+  reject it. Workspace path has the highest precedence in OpenClaw's
+  skill lookup order, so the override loads instead of the bundled
+  copy automatically on every start.sh re-seed.
+
+### Verified (2026-04-11, live stack, post-fixes)
+
+- **Read tool:** `read(path=USER.md)` returned `# USER.md - About Your
+  Human` in 104 s cold / ~14 s warm (via `agent-exec.sh` with fresh
+  session).
+- **Weather skill:** `agent-exec.sh "What's the weather in Sydney?"`
+  returned `The weather in Sydney is currently clear with a
+  temperature of 22°C` in 13.9 s.
+- **Prompt cache:** cold 25 906 tok → 144 708 ms; warm (same prefix)
+  → 5 949 ms. ~24× speedup, ~100× on prefill rate.
+- **Telegram DM allowlist:** earlier fix (`9e6ef61`) baking
+  `TELEGRAM_USER_ID` into `allowFrom[]` / `defaultTo` at wizard
+  render time; verified live via sending a DM to the bot and
+  getting the dispatch fire cleanly.
+- **Service-restored alert:** state file at
+  `~/.opendeclawed/state/health-last-status` transitions from
+  `pass\t` to `fail\t<failures>` to `pass\t` correctly; Telegram
+  alerts only fire on transitions.
+
 ### Added
 
 - **`mlx_vlm.server` as the native inference backend** (commit `70c5015`).
