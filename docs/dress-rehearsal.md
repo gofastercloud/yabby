@@ -305,6 +305,56 @@ If the second pass surfaces a new bug, fix it and go for a third pass.
 
 ## Troubleshooting
 
+### Tool calls always "fail" with no error detail
+
+Most common cause: **session-history bloat driving cold prefill past
+the ~21k-token safe ceiling on this hardware**, which OOMs Metal
+mid-prefill and surfaces to the user as a meaningless
+`⚠️ 📖 Read: from X failed` (or similar for other tools) with no
+details.
+
+Diagnosis:
+
+```bash
+# How big is the main session's JSONL transcript?
+ls -lh ~/.opendeclawed/agents/assistant/sessions/*.jsonl
+wc -l  ~/.opendeclawed/agents/assistant/sessions/*.jsonl
+
+# mlx-vlm err log — look for Metal OOM during cold prefill
+grep -E "Insufficient Memory|METAL.*Command buffer" \
+  ~/Library/Logs/opendeclawed/mlx-vlm.err.log | tail -5
+```
+
+If you see >100 lines in any session JSONL AND `Insufficient Memory`
+in the mlx-vlm err log, that's this bug. Fix:
+
+```bash
+# Drop the bloated session, let the gateway recreate it
+uv run python3 -c "
+import json, pathlib
+sj = pathlib.Path.home() / '.opendeclawed/agents/assistant/sessions/sessions.json'
+d = json.loads(sj.read_text())
+d.pop('agent:assistant:main', None)
+sj.write_text(json.dumps(d, indent=0))
+"
+mv ~/.opendeclawed/agents/assistant/sessions/$(\
+    uv run python3 -c "
+import json, pathlib
+d = json.loads((pathlib.Path.home() / '.opendeclawed/agents/assistant/sessions/sessions.json.before-main-reset').read_text())
+print(d['agent:assistant:main']['sessionId'])
+" 2>/dev/null).jsonl{,.archived} 2>/dev/null || true
+docker restart opendeclawed-openclaw-gateway-1
+```
+
+(You want the sessions.json backup that the fix commit created; if
+it's not there, just delete the entry and the biggest .jsonl file.)
+
+Durable fix: `openclaw.json session.maintenance` is tightened to
+`maxEntries: 30 / pruneAfter: 48h` as of commit `4f92a81` so this
+can't reaccumulate. Also `scripts/agent-exec.sh` now defaults to
+a fresh session per call, so ad-hoc scripted usage never feeds the
+long-term `agent:assistant:main` session.
+
 ### `launchctl bootstrap ... failed: 5: Input/output error`
 
 macOS launchd can get into a bad state after many rapid
