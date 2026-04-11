@@ -67,7 +67,10 @@ plus a schema version.
     "ICAL_ICLOUD": null,
     "ICAL_GOOGLE": null,
     "ICAL_M365": null,
-    "GHOST_URL": "https://blog.example.com"
+    "GHOST_URL": "https://blog.example.com",
+    "GHOST_BLOG_TITLE": null,
+    "GHOST_BLOG_DESCRIPTION": null,
+    "GHOST_BLOG_MODE": null
   },
   "internal_generated": {
     "OPENCLAW_GATEWAY_TOKEN": null,
@@ -136,6 +139,22 @@ setup step entirely.
 - `GHOST_URL` — if set, the blog stack (`docker-compose.blog.yml`)
   is deployed via Cloudflare Tunnel. If null, `step_blog_setup` is
   a no-op.
+- `GHOST_BLOG_TITLE` / `GHOST_BLOG_DESCRIPTION` — if `GHOST_BLOG_MODE`
+  is `manual` (or unset and `GHOST_BLOG_TITLE` is non-null, which
+  implies manual), the wizard uses these literal values for the blog
+  title and tagline. Otherwise these are populated by the wizard
+  itself based on the mode.
+- `GHOST_BLOG_MODE` — controls the `step_blog_setup` 3-way picker in
+  non-interactive mode. Values:
+  - `"auto"` — generate the title + tagline + welcome post body via
+    the local LLM (mlx-vlm). Requires the model to be running by the
+    time `step_blog_setup` runs, which it will be on a fresh install
+    (mlx-vlm starts in step 14, blog setup is step 20).
+  - `"manual"` — use the literal `GHOST_BLOG_TITLE` and
+    `GHOST_BLOG_DESCRIPTION` you supplied above.
+  - `"default"` — title is the agent name, tagline is empty.
+  - `null` / unset — implicitly `"manual"` if `GHOST_BLOG_TITLE` is
+    set, otherwise `"default"`.
 
 ### `internal_generated` — locally-scoped secrets
 

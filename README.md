@@ -404,13 +404,30 @@ wizard.
 
 ---
 
+## Models and licensing
+
+The default model — Gemma 4 26B-A4B from Google — is **not** open source
+and **not** maintained by OpenDeclawed. Loading it implies accepting
+Google's [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and
+[Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
+
+[**`docs/MODELS.md`**](docs/MODELS.md) documents the licensing,
+hardware requirements, and step-by-step instructions for swapping in a
+different model (we have benchmark notes for the Qwen3 family as
+Apache-2.0 alternatives, with caveats). If you don't want to run
+Gemma, read MODELS.md before running the wizard.
+
+---
+
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). Current released version: **v0.4.0**
-(2026-04-11) — the mlx-vlm cutover (Ollama retired as the Mini's
-inference backend), dress-rehearsal rebuild tooling, prompt prefix
-caching via `Blaizzy/mlx-vlm#995`, and a forensic-audit cleanup arc
-that landed ~18 hardening fixes across nine parallel review teams.
+See [CHANGELOG.md](CHANGELOG.md). Current released version: **v0.4.2**
+(2026-04-11) — hotfix for the auto-release workflow that proved the
+end-to-end CI → tag → release pipeline works. Built on v0.4.1's OSS
+launch readiness pack (three-branch workflow, release automation,
+unit tests, attribution, code of conduct) and the blog title/tagline
+auto-generation feature, both of which rolled into the single v0.4.1
+release after the v0.4.0 mlx-vlm cutover.
 
 ## License
 

@@ -230,8 +230,13 @@ NODE
 generate_welcome_post_body() {
   local mlx_url="http://127.0.0.1:${MLX_PORT:-11435}/v1/chat/completions"
   local model="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
-  if ! curl -sf -m 5 "http://127.0.0.1:${MLX_PORT:-11435}/v1/models" >/dev/null 2>&1; then
-    log "generate_welcome_post_body: mlx-vlm not reachable on ${mlx_url}, skipping"
+  # Probe with a generous timeout — mlx-vlm's /v1/models endpoint serializes
+  # behind any in-flight chat-completion request, so a 5-second probe was
+  # racing back-to-back generation calls during dress-rehearsal Pass 3 and
+  # falsely returning "mlx-vlm not reachable" when the server was just busy.
+  # 30 seconds is comfortable for both cold starts and back-to-back calls.
+  if ! curl -sf -m 30 "http://127.0.0.1:${MLX_PORT:-11435}/v1/models" >/dev/null 2>&1; then
+    log "generate_welcome_post_body: mlx-vlm not reachable on ${mlx_url} after 30s probe, skipping"
     return 1
   fi
   local prompt="Write a short welcome post for a personal blog called '${BLOG_TITLE}'. The blog is hosted on a self-installed local AI agent stack and the post should sound playful, slightly cynical, and honest about what visitors will find here. Voice: first person plural ('we' for the operator + their AI agent). Tone: witty, off-grid, anti-cloud, mildly irreverent. Length: 120-200 words. Format: pure HTML body content using <p>, <em>, <strong>, and <a> tags. DO NOT include <html>, <head>, <body>, or any wrapper tags. DO NOT include the post title -- just the body. DO NOT include code fences. Start with the first paragraph directly."

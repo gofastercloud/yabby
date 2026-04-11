@@ -178,3 +178,18 @@ Pushback on these is expected, not optional:
 - Self-hosted mail (Stalwart / Postfix / OpenSMTPD / port 25)
 - Re-enabling Ollama as the Mini's inference backend (specialists
   still use it on separate hardware — that's different)
+- **Watchtower or any auto-update-on-image-push tool.** SHA256 image
+  pinning is a security invariant, not a preference. Auto-updating
+  containers from upstream tags would (a) defeat the pin, (b) trust
+  the upstream registry to never get compromised, and (c) deploy
+  unreviewed image combinations to production. The supported update
+  path is `scripts/update.sh`, which is already wired as a launchd
+  job (`com.opendeclawed.update`): it runs `git pull` to fetch
+  reviewed pin updates, re-runs `scripts/install-launchd.sh` to
+  re-pin, and does a rolling restart. A human (or at least a
+  reviewed PR) sits between every upstream image push and the
+  running stack. Combined with the 14-day age gate on dependencies,
+  this is the project's standing answer to "how do we stay current
+  without auto-merging supply-chain attacks." If a contributor
+  proposes adding watchtower or `restart: unless-stopped` with
+  floating tags, push back hard and link to this section.
