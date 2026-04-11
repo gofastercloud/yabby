@@ -37,9 +37,25 @@ die()  { local code="$1"; shift; printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
 
+# Runtime state dir (lock file, log file). Same auto-detect logic as LOG_DIR
+# below: ~/.opendeclawed/ on the host, /home/node/.openclaw/ inside the
+# gateway container, /tmp/opendeclawed-state/ as a last resort.
+for candidate_runtime_dir in \
+    "${HOME}/.opendeclawed" \
+    "/home/node/.openclaw" \
+    "/tmp/opendeclawed-state"; do
+  if mkdir -p "$candidate_runtime_dir" 2>/dev/null && [[ -w "$candidate_runtime_dir" ]]; then
+    RUNTIME_DIR="$candidate_runtime_dir"
+    break
+  fi
+done
+if [[ -z "${RUNTIME_DIR:-}" ]]; then
+  echo "post-daily-blog: no writable runtime dir found" >&2
+  exit 1
+fi
+
 # ── Concurrency guard ────────────────────────────────────────────────────────
-mkdir -p "${HOME}/.opendeclawed"
-LOCK_DIR="${HOME}/.opendeclawed/post-daily-blog.lock.d"
+LOCK_DIR="${RUNTIME_DIR}/post-daily-blog.lock.d"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
     warn "Stale lock (owner dead) — reclaiming"
@@ -54,11 +70,30 @@ echo "$$" > "${LOCK_DIR}/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 # ── Logging ──────────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/.opendeclawed/logs"
+# Log path. Try the canonical host location first; if that's not writable
+# (e.g. inside the openclaw-gateway container, where rootfs is read-only
+# except for /home/node/.openclaw/ and the tmpfs mounts), fall back to
+# /home/node/.openclaw/logs/ (persisted via the existing bind mount) and
+# finally to /tmp/ (ephemeral but always writable). This lets the same
+# script run both as a manual host-side debug trigger AND as a
+# container-side agent exec invocation under the "Daily news roundup"
+# openclaw cron entry without choking on the path difference.
+for candidate_log_dir in \
+    "${HOME}/.opendeclawed/logs" \
+    "/home/node/.openclaw/logs" \
+    "/tmp/opendeclawed-logs"; do
+  if mkdir -p "$candidate_log_dir" 2>/dev/null && [[ -w "$candidate_log_dir" ]]; then
+    LOG_DIR="$candidate_log_dir"
+    break
+  fi
+done
+if [[ -z "${LOG_DIR:-}" ]]; then
+  echo "post-daily-blog: no writable log dir found" >&2
+  exit 1
+fi
 LOG_FILE="${LOG_DIR}/post-daily-blog.log"
-mkdir -p "$LOG_DIR"
 # Rotate if > 5 MB
-if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]]; then
+if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || stat -c%s "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]]; then
   mv "$LOG_FILE" "${LOG_FILE}.1"
 fi
 exec > >(tee -a "$LOG_FILE") 2>&1
@@ -85,7 +120,15 @@ for candidate in \
     "${HOME}/.opendeclawed/secrets.env" \
     "/home/node/.openclaw/secrets.env"; do
   if [[ -n "$candidate" && -f "$candidate" ]]; then
-    PERMS="$(stat -f '%OLp' "$candidate" 2>/dev/null || stat -c '%a' "$candidate" 2>/dev/null || echo '')"
+    # BSD stat (macOS) first, then GNU stat (Linux container). The
+    # trailing `|| true + PERMS=""` pattern ensures that on Linux the
+    # BSD `stat -f` form — which means "filesystem stats" in GNU stat
+    # and floods stdout — doesn't corrupt the PERMS value. Both
+    # streams are discarded for the failed attempt.
+    PERMS="$(stat -f '%OLp' "$candidate" 2>/dev/null)" || PERMS=""
+    if [[ -z "$PERMS" ]]; then
+      PERMS="$(stat -c '%a' "$candidate" 2>/dev/null)" || PERMS=""
+    fi
     if [[ "$PERMS" == "600" || -z "$PERMS" ]]; then
       # shellcheck disable=SC1090
       set -a; source "$candidate"; set +a
