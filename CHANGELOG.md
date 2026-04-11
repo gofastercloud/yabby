@@ -18,6 +18,326 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.4.4] — 2026-04-11
+
+Blog features pack + the openclaw-cron architectural principle + the
+first wave of Ghost content automation. Seven PRs since v0.4.3:
+#16 (grype container scanner), #17 (powered-by footer), #18 (scheduler
+architecture docs), #19 (daily LLM blog post — original launchd
+version), #20 (pinned Casper theme), #21 (daily-post scheduling
+correction: launchd → openclaw cron), #22 (daily-post container-path
+fixes).
+
+### Added — Ghost content automation
+
+- **Daily LLM-written news roundup blog post.** Fetches the last 24h
+  from the project's curated security RSS feeds, enriches the top
+  items via SearXNG (the project's private-search standing answer),
+  hands the bundle to the local mlx-vlm server for an 800-1200 word
+  witty/cynical voice post with inline source links, and publishes to
+  Ghost with slug `daily-YYYY-MM-DD` and tags `bot-authored` + `daily`.
+  Idempotent by slug — running twice in a day is a no-op. Scheduled
+  via **openclaw cron** at `0 5 * * *` UTC (= 15:00 Australia/Sydney
+  = 3pm local). Verified live at
+  <https://blog.bordersquirrel.io/daily-2026-04-11/> with a
+  5-paragraph, 5-inline-source-link post titled "Acorn in the
+  Machine: The Fragility of Everything". The agent invokes
+  `scripts/post-daily-blog.sh` via its `exec` tool; the host `scripts/`
+  directory is bind-mounted read-only into the openclaw-gateway
+  container at `/opt/opendeclawed-scripts` for this purpose. Source:
+  `scripts/post-daily-blog.sh` +
+  `scripts/post_daily_blog_helpers.py`, tests in
+  `tests/test_post_daily_blog_helpers.py`.
+- **"Powered by OpenDeclawed" footer on the blog.** Ghost's
+  `codeinjection_foot` setting is populated via
+  `scripts/ghost-setup.sh::apply_powered_by_footer()` on every
+  install run. Session-cookie auth (integration keys can't PUT
+  settings — the same constraint v0.4.3 hit with
+  `apply_site_settings`). Operator overrides via
+  `OPENDECLAWED_BLOG_FOOTER_HTML` (custom HTML) or
+  `GHOST_SKIP_POWERED_BY=1` (disable entirely).
+- **Pinned upstream Ghost theme — default Casper v5.10.1.** Downloaded
+  from GitHub source archive, SHA256-verified against a hardcoded
+  digest in the script (`dff66e7b0fbc203fecb7b553a3071ac7c1f0cdf5723baa162a9073f5e4a0d7c2`),
+  repacked to strip the wrapper directory, uploaded via session-cookie
+  multipart, activated. Idempotent — short-circuits if already active.
+  Operator overrides: `OPENDECLAWED_BLOG_THEME` (different theme name),
+  `GHOST_SKIP_THEME=1` (disable entirely). Source:
+  `scripts/ghost-setup.sh::apply_blog_theme()` +
+  `scripts/blog_theme_helpers.py`.
+
+### Added — security + monitoring
+
+- **Daily container vulnerability scanning via grype.** New
+  `scripts/scan-images.sh` scans every pinned image in
+  `docker-compose.yml` + `docker-compose.blog.yml`, aggregates findings
+  by severity, and Telegrams the operator on critical findings.
+  Log at `~/Library/Logs/opendeclawed/scan-images.log` with 5 MB
+  rotation. Graceful degradation when grype is absent. Currently
+  scheduled via launchd (`com.opendeclawed.scan-images`, daily 03:30)
+  — **this will migrate to openclaw cron in v0.4.5** per the new
+  architectural rule. Installed via Homebrew (source SHA256 pinned by
+  the formula); the vuln DB is fetched from Anchore's official source.
+  The scanner is read-only against pinned digests — it never
+  auto-updates anything. Includes a pytest regression guard against
+  `curl | sh` grype install patterns.
+
+  **Baseline caveat.** The first scan against the current pinned
+  digests surfaces 46 critical / 369 high / 512 medium / 110 low
+  findings, concentrated in the openclaw (36 critical) and
+  ghost:5-alpine (8 critical) base images. These are **pre-existing
+  upstream base-image CVEs**, not introduced by this PR. v0.4.5 will
+  add a delta-mode (only alert on NEW criticals since the last scan)
+  and bump the openclaw + ghost pins to newer digests.
+
+### Added — architecture
+
+- **`CLAUDE.md § Scheduled work`** — a new section codifying the rule
+  that anything fetching external data, touching the LLM, or
+  producing operator-visible results runs via `openclaw cron` (not
+  launchd). Full reasoning, an inventory table of every
+  `com.opendeclawed.*` launchd job showing where it belongs and
+  why, and a "What's still wrong" subsection flagging the four
+  existing launchd jobs queued for migration: `advisory-check`,
+  `scan-images`, `resend-inbound`, `vdirsyncer-sync`. The principle
+  is "no magic outside the openclaw ecosystem".
+- **`CONTRIBUTING.md § Out of scope`** gained a new bullet: "new
+  launchd plists for work the agent could do itself" is now
+  explicitly out of scope for contributions. Points to CLAUDE.md for
+  the exempt list.
+- **Auto-memory `project_scheduler_openclaw_cron.md`** captures the
+  rule for future Claude Code sessions so it propagates automatically
+  to every agent working in this repo.
+- **New `GHOST_BLOG_MODE`** seed field (from v0.4.3 carried forward)
+  is now actually useful: the `"auto"` mode triggers the wizard's
+  existing LLM-generated title/tagline picker on non-interactive
+  installs.
+
+### Fixed — scheduling architecture
+
+PR #19 originally shipped the daily blog post as a standalone launchd
+plist (`com.opendeclawed.post-daily-blog`, 09:00 local) calling
+mlx-vlm + Ghost directly from a host bash script. This was coherent
+under the v0.4.0-era "LLM jobs → openclaw cron to avoid session
+bloat" rule but conflicted with the v0.4.4-era broader rule
+(documented in PR #18). **PR #21 corrected it:**
+
+- Restored the `Daily news roundup` entry in
+  `wizard.py::CRON_JOBS`, schedule `0 5 * * *` UTC = **3pm
+  Australia/Sydney** (Dave's requested time — the original 09:00
+  local on the launchd plist was also wrong).
+- Removed `com.opendeclawed.post-daily-blog` section 9 from
+  `scripts/install-launchd.sh`.
+- Added a read-only bind mount
+  `${OPENDECLAWED_DIR}/scripts:/opt/opendeclawed-scripts:ro` to the
+  openclaw-gateway container in `docker-compose.yml` so the agent's
+  `exec` tool can reach the canonical host script. Deliberate narrow
+  exception to the "only ~/.opendeclawed is mounted" convention,
+  documented inline.
+- Rewrote `scripts/post-daily-blog.sh` secrets loading to match the
+  `rss-summarize.sh` / `send-email.sh` soft-source-then-fail-loud
+  pattern so it runs equally well on the host (manual invocation)
+  and inside the gateway container (via the agent's exec tool).
+- Added `MLX_HOST` + `SEARXNG_URL` auto-detection so the script
+  reaches the host via `host.docker.internal:11435` inside the
+  container and `127.0.0.1:11435` on the host. SearXNG auto-detects
+  between the `searxng:8080` service hostname (container) and
+  `127.0.0.1:8888` (host).
+
+**PR #22** added three more container-path fixes surfaced during
+the first live manual-trigger test:
+
+- **`RUNTIME_DIR` auto-detection** for the lock file — tries
+  `${HOME}/.opendeclawed`, then `/home/node/.openclaw` (the bind
+  mount), then `/tmp/opendeclawed-state` as a last resort. Required
+  because the gateway container's rootfs is read-only except for
+  the bind mount and a few tmpfs locations.
+- **`LOG_DIR` auto-detection** — same candidate loop, same
+  reasoning.
+- **`stat` format detection** — the old
+  `stat -f '%OLp' ... || stat -c '%a' ...` pattern was broken on
+  Linux because GNU stat's `-f` flag means "filesystem stats" and
+  floods stdout with a multi-line block report. The
+  `2>/dev/null` only silenced stderr; the stdout flood then got
+  concatenated into `$PERMS`, producing confusing
+  `permissions   File: ... 600, expected 600` warnings in logs.
+  Fixed with explicit `PERMS=""` fallback between the two formats.
+
+### Verified
+
+- `docker exec opendeclawed-openclaw-gateway-1 bash
+  /opt/opendeclawed-scripts/post-daily-blog.sh` returned 0 on the
+  first run and published the day's post.
+- Second run immediately after returned 0 with "Daily post already
+  exists — skipping" (slug-based idempotency works).
+- Telegram delivery fired directly from the script's own curl path
+  (see "Known issues" for the openclaw cron delivery channel bug).
+- Pytest 91/91 (was 35 in v0.4.3, +56 net: 4 scanner, 26 daily-post
+  helpers, 11 ghost-setup, 19 theme, -4 replaced).
+
+### Known issues
+
+- **URGENT: openclaw cron delivery channel is silently failing for
+  every existing cron job.** Surfaced during the v0.4.4
+  verification: `Email prioritize`, `News digest`, `Daily news
+  roundup` all show status `error` on their last run with
+  `"Telegram recipient must be a numeric chat ID"` despite the
+  `to` field being correctly set to `user:<numeric>`. This is
+  **pre-existing** — `tests/verify-schedule.sh` only tests
+  registration, not execution, so the failure has been silent since
+  the v0.4.0 openclaw cron migration. The daily-post script's
+  *own* Telegram curl path works fine, which is why the
+  post-publish alerts still reach the operator. Tracked as a v0.4.5
+  priority. The fix will include a new
+  `tests/verify-cron-execution.sh` that tests registration +
+  execution + delivery end-to-end, and would have caught the bug
+  at v0.4.0.
+- The grype baseline (46 criticals in upstream base images) is
+  surfaced but not acted on yet. v0.4.5 will add delta-mode +
+  bump the openclaw / ghost pins.
+- The `scan-images` + `advisory-check` + `resend-inbound` +
+  `vdirsyncer-sync` launchd jobs are still on launchd.
+  v0.4.5 will migrate them to openclaw cron per the new rule, once
+  the delivery channel bug above is fixed.
+
+## [0.4.3] — 2026-04-11
+
+Dress-rehearsal release. Three full reset → rebuild → verify passes
+shipped 4 fix-forward bugs and surfaced two architectural gaps that
+this release closes.
+
+### Fixed — surfaced by dress-rehearsal Pass 1
+
+- **`scripts/rss-summarize.sh` only sourced `secrets.env`, not `.env`**.
+  `DOMAIN` lives in `.env`, so when `rss-summarize.sh` shelled out to
+  the workspace `send-email.sh`, the subshell had no `DOMAIN` and the
+  fallback `${DOMAIN:-example.com}` fired, constructing
+  `assistant@example.com` which Resend rejected with HTTP 403. The
+  pre-launch scrub in v0.4.1 (`bordersquirrel.io` → `example.com`)
+  exposed this pre-existing bug. Fixed: `rss-summarize.sh` now sources
+  both files and dies if `DOMAIN` is missing.
+- **`openclaw/skills/send-email/scripts/send-email.sh`** rewritten to
+  source `.env` alongside `secrets.env` and refuse to send if `DOMAIN`
+  is unset (`exit 4`). Fail loud, fail early — no more silent fallback
+  to an unverified domain. The wrapper is now robust to incomplete
+  caller environments.
+- **`scripts/ghost-setup.sh::apply_site_settings` was using the wrong
+  auth.** PR #6 (in v0.4.1) shipped a JWT-based version that returned
+  HTTP 501 every time against a live Ghost v5 server. Root cause:
+  Ghost v5's admin-api middleware
+  (`core/server/web/api/endpoints/admin/middleware.js`) has an
+  explicit allowlist of methods per resource for integration-token
+  auth — `settings: ['GET']`. Custom integrations can only READ
+  settings; PUT returns 501 unconditionally regardless of
+  `Accept-Version`, trailing slash, or body shape. The only way to
+  write settings is **session cookie auth** — the same login flow
+  the admin UI uses. Rewritten to use the existing `ghost_exec_node`
+  helper with a session login, then PUT `/ghost/api/admin/settings`
+  (no trailing slash — Ghost's router is literal). Verified live on
+  https://blog.bordersquirrel.io.
+
+### Fixed — surfaced by dress-rehearsal Pass 3
+
+- **`scripts/ghost-setup.sh::generate_welcome_post_body` curl probe
+  timeout was 5s.** mlx-vlm's `/v1/models` endpoint serializes behind
+  any in-flight chat-completion request, so a 5-second probe was
+  racing back-to-back generation calls and falsely returning
+  "mlx-vlm not reachable" when the server was just busy. Bumped to
+  30 seconds. 100% reproducible before, 100% green after.
+
+### Added — features
+
+- **`scripts/ghost-setup.sh::replace_default_welcome_post`** —
+  ghost-setup.sh now generates a fresh welcome post body via the
+  local LLM and replaces Ghost's seed `coming-soon` / `welcome` /
+  `start-here` post on every install. Idempotent — only matches
+  Ghost's known seed slugs, leaves operator-authored posts alone.
+  Skips gracefully if mlx-vlm is unreachable. Operators no longer
+  have to delete the default post by hand and rewrite the welcome
+  page in the admin UI.
+- **New seed field `GHOST_BLOG_MODE`** controls the
+  `step_blog_setup` 3-way picker in non-interactive mode:
+  - `"auto"` — generate the title + tagline + welcome post body via
+    the local LLM. Requires mlx-vlm running by step 20 (it always
+    is on a fresh install — mlx-vlm starts in step 14).
+  - `"manual"` — use the literal `GHOST_BLOG_TITLE` and
+    `GHOST_BLOG_DESCRIPTION` supplied in the seed.
+  - `"default"` — title is the agent name, tagline is empty.
+  - `null` / unset — implicit `"manual"` if `GHOST_BLOG_TITLE` is
+    set, otherwise `"default"`.
+
+  Previously every seeded install picked option 3 silently —
+  meaning the blog auto-gen path was invisible to non-interactive
+  installers and to the dress-rehearsal flow itself. Now operators
+  opt in via the seed without writing a wrapper script.
+  Implementation: new `_seed_blog_mode_to_picker()` helper in
+  `wizard.py`; `_ni_prime_answers()` points the
+  `"Choose 1/2/3"` lookup at it. `SEED_FIELDS_EXTERNAL_OPTIONAL`
+  gained the new field. `configs/seed.example.json` and
+  `docs/seed-file.md` document the schema.
+
+### Added — docs
+
+- **`docs/MODELS.md`** — full model licensing transparency + swap
+  guide. Covers the Gemma 4 26B-A4B default (with explicit links to
+  the Google Gemma Terms of Use and Prohibited Use Policy), the
+  OpenClaw upstream license, the "you are the licensee" framing,
+  hardware requirements per model, Apache-2.0 alternatives
+  (Qwen3-14B, Qwen3-30B-A3B-2507) with their tradeoffs, step-by-step
+  swap instructions, and what you give up by swapping. New section
+  in `THANKS.md` links to it. New section in `README.md` flags it
+  prominently before the wizard runs. Satisfies the "acknowledge
+  license terms to recipients" obligation in the Gemma Terms of
+  Use without putting Google or OpenAI on a friendly thank-you page
+  alongside the open-source maintainers we actually want to
+  celebrate.
+- **`docs/dress-rehearsal.md`** — new "What this rehearsal does NOT
+  exercise" appendix. Categorises gaps as critical / high / medium /
+  low and recommends a VM-based bootstrap rehearsal before any real
+  fresh-Mac install. The rehearsal validates wizard logic; the
+  bootstrap layer (`bootstrap.sh`, `install.sh` from MacBook,
+  Homebrew install, Xcode CLI tools, FileVault preflight, Tailscale
+  browser auth, macOS server defaults) is essentially untested
+  end-to-end and is the most likely place to hit fix-forwards on a
+  real install.
+- **`CLAUDE.md` + `CONTRIBUTING.md`** — new explicit out-of-scope
+  entry for **watchtower** and any auto-update-on-image-push tool.
+  SHA256 image pinning is a security invariant. The supported
+  update path is `scripts/update.sh`, already wired as the
+  `com.opendeclawed.update` launchd job: it runs `git pull` to
+  fetch reviewed pin updates, re-runs `install-launchd.sh` to
+  re-pin, and does a rolling restart. A human (or at least a
+  reviewed PR) sits between every upstream image push and the
+  running stack — combined with the 14-day age gate on
+  dependencies, this is the standing answer to "how do we stay
+  current without auto-merging supply chain attacks."
+
+### Changed — docs
+
+- **`README.md`** — stripped the manually-maintained "Current
+  released version" line. The auto-release workflow can't update
+  README on the same commit that creates the tag, so the line was
+  always going to be at least one release behind reality. Replaced
+  with a link to the GitHub releases page (which is always
+  authoritative and updated by the same workflow that creates the
+  tag).
+- **`configs/seed.example.json`** — finishes the personalisation
+  scrub: `BACKUP_DEST` placeholder updated from `/Volumes/EXTNVMESSD1`
+  to `/Volumes/YOUR_EXTERNAL_SSD` to match the rest of the
+  pre-launch sweep from v0.4.1.
+
+### Verified
+
+Three full reset → rebuild → verify passes against the live stack.
+Pass 1 surfaced 3 fix-forward bugs (PR #13). Pass 2 was clean. Pass 3
+was clean modulo the curl-timeout edge case (PR #14, this release).
+All scheduled skills, the cron canary, outbound email, the agent
+turn, the blog title/tagline auto-gen, and the welcome-post
+replacement were verified end-to-end. The dress rehearsal flow is
+now confirmed repeatable and the fixes shipped here are the first
+real product of the new feature → development → main release pipeline
+working as intended.
+
 ## [0.4.2] — 2026-04-11
 
 Hotfix release that unsticks the v0.4.1 auto-release path. v0.4.1
