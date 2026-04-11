@@ -18,6 +18,118 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.5] — 2026-04-12
+
+**Revert of the v0.6.4 TOOLS.md bodge + honest characterisation of
+the real skill-invocation issue.**
+
+Dave flagged PR #43 (v0.6.4) as "a bodge" and asked for a proper
+fix before the rename. Here's what deeper investigation surfaced.
+
+### Root cause (the real one)
+
+Gemma 4 26B-A4B does **not** reliably parse TOOLS.md's
+script-invocation recipes into `exec` tool calls. When a user asks
+a natural question that matches a skill ("What's the weather in
+London?", "What's on my calendar?"), the model either:
+
+1. Emits `tool_use name="weather"` (or `calendar`, etc.) — treating
+   the skill name as if it were a callable tool. openclaw replies
+   `Tool weather not found` and the turn collapses with empty
+   content. **Not a documentation bug — a model hallucination of
+   tool calls.**
+2. Short-circuits to a plain-language reply like "I do not have
+   access to your personal calendar." — ignoring the wrapper
+   script recipe in TOOLS.md entirely.
+3. Occasionally (and inconsistently) does the right thing and
+   emits `exec bash .../get-weather.sh London`. The v0.6.4 fix
+   probably caught this third case and looked like a real fix
+   when it was actually coincidence.
+
+Confirmed by:
+
+- Running a natural weather prompt 5 separate times across a
+  range of TOOLS.md + workspace-skill configurations. Zero
+  reliable invocation pattern.
+- Running a natural calendar prompt — same failure, different
+  shape (plain-language refusal rather than tool hallucination).
+  Proves this is **not weather-specific**; every script-backed
+  workspace skill has the same issue.
+- Adding an explicit AGENTS.md directive telling the agent
+  "Skills are NOT tools — do not emit `tool_use name=<skill>`,
+  always go through `exec`". Gemma 4 ignored it and emitted
+  the tool call anyway on the very next turn.
+- Manual session transcript inspection: the runtime records
+  `tool_use name="weather"` followed by `tool_result: Tool
+  weather not found` followed by an empty assistant turn with
+  `usage.input=0, usage.output=0, stopReason=stop`. This is
+  openclaw's agent runner failing to recover from a bad tool
+  call.
+
+**This is an upstream Gemma 4 + openclaw interaction, not
+something we can fix in this codebase at the prompt layer.**
+
+### Changed (the actual v0.6.5 delta)
+
+- **Reverted `openclaw/workspace/TOOLS.md`** to the pre-v0.6.4
+  state: three script-backed skills (`send-email`, `post-blog`,
+  `calendar`) + the `research` workflow, matching the layout
+  prior to 2026-04-11. The v0.6.4 "Bundled skills" section with
+  the weather entry is gone. The stale "Ollama" and "searxng
+  plugin" references stay removed (they were real fixes in
+  v0.6.4 even if the bundled-skills section was not).
+- **Updated `openclaw/workspace/AGENTS.md`** with a new
+  "Skills are NOT tools" subsection that explicitly tells the
+  agent: `tool_use name="weather"` will fail; the only valid
+  pattern is calling `exec` with the wrapper script's bash
+  command. This is a documentation hardening — Gemma 4 doesn't
+  reliably follow it today, but leaving the directive in place
+  at least (a) clarifies intent for future models and for
+  operator-visible `openclaw sessions show` output, (b) may
+  reduce the rate of tool_name hallucination if a better model
+  is swapped in later.
+- **Deleted the unused `openclaw/skills/weather/` directory**
+  that a mid-session experiment created. It doesn't work
+  reliably and shipping it would imply we think it does.
+
+### Not changed
+
+- The four existing workspace skills (`send-email`, `post-blog`,
+  `calendar`, `research`) continue to work when the user gives
+  an explicit instruction like *"Use the calendar skill to list
+  my next 5 events"* — the imperative phrasing steers the model
+  past the tool-name hallucination pattern.
+- `tests/verify-cron-execution.sh` and `tests/verify-shield-integration.sh`
+  are unaffected — the cron path still works for simple
+  text-reply and `exec`-via-explicit-message turns, which is how
+  the project's existing scheduled jobs are structured.
+
+### Task #41 reclassified
+
+Task #41 was originally "investigate weather skill regression".
+That's closed as CHARACTERISED but not FIXED. The real follow-up
+is now: **"evaluate alternative models for tool-calling reliability
+with the OpenClaw agent runtime"**. Candidates to try after the
+yabby rename ships:
+
+- **Qwen3-14B** (already loaded by mlx-vlm, per `/v1/models`)
+- **Gemma 4 9B-A2B** (smaller, may have cleaner tool-calling)
+- **DeepSeek-R1-distill-Qwen-14B** (R1-series distills reportedly
+  emit cleaner function-call schemas)
+
+Do not try to fix this at the prompt-engineering layer. That
+attempt ended at v0.6.5 with a clearer understanding of the
+problem, not a fix.
+
+### Why this is called a "fix" and not just a revert
+
+Because v0.6.4 was misleadingly shipped as *the* weather-skill
+fix and closed task #41 as resolved. v0.6.5 reverts that claim
+and reopens the investigation with a sharper problem statement.
+That's worth a tagged release on its own so the next rehearsal
+pass (and the post-rename validation tests) doesn't assume the
+skill path works end-to-end.
+
 ## [0.6.4] — 2026-04-11
 
 **Fix task #41: the "broken" weather skill was actually invisible to
