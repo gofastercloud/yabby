@@ -1,12 +1,17 @@
-# v0.6.0 Dress-Rehearsal Test Plan
+# Dress-Rehearsal Checklist
 
-Living checklist for the post-v0.6.0 dress rehearsal. v0.6.0 is a
-big release (Prompt Shield architecture + guard.py strip-out + first
-proper v0.5.x+0.6.0 rehearsal since v0.4.x). Everything that could
-plausibly have regressed gets exercised before we call it done.
+Living checklist for every dress-rehearsal rebuild. Originally written
+for the post-v0.6.0 rehearsal (Prompt Shield architecture, guard.py
+strip-out, first proper v0.5.x+0.6.0 rehearsal since v0.4.x) and
+carried forward through every release since. Anything that could
+plausibly have regressed gets exercised before we call a release done.
 
 Grouped by subsystem. Check items off during the rehearsal. Add new
 items as they come to mind — this file is cheap, regressions aren't.
+
+See [`docs/dress-rehearsal.md`](dress-rehearsal.md) for the runbook
+that walks through *how* to actually run the rehearsal; this file is
+*what* to verify once you're in it.
 
 ## 1. Inference runtime (mlx-vlm + Gemma 4 26B-A4B)
 

@@ -13,11 +13,13 @@ permalink: /
 # Your AI agent. Off the grid. Under your roof.
 {: .fs-8 .fw-700 .text-center }
 
-One command turns an Apple Silicon Mac into a hardened, fully local AI
-agent stack. LLM inference runs natively on-device. Email, calendar,
-search, DNS, backups, and remote access run on hardware you already own.
-No cloud LLM providers. No hardcoded identity anywhere. A guided wizard
-asks for everything.
+yabby turns an Apple Silicon Mac into a hardened, fully local AI agent
+stack. LLM inference runs natively on-device. Email, calendar, search,
+DNS, backups, and remote access run on hardware you already own. No
+cloud LLM providers. No hardcoded identity anywhere. A guided wizard
+asks for everything. The install runs in two phases — bootstrap on the
+Mini, then install from your MacBook over SSH — and takes ~20 minutes
+plus the model download.
 {: .fs-5 .fw-300 .text-center }
 
 <div class="code-example" markdown="1">
@@ -33,8 +35,8 @@ asks for everything.
 
 ## Status
 
-Early beta. Two full dress-rehearsal rebuilds clean end-to-end. Expect
-to file an issue or two — that's the whole point. See
+Beta (v0.7.x). Two full dress-rehearsal rebuilds clean end-to-end.
+Expect to file an issue or two — that's the whole point. See
 [releases](https://github.com/gofastercloud/yabby/releases)
 for the latest tag and
 [CHANGELOG](https://github.com/gofastercloud/yabby/blob/main/CHANGELOG.md)

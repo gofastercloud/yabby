@@ -20,7 +20,7 @@ yabby is built with defence-in-depth across nine layers:
 | DNS firewall | Blocky with threat/crypto/ad denylists, strict allowlist |
 | Egress firewall | iptables DOCKER-USER chain: per-container port/IP/protocol rules |
 | Tool policy | OpenClaw deny-by-default: no exec, no browser, no skill install |
-| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, ProtectAI DeBERTa pre-filter on external content |
+| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, **Prompt Shield** distroless container running a ProtectAI DeBERTa-v3 classifier transparently in front of `mlx-vlm.server` (the egress firewall enforces that the gateway physically cannot reach mlx-vlm directly — see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
 | Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning, bash 5+ required |
 | Credential isolation | Resend API key held by gateway only; CalDAV uses local htpasswd creds |
 | Secrets management | `~/.yabby/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh`/`bootstrap.sh` hard-require. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
@@ -28,17 +28,17 @@ yabby is built with defence-in-depth across nine layers:
 ## Known Threat Model
 
 **In scope (mitigated):**
-- Prompt injection via email/calendar content (SOUL.md directives + confirmation gates)
-- Supply chain attacks on container images (SHA256 pinning)
-- Ollama unauthenticated API access (localhost-only binding)
-- Container escape → macOS (OrbStack VM layer + no-new-privileges)
+- Prompt injection via email/calendar content (SOUL.md directives + confirmation gates + Prompt Shield container classifier)
+- Supply chain attacks on container images (SHA256 pinning, 14-day age gate)
+- `mlx-vlm.server` unauthenticated API access (bound to `127.0.0.1:11435` only; the gateway reaches it via the Prompt Shield, never directly)
+- Container escape → macOS (Docker runtime VM layer + `no-new-privileges` + `cap_drop: ALL` + `read_only` rootfs)
 - Credential exfiltration via malicious skills (no ClawHub, deny-by-default tool policy)
 
 **Out of scope / accepted risk:**
 - Physical access to the Mac Mini
 - Compromise of the macOS host operating system
 - Tailscale infrastructure compromise
-- LLM model poisoning (use only official Ollama registry models)
+- LLM model poisoning (use only models from the official `mlx-community` Hugging Face organisation, or models you've audited yourself)
 
 ## Email Security: Hardcoded Recipient Defence
 
@@ -156,8 +156,8 @@ updates images, rewrites compose files, or touches the live stack.
 Run after install and after major updates:
 
 ```bash
-# Check Ollama is localhost-only (no public binding)
-curl -s http://0.0.0.0:11434/api/version && echo "EXPOSED — fix OLLAMA_HOST" || echo "OK"
+# Check mlx-vlm.server is localhost-only (no public binding)
+curl -s --max-time 2 http://0.0.0.0:11435/v1/models && echo "EXPOSED — fix mlx-vlm bind" || echo "OK"
 
 # Check no containers exposed to 0.0.0.0 — none should be
 docker ps --format '{{.Ports}}' | grep '0.0.0.0' && echo "EXPOSED — investigate" || echo "OK"

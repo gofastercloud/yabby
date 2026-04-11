@@ -8,20 +8,20 @@
 [![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-black.svg)](#requirements)
 [![Shell: bash 5+](https://img.shields.io/badge/shell-bash%205+-green.svg)](#requirements)
 
-One command turns an Apple Silicon Mac into a hardened, fully local AI
-agent stack. LLM inference runs natively on-device
+yabby turns an Apple Silicon Mac into a hardened, fully local AI agent
+stack. LLM inference runs natively on-device
 ([mlx-vlm](https://github.com/Blaizzy/mlx-vlm) + a 26B-parameter model
 with TurboQuant 3-bit KV compression — ~76 tokens/sec decode on an
 M4 Pro). Email, calendar, search, DNS, backups, and remote access all
 run on your hardware. No cloud LLM providers. No hardcoded domain, IP,
 or identity anywhere. A guided wizard asks for everything.
 
-```bash
-# On your Mac Mini, once:
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
-```
+The install runs in two phases across two machines: a `bootstrap.sh`
+on the Mac Mini itself (keyboard, ~2 minutes), then `install.sh` from
+your MacBook over SSH to drive the wizard (~15 minutes plus model
+download). Full Quick Start below.
 
-> **Status: early beta (v0.4.0).** Two full dress-rehearsal rebuilds
+> **Status: beta (v0.7.x).** Two full dress-rehearsal rebuilds
 > completed clean end-to-end. Every component has an automated test and
 > the blog tunnel roundtrip is verified. Expect to file an issue or two
 > — that's the whole point. See the [changelog](CHANGELOG.md).
@@ -64,7 +64,7 @@ throttle, deprecate, or turn off.
 | **SearXNG** (private search) | Self-hosted metasearch (DuckDuckGo + Brave + Startpage + Mojeek; Google/Bing off by default) |
 | **Tailscale** | Reach the agent from anywhere; optional exit node through your home network |
 | **restic** | Hourly encrypted backups to an external drive |
-| **Prompt-injection guard** | ProtectAI DeBERTa-v3 classifier pre-filter on externally-sourced content |
+| **Prompt Shield** | Distroless container running a ProtectAI DeBERTa-v3 classifier in front of mlx-vlm; transparent intercept enforced by the egress firewall so the gateway physically cannot bypass it (see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
 | **Specialist nodes** *(optional)* | Satellite agents on Raspberry Pi 5/4 that delegate work back to the primary over Tailscale |
 
 Everything runs inside a locked-down Docker Compose stack:
@@ -118,6 +118,12 @@ and **install** (fifteen minutes plus model download, driven remotely
 from your MacBook — or locally if you prefer).
 
 ### Phase 1 — Bootstrap the Mac Mini
+
+> **Physical access required.** Phase 1 runs on the Mini itself with
+> keyboard and monitor attached — it sets up SSH, joins Tailscale, and
+> enables FileVault, none of which can be done remotely on a fresh
+> macOS install. Phase 2 (the install proper) runs over SSH from your
+> MacBook.
 
 Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
