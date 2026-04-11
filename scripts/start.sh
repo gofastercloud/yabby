@@ -56,6 +56,31 @@ OPENDECLAWED_DIR="${OPENDECLAWED_DIR:-$(dirname "$SCRIPT_DIR")}"
 
 printf "\n${BOLD}=== OpenDeclawed — Starting Stack ===${RESET}\n\n"
 
+# ── Early secrets + env load ──────────────────────────────────────────────────
+# The workspace-seeding + envsubst pass below depends on OWNER_EMAIL /
+# ASSISTANT_EMAIL / DOMAIN / AGENT_NAME / OPENCLAW_AGENT_NAME being in the
+# environment. Previously we sourced secrets.env only in section 2 (below
+# OrbStack check) — which meant every envsubst call above ran with an
+# empty environment and wrote things like
+# `readonly ALLOWED_RECIPIENT=""` into send-email.sh, disabling outbound
+# mail silently on every fresh install.
+#
+# Load .env (non-secret config) and secrets.env (external API keys + agent
+# name) up front. The hard permission check + OrbStack liveness check in
+# section 2 below still fire — this is purely earlier availability of the
+# values, not a replacement of the later checks.
+if [[ -f "${HOME}/.opendeclawed/.env" ]]; then
+  set -a; source "${HOME}/.opendeclawed/.env"; set +a
+fi
+_EARLY_SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+if [[ -f "$_EARLY_SECRETS_FILE" ]]; then
+  _EARLY_PERMS="$(stat -f '%OLp' "$_EARLY_SECRETS_FILE" 2>/dev/null || stat -c '%a' "$_EARLY_SECRETS_FILE" 2>/dev/null)"
+  if [[ "$_EARLY_PERMS" == "600" ]]; then
+    set -a; source "$_EARLY_SECRETS_FILE"; set +a
+  fi
+  # A wrong-perms file is caught by the hard check later; don't die here.
+fi
+
 # ── Concurrency lock ──────────────────────────────────────────────────────────
 # start.sh can legitimately be invoked from multiple paths simultaneously:
 #   - the `com.opendeclawed.start` launchd plist (RunAtLoad=true)
