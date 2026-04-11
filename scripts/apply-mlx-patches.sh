@@ -21,6 +21,11 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 MARKER='LOCAL PATCH (OpenDeclawed, 2026-04-10)'
+MARKER_2026_04_11='LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant'
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PR995_DIFF="${PROJECT_DIR}/docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/pr995.diff"
 
 # ── mlx-lm: gemma4 parser graceful failure ──────────────────────────────────
 # Location: under both mlx-lm AND mlx-vlm uv tool installs (mlx-vlm bundles
@@ -152,6 +157,102 @@ PY
   ok "patched $target"
 }
 
+# ── mlx-vlm: PR #995 prompt prefix caching + TurboQuant shape-fix ──────────
+# Two-step patch. Step 1 applies Blaizzy/mlx-vlm#995 from the vendored
+# runtime diff under docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/.
+# Step 2 applies an inline find/replace that fixes PR #995's shape-check
+# guard at generate.py:780: the upstream check reads c.keys.shape[2]
+# which for TurboQuant-quantized KV reflects the group size (1024), not
+# the actual token offset, causing every cache-reuse attempt to fail and
+# silently defeating the entire cache. See
+# docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/README.md for the
+# full story and measured impact.
+patch_mlx_vlm_prompt_cache() {
+  local site="$1"
+  local target_gen="$site/mlx_vlm/generate.py"
+  local target_srv="$site/mlx_vlm/server.py"
+
+  if [[ ! -f "$target_gen" ]] || [[ ! -f "$target_srv" ]]; then
+    warn "mlx-vlm generate.py or server.py not found in $site — skipping prompt-cache patch"
+    return 0
+  fi
+  if [[ ! -f "$PR995_DIFF" ]]; then
+    warn "pr995.diff not found at $PR995_DIFF — skipping prompt-cache patch"
+    return 0
+  fi
+
+  if grep -q "_prompt_cache_states: dict" "$target_srv"; then
+    info "mlx-vlm PR #995 already applied: $target_srv"
+  else
+    info "applying Blaizzy/mlx-vlm#995 runtime diff to: $site"
+    if ! ( cd "$site" && patch --dry-run -p1 < "$PR995_DIFF" ) >/dev/null 2>&1; then
+      warn "PR #995 diff doesn't apply cleanly to this mlx-vlm version (upstream changed?)"
+      warn "Skipping prompt-cache patch. Prefill will remain uncached until upstream merges."
+      return 0
+    fi
+    ( cd "$site" && patch -p1 < "$PR995_DIFF" ) >/dev/null 2>&1 \
+      || die "PR #995 dry-run passed but real apply failed — investigate manually"
+    ok "applied PR #995"
+  fi
+
+  if grep -q "$MARKER_2026_04_11" "$target_gen"; then
+    info "mlx-vlm generate.py TurboQuant shape-fix already applied: $target_gen"
+    return 0
+  fi
+  info "applying TurboQuant shape-check fix: $target_gen"
+  uv run python - "$target_gen" <<'PY'
+import sys
+p = sys.argv[1]
+src = open(p).read()
+old = '''    # Validate cache shapes before generation. If the cached KV state has
+    # inconsistent shapes (e.g., stale after model reload), discard it and
+    # build a fresh cache to avoid broadcast_shapes errors during generation.
+    if reused_prefix_len > 0:
+        try:
+            for c in kwargs["prompt_cache"]:
+                if hasattr(c, "keys") and c.keys is not None:
+                    expected_seq = reused_prefix_len
+                    actual_seq = c.keys.shape[2] if len(c.keys.shape) >= 3 else c.offset
+                    if actual_seq != expected_seq:
+                        raise ValueError(
+                            f"Cache shape mismatch: expected seq={expected_seq}, got {actual_seq}"
+                        )'''
+new = '''    # Validate cache shapes before generation. If the cached KV state has
+    # inconsistent shapes (e.g., stale after model reload), discard it and
+    # build a fresh cache to avoid broadcast_shapes errors during generation.
+    #
+    # LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant / quantized KV caches
+    # store keys in a grouped/chunked layout where keys.shape[2] reflects the
+    # group size (e.g. 1024), NOT the actual token offset. The upstream check
+    # (c.keys.shape[2] == reused_prefix_len) therefore always fails for
+    # quantized caches, invalidating the prefix on every call and defeating
+    # the cache entirely. Fix: trust c.offset first when present — it's the
+    # authoritative counter for both unquantized and quantized caches — and
+    # only fall back to shape-based comparison when offset is unavailable.
+    # See docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/ for the
+    # upstream PR feedback this patch came from.
+    if reused_prefix_len > 0:
+        try:
+            for c in kwargs["prompt_cache"]:
+                if hasattr(c, "keys") and c.keys is not None:
+                    expected_seq = reused_prefix_len
+                    if hasattr(c, "offset") and c.offset is not None:
+                        actual_seq = c.offset
+                    else:
+                        actual_seq = c.keys.shape[2] if len(c.keys.shape) >= 3 else 0
+                    if actual_seq != expected_seq:
+                        raise ValueError(
+                            f"Cache shape mismatch: expected seq={expected_seq}, got {actual_seq}"
+                        )'''
+if old not in src:
+    print(f"WARN: expected pre-patch snippet not found in {p} — PR #995 layout changed?", file=sys.stderr)
+    sys.exit(2)
+open(p, 'w').write(src.replace(old, new))
+print(f"patched {p}")
+PY
+  ok "TurboQuant shape-fix applied: $target_gen"
+}
+
 # ── Locate the uv-tool-installed package files ──────────────────────────────
 # `uv tool install` puts packages under ~/.local/share/uv/tools/<tool>/lib/
 # pythonX.Y/site-packages/. Both mlx-lm AND mlx-vlm bundle their own copies
@@ -183,5 +284,11 @@ fi
 
 for t in "${mlx_lm_targets[@]}"; do patch_mlx_lm_gemma4 "$t"; done
 for t in "${mlx_vlm_targets[@]}"; do patch_mlx_vlm_server "$t"; done
+
+# PR #995 + TurboQuant fix: apply per-site-packages root so the patch tool
+# sees the generate.py + server.py at the right relative paths.
+for site in "$MLX_VLM_TOOL"/lib/python*/site-packages; do
+  [[ -d "$site/mlx_vlm" ]] && patch_mlx_vlm_prompt_cache "$site"
+done
 
 ok "mlx patches applied"
