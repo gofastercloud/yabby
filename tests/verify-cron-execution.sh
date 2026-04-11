@@ -51,8 +51,8 @@ die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 # Auto-detect the gateway container by service suffix so this script works
-# whether the compose project name is `yabby` (post filesystem rename) or
-# `opendeclawed` (pre — the sidebar situation right after v0.7.0 merged).
+# regardless of the compose project name (which is derived from the
+# checkout directory).
 OPENCLAW_CONTAINER="${OPENCLAW_CONTAINER:-$(docker ps --filter name=openclaw-gateway-1 --format '{{.Names}}' | head -1)}"
 [[ -n "$OPENCLAW_CONTAINER" ]] || OPENCLAW_CONTAINER="yabby-openclaw-gateway-1"
 

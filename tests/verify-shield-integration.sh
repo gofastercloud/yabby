@@ -60,9 +60,8 @@ command -v jq >/dev/null     || die "jq not on PATH"
 
 # Container names are derived from docker compose's project-name convention
 # (`<project>-<service>-<instance>`). The project name defaults to the
-# directory name of the compose file, so after the v0.7.0 rename Dave may
-# run from either `~/Code/projects/opendeclawed/` (pre-filesystem-rename)
-# or `~/Code/projects/yabby/` (post). Detect the running container by
+# directory name of the compose file, so different checkouts may produce
+# different container-name prefixes. Detect the running container by
 # service-suffix match instead of hardcoding the project prefix.
 autodetect_container() {
   local suffix="$1"
