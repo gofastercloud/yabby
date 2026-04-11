@@ -1,13 +1,13 @@
 # Models, licensing, and how to swap
 
-OpenDeclawed itself is MIT-licensed open-source code. The **default model
+yabby itself is MIT-licensed open-source code. The **default model
 it ships with** — Gemma 4 26B-A4B from Google — is **not** MIT and is
-**not** maintained by the OpenDeclawed project. This page exists to make
+**not** maintained by the yabby project. This page exists to make
 that distinction explicit, link to the upstream license terms, and
 explain how to swap in a different model if Gemma's terms don't suit
 your use case.
 
-> **TL;DR.** OpenDeclawed configures, deploys, and runs models on your
+> **TL;DR.** yabby configures, deploys, and runs models on your
 > hardware. It does not redistribute model weights, host them, or
 > negotiate any license on your behalf. **You** are the licensee of
 > whatever model you choose to load. Read the model card. Read the
@@ -68,12 +68,12 @@ restrictions you should know about before deploying:
   weights' distribution channels (Hugging Face) for policy violations.
 - Gemma is distributed "as is" with no warranty. You bear all risk.
 
-**You — the operator running OpenDeclawed on your own hardware — are
-the licensee.** OpenDeclawed does not redistribute the weights, does not
+**You — the operator running yabby on your own hardware — are
+the licensee.** yabby does not redistribute the weights, does not
 mediate the licensing relationship, and does not warrant Gemma's
 behaviour. The Hugging Face download flow includes a click-through
 acceptance step the first time the model is fetched. By installing
-OpenDeclawed with the default model, you implicitly accept these terms.
+yabby with the default model, you implicitly accept these terms.
 
 If you are not comfortable with the Gemma Terms of Use, **do not use
 the default model**. Pick a different one — see "Swapping models"
@@ -81,15 +81,15 @@ below.
 
 ### What we deliberately don't do for Gemma
 
-OpenDeclawed's [`THANKS.md`](../THANKS.md) credits the open-source
+yabby's [`THANKS.md`](../THANKS.md) credits the open-source
 projects we depend on. Google is **deliberately not credited there**.
 The reasoning:
 
-- Google doesn't need OpenDeclawed's marketing — they have a budget
+- Google doesn't need yabby's marketing — they have a budget
   for that. Crediting big-tech AI labs in the same file as
   individual maintainers who run Tailscale or maintain `ripgrep` in
   their evenings is a category error.
-- The whole point of OpenDeclawed is to give operators a path to run
+- The whole point of yabby is to give operators a path to run
   AI workloads **off** big-tech infrastructure. Treating the model
   weights as a load-bearing dependency we should evangelise would
   contradict that.
@@ -104,9 +104,9 @@ Use without putting Google's name on a "Thanks" sticker.
 
 ## OpenClaw
 
-The agent runtime that OpenDeclawed deploys is
+The agent runtime that yabby deploys is
 [OpenClaw](https://github.com/openclaw/openclaw), maintained by the
-project of the same name. OpenDeclawed does not modify, embed, or
+project of the same name. yabby does not modify, embed, or
 redistribute the OpenClaw source — we ship Docker Compose
 configuration that pulls the upstream `ghcr.io/openclaw/openclaw`
 image at a SHA256-pinned digest.
@@ -122,7 +122,7 @@ source unless you also redistribute a modified copy of the binary.
 
 The same "deliberate non-thanks" reasoning applies — OpenClaw is
 maintained by a large commercial AI lab whose marketing budget
-exceeds OpenDeclawed's entire build infrastructure. We rely on them,
+exceeds yabby's entire build infrastructure. We rely on them,
 we acknowledge them legally here, but we do not credit them in
 [`THANKS.md`](../THANKS.md) alongside individual open-source
 maintainers.
@@ -166,22 +166,22 @@ benchmarked but **do not certify as production-ready** are:
    LICENSE file. Some "open" models have non-commercial restrictions,
    distillation prohibitions, or carve-outs you might not expect.
 3. **Update the wizard model selection** when running `wizard.py`,
-   or edit `~/.opendeclawed/.env` directly:
+   or edit `~/.yabby/.env` directly:
    ```bash
    sed -i '' 's|^MLX_MODEL_ID=.*|MLX_MODEL_ID=mlx-community/your-model-here|' \
-     ~/.opendeclawed/.env
+     ~/.yabby/.env
    ```
 4. **Restart mlx-vlm** so it picks up the new model:
    ```bash
-   launchctl kickstart -k gui/$(id -u)/com.opendeclawed.mlx-vlm
+   launchctl kickstart -k gui/$(id -u)/com.yabby.mlx-vlm
    ```
    Watch the launchd log to confirm the new model loads:
    ```bash
-   tail -f ~/Library/Logs/opendeclawed/mlx-vlm.out.log
+   tail -f ~/Library/Logs/yabby/mlx-vlm.out.log
    ```
 5. **Validate end-to-end.** At minimum:
    - `bash scripts/health-check.sh` — should pass.
-   - `docker exec opendeclawed-openclaw-gateway-1 node dist/index.js
+   - `docker exec yabby-openclaw-gateway-1 node dist/index.js
      agent --agent assistant -m "Reply with STACK_OK" --timeout 900
      --json` — should return `STACK_OK`.
    - Run `tests/verify-schedule.sh` to confirm scheduled jobs still
@@ -214,7 +214,7 @@ revert to Gemma 4 or write a model-specific tool parser shim.
 
 - **All other infrastructure.** Email, calendar, search, DNS,
   Tailscale, backups, the wizard, the security model, the branch
-  workflow — every part of OpenDeclawed that isn't directly the
+  workflow — every part of yabby that isn't directly the
   model layer keeps working.
 - **The right to swap back.** Switching is reversible. Edit the env
   var, kickstart the launchd job, you're back on Gemma 4.
@@ -248,4 +248,4 @@ skill-bench results equivalent to
 | Where do the weights live? | Hugging Face cache at `~/.cache/huggingface/hub/models--mlx-community--gemma-4-26b-a4b-it-4bit/` |
 | How do I swap to a different model? | See "How to swap" above |
 | What models work with OpenClaw's tool calling? | Gemma 4 (verified), Qwen3 family (partial), most others (untested) |
-| Where's the legal owner of the model relationship? | **You.** OpenDeclawed does not redistribute, host, or warrant the weights. |
+| Where's the legal owner of the model relationship? | **You.** yabby does not redistribute, host, or warrant the weights. |

@@ -20,8 +20,8 @@ ok()   { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; }
 warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
-MARKER='LOCAL PATCH (OpenDeclawed, 2026-04-10)'
-MARKER_2026_04_11='LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant'
+MARKER='LOCAL PATCH (yabby, 2026-04-10)'
+MARKER_2026_04_11='LOCAL PATCH (yabby, 2026-04-11): TurboQuant'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -53,7 +53,7 @@ old = '''def parse_tool_call(text: str, _: Optional[Any] = None):
         return _parse_single(matches[0])
     return [_parse_single(m) for m in matches]'''
 new = '''def parse_tool_call(text: str, _: Optional[Any] = None):
-    # LOCAL PATCH (OpenDeclawed, 2026-04-10):
+    # LOCAL PATCH (yabby, 2026-04-10):
     # Upstream raises ValueError("No function provided.") when the model
     # emits tool-call delimiters but the inner text doesn't match the
     # call:name{...} regex. That exception propagates out of the HTTP
@@ -108,7 +108,7 @@ old = '''                    output_text = ""
                         usage_stats = {'''
 new = '''                    output_text = ""
                     request_id = f"chatcmpl-{uuid.uuid4()}"
-                    # LOCAL PATCH (OpenDeclawed, 2026-04-10):
+                    # LOCAL PATCH (yabby, 2026-04-10):
                     # When the model emits a tool-call start marker mid-stream,
                     # stop forwarding content deltas to the client. Upstream
                     # mlx-vlm streams the raw tool-call markup as content
@@ -221,7 +221,7 @@ new = '''    # Validate cache shapes before generation. If the cached KV state h
     # inconsistent shapes (e.g., stale after model reload), discard it and
     # build a fresh cache to avoid broadcast_shapes errors during generation.
     #
-    # LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant / quantized KV caches
+    # LOCAL PATCH (yabby, 2026-04-11): TurboQuant / quantized KV caches
     # store keys in a grouped/chunked layout where keys.shape[2] reflects the
     # group size (e.g. 1024), NOT the actual token offset. The upstream check
     # (c.keys.shape[2] == reused_prefix_len) therefore always fails for

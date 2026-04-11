@@ -1,4 +1,4 @@
-# OpenDeclawed — Specialist Node stack (single container).
+# yabby — Specialist Node stack (single container).
 #
 # This compose file is for the Raspberry Pi 5 specialist node.
 # It runs only openclaw-gateway + a local ollama sidecar — no Radicale, Blocky,
@@ -84,7 +84,7 @@ services:
       TELEGRAM_USER_ID: ${TELEGRAM_USER_ID}
     volumes:
       # Agent config: read-only mount. Written by the specialist wizard.
-      - /home/pi/.opendeclawed/openclaw.json:/app/config/openclaw.json:ro
+      - /home/pi/.yabby/openclaw.json:/app/config/openclaw.json:ro
       # Persistent agent state: memory, conversation history, tool state.
       - openclaw-data:/app/data
     tmpfs:

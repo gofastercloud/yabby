@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — OpenDeclawed installer.
+# install.sh — yabby installer.
 #
 # Run this on your MacBook AFTER bootstrap.sh has run on the Mac Mini.
 # Drives the full installation remotely over Tailscale.
@@ -10,14 +10,14 @@
 #   - curl
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
 #   bash install.sh          # if already downloaded / in a clone
 #
 set -euo pipefail
 
-REPO_URL="https://raw.githubusercontent.com/gofastercloud/opendeclawed/main"
-REPO_HTTPS="https://github.com/gofastercloud/opendeclawed.git"
-SSH_KEY="$HOME/.ssh/opendeclawed"
+REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
+REPO_HTTPS="https://github.com/gofastercloud/yabby.git"
+SSH_KEY="$HOME/.ssh/yabby"
 SSH_CONFIG="$HOME/.ssh/config"
 DEFAULT_MINI_HOST="claw"
 DEFAULT_MINI_USER="$(id -un)"
@@ -196,12 +196,12 @@ section "SSH Key"
 if [[ -f "${SSH_KEY}" ]]; then
   ok "Dedicated key already exists: $SSH_KEY"
 else
-  info "Creating dedicated SSH key for OpenDeclawed..."
+  info "Creating dedicated SSH key for yabby..."
   printf "\n${YELLOW}Choose a strong passphrase${RESET} — this key is the only way in once password auth is disabled.\n\n"
   ssh-keygen \
     -t ed25519 \
     -a 100 \
-    -C "opendeclawed@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
+    -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
     -f "$SSH_KEY"
   ok "Key created: $SSH_KEY"
   ok "  -t ed25519  : compact, fast, PQC-hybrid compatible"
@@ -293,7 +293,7 @@ if grep -q "^Host ${MINI_HOST}$" "$SSH_CONFIG" 2>/dev/null \
 else
   touch "$SSH_CONFIG"
   chmod 600 "$SSH_CONFIG"
-  printf "\n# OpenDeclawed — added by install.sh\n%s" "$SSH_BLOCK" >> "$SSH_CONFIG"
+  printf "\n# yabby — added by install.sh\n%s" "$SSH_BLOCK" >> "$SSH_CONFIG"
   ok "SSH config written: $SSH_CONFIG"
   ok "  ssh ${MINI_HOST}      ← LAN (home only)"
   ok "  ssh ${MINI_HOST}-ts   ← Tailscale (anywhere)"
@@ -312,7 +312,7 @@ if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/scripts/wizard.py" ]]; then
   REPO_DIR="$SCRIPT_DIR"
   ok "Using existing clone: $REPO_DIR"
 else
-  DEFAULT_REPO_DIR="$HOME/Code/opendeclawed"
+  DEFAULT_REPO_DIR="$HOME/Code/yabby"
   printf "Where to clone the repo [%s]: " "$DEFAULT_REPO_DIR"
   read -r REPO_DIR
   REPO_DIR="${REPO_DIR:-$DEFAULT_REPO_DIR}"
@@ -343,9 +343,9 @@ printf "The wizard will collect your configuration here on the MacBook\n"
 printf "(browser, clipboard, and 1Password all work normally),\n"
 printf "then drive the Mac Mini setup remotely over Tailscale.\n\n"
 
-export OPENDECLAWED_MINI_HOST="$MINI_HOST"
-export OPENDECLAWED_MINI_USER="$MINI_USER"
-export OPENDECLAWED_MINI_FQDN="$MINI_FQDN"
-export OPENDECLAWED_SSH_KEY="$SSH_KEY"
+export YABBY_MINI_HOST="$MINI_HOST"
+export YABBY_MINI_USER="$MINI_USER"
+export YABBY_MINI_FQDN="$MINI_FQDN"
+export YABBY_SSH_KEY="$SSH_KEY"
 
 exec uv run scripts/wizard.py "$@"

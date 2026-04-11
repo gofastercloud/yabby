@@ -1,4 +1,4 @@
-# Blocky DNS firewall for OpenDeclawed.
+# Blocky DNS firewall for yabby.
 #
 # Security posture:
 #   - All upstream queries go via DoH — cleartext UDP/53 to external resolvers is

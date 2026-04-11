@@ -49,8 +49,8 @@ fail()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*"; }
 die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
-OPENCLAW_CONTAINER="${OPENCLAW_CONTAINER:-opendeclawed-openclaw-gateway-1}"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
+OPENCLAW_CONTAINER="${OPENCLAW_CONTAINER:-yabby-openclaw-gateway-1}"
 
 # Poll budget for the canary run. The canary message is trivial — a
 # single short reply with no tool calls — so a cold mlx-vlm load plus
@@ -70,7 +70,7 @@ command -v docker &>/dev/null || die "docker not on PATH"
 command -v jq &>/dev/null     || die "jq not on PATH (brew install jq)"
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "secrets.env not found at ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "secrets.env permissions ${PERMS}, expected 600"
@@ -85,7 +85,7 @@ if ! docker inspect -f '{{.State.Running}}' "$OPENCLAW_CONTAINER" 2>/dev/null | 
   die "${OPENCLAW_CONTAINER} is not running — start the stack first (scripts/start.sh)"
 fi
 
-printf "\n${BOLD}=== OpenDeclawed — verify-cron-execution canary ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — verify-cron-execution canary ===${RESET}\n\n"
 
 # ── Cleanup trap ─────────────────────────────────────────────────────────────
 # Always try to remove any canary job by name on exit, even on failure.

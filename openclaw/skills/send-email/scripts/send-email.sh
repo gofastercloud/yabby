@@ -63,8 +63,8 @@ fi
 # DOMAIN fall back to the literal "example.com" placeholder, and Resend
 # rejected the send with a 403 on an unverified domain. Sourcing .env here
 # makes this wrapper robust to incomplete caller environments.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
-ENV_FILE="${OPENDECLAWED_ENV_FILE:-${HOME}/.opendeclawed/.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
+ENV_FILE="${YABBY_ENV_FILE:-${HOME}/.yabby/.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   # shellcheck disable=SC1090
   set -a; source "$SECRETS_FILE"; set +a
@@ -85,7 +85,7 @@ fi
 # which Resend rejects with a 403, producing a confusing "domain not verified"
 # error far downstream from the real cause. Fail loud, fail early.
 if [[ -z "${DOMAIN:-}" ]]; then
-  echo "send-email: DOMAIN is not set. Source ~/.opendeclawed/.env or export DOMAIN explicitly before calling this wrapper." >&2
+  echo "send-email: DOMAIN is not set. Source ~/.yabby/.env or export DOMAIN explicitly before calling this wrapper." >&2
   exit 4
 fi
 

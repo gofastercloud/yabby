@@ -30,13 +30,13 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Concurrency guard ─────────────────────────────────────────────────────────
 # mkdir-based lock: prevent overlapping invocations if a heavy LLM summary
 # run exceeds the scheduled interval.
-mkdir -p "${HOME}/.opendeclawed"
-LOCK_DIR="${HOME}/.opendeclawed/rss-summarize.lock.d"
+mkdir -p "${HOME}/.yabby"
+LOCK_DIR="${HOME}/.yabby/rss-summarize.lock.d"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
     printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
@@ -50,7 +50,7 @@ fi
 echo "$$" > "${LOCK_DIR}/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 LOG_FILE="${LOG_DIR}/rss-summarize.log"
 mkdir -p "$LOG_DIR"
 if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]]; then
@@ -65,8 +65,8 @@ printf "\n${BOLD}=== RSS summarize — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESE
 # The workspace send-email.sh wrapper we shell out to below constructs the
 # `From:` address from $DOMAIN/$AGENT_NAME — without .env sourced here,
 # those would be unset in our subshell and the wrapper refuses to send.
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
-ENV_FILE="${OPENDECLAWED_ENV_FILE:-${HOME}/.opendeclawed/.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
+ENV_FILE="${YABBY_ENV_FILE:-${HOME}/.yabby/.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 [[ -f "$ENV_FILE"     ]] || die "Env file not found: ${ENV_FILE}"
 # shellcheck disable=SC1090
@@ -118,7 +118,7 @@ def parse_date(s):
 
 def fetch(url):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "OpenDeclawed-RssSummary/1.0",
+        "User-Agent": "yabby-RssSummary/1.0",
     })
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read()
@@ -216,7 +216,7 @@ if [[ ! -s "$TMP_BODY" ]]; then
 fi
 
 # ── Email the summary via the send-email skill wrapper ────────────────────
-SEND_EMAIL_SCRIPT="${HOME}/.opendeclawed/workspace/skills/send-email/scripts/send-email.sh"
+SEND_EMAIL_SCRIPT="${HOME}/.yabby/workspace/skills/send-email/scripts/send-email.sh"
 if [[ ! -x "$SEND_EMAIL_SCRIPT" ]] && [[ ! -f "$SEND_EMAIL_SCRIPT" ]]; then
   die "send-email skill script not found at ${SEND_EMAIL_SCRIPT}"
 fi

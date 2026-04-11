@@ -1,6 +1,6 @@
-# Contributing to OpenDeclawed
+# Contributing to yabby
 
-Thanks for showing up. OpenDeclawed started as a personal project to
+Thanks for showing up. yabby started as a personal project to
 avoid renting an AI agent by the month, and grew into something useful
 enough to share. Contributions are welcome but the scope is deliberately
 narrow: a hardened, local-first AI agent stack for Apple Silicon.
@@ -113,7 +113,7 @@ rationale in [CLAUDE.md](CLAUDE.md#why-we-dropped-development).
 - **Watchtower or any other auto-update-on-image-push tool.** SHA256
   image pinning is a security invariant. The supported update path
   is `scripts/update.sh` (already wired as a launchd job
-  `com.opendeclawed.update`), which runs `git pull` to fetch
+  `com.yabby.update`), which runs `git pull` to fetch
   reviewed pin updates and then re-pins via `install-launchd.sh`.
   See `CLAUDE.md` for the full reasoning.
 - **New launchd plists for work the agent could do itself.** The

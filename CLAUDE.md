@@ -1,4 +1,4 @@
-# CLAUDE.md — OpenDeclawed
+# CLAUDE.md — yabby
 
 Project-specific guidance for Claude Code working in this repo.
 For user-facing docs, start with [README.md](README.md) and
@@ -85,7 +85,7 @@ and `--kv-quant-scheme` flags. Without TurboQuant compression,
 Gemma 4 26B-A4B's fp16 KV cache OOMs Metal during prefill on our
 ~20k-token agent prompts. The production flags
 (`--kv-bits 3 --kv-quant-scheme turboquant`) are baked into the
-`com.opendeclawed.mlx-vlm` launchd plist ProgramArguments — they
+`com.yabby.mlx-vlm` launchd plist ProgramArguments — they
 are load-bearing, not optional. Full baselines in
 [docs/performance.md](docs/performance.md). Full migration story in
 [tests/skill-bench/RECOMMENDATION-2026-04-10.md](tests/skill-bench/RECOMMENDATION-2026-04-10.md).
@@ -102,7 +102,7 @@ goes through the Resend REST API (`POST /emails`, DKIM signed).
 Inbound goes through Resend's receive pipeline —
 `scripts/resend-inbound-poll.sh` polls `GET /emails/receiving`
 every 5 minutes via launchd. New messages are written as maildir
-`.eml` files under `~/.opendeclawed/inbox/new/`. Do NOT suggest
+`.eml` files under `~/.yabby/inbox/new/`. Do NOT suggest
 adding Stalwart, Postfix, OpenSMTPD, IMAP, SMTP relay, or port 25.
 Residential IPs are on Spamhaus PBL; self-hosted mail is out of
 scope and will stay that way.
@@ -114,7 +114,7 @@ from collected iCal URLs and creates target collections on Radicale
 via `MKCALENDAR` at install time. Auth is htpasswd/bcrypt with
 `rights = owner_only`.
 
-**Secrets in `~/.opendeclawed/secrets.env` (mode 0600), NOT
+**Secrets in `~/.yabby/secrets.env` (mode 0600), NOT
 Keychain.** Keychain was explicitly rejected: launchd jobs cannot
 reliably unlock it in a headless session
 (`errSecInteractionNotAllowed`). `install.sh` hard-requires
@@ -176,13 +176,13 @@ If it conflicts with a user-level rule, user-level wins.
 - **Template variables use `${VAR}` syntax** (envsubst-compatible)
   everywhere — config files, shell scripts, Python f-strings that
   generate configs.
-- **Config directory: `~/.opendeclawed/`** — never anywhere else.
-- **`OPENDECLAWED_DIR` is auto-detected** by every script via
+- **Config directory: `~/.yabby/`** — never anywhere else.
+- **`YABBY_DIR` is auto-detected** by every script via
   `cd -- "$(dirname -- "${BASH_SOURCE[0]}")"/.. && pwd`. Don't
   hardcode absolute paths.
 - **Secrets live in `secrets.env`**, not environment variables
   baked into files. Scripts source via
-  `set -a; source ~/.opendeclawed/secrets.env; set +a`.
+  `set -a; source ~/.yabby/secrets.env; set +a`.
 ## Scheduled work: `openclaw cron` is the default, launchd is the exception
 
 **The rule**: anything that **fetches external data**, **touches the
@@ -220,12 +220,12 @@ openclaw ecosystem if we can avoid it". Concretely:
 
 | Job | Runtime | Why |
 |---|---|---|
-| `com.opendeclawed.mlx-vlm` / `mlx-vlm-restart` | **launchd** | Supervises the agent runtime binary itself. openclaw cron can't run before mlx-vlm is up. |
-| `com.opendeclawed.start` | **launchd** | Boots the Docker stack at login. Pre-agent. |
-| `com.opendeclawed.health` | **launchd** | `scripts/health-check.sh` — system primitive probes, no LLM, no external data fetch. |
-| `com.opendeclawed.backup` | **launchd** | `restic` to external NVMe. System primitive. |
-| `com.opendeclawed.tailscale` | **launchd** | Mesh VPN. System primitive. |
-| `com.opendeclawed.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
+| `com.yabby.mlx-vlm` / `mlx-vlm-restart` | **launchd** | Supervises the agent runtime binary itself. openclaw cron can't run before mlx-vlm is up. |
+| `com.yabby.start` | **launchd** | Boots the Docker stack at login. Pre-agent. |
+| `com.yabby.health` | **launchd** | `scripts/health-check.sh` — system primitive probes, no LLM, no external data fetch. |
+| `com.yabby.backup` | **launchd** | `restic` to external NVMe. System primitive. |
+| `com.yabby.tailscale` | **launchd** | Mesh VPN. System primitive. |
+| `com.yabby.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
 | `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Gemma 4 summary → Telegram). |
 | `blog-post` | **openclaw cron** | LLM-invoking (daily blog publish). |
 | `email-prioritize` | **openclaw cron** | LLM-invoking (inbox triage). |
@@ -237,8 +237,8 @@ openclaw ecosystem if we can avoid it". Concretely:
 
 ### What's still on launchd (deliberate exceptions)
 
-- **`com.opendeclawed.resend-inbound`** — polls Resend API every
-  60s and drops `.eml` files into `~/.opendeclawed/inbox/new/`
+- **`com.yabby.resend-inbound`** — polls Resend API every
+  60s and drops `.eml` files into `~/.yabby/inbox/new/`
   where the `email-prioritize` cron entry then reads them. Not
   migrated: per-minute schedule sits below the openclaw cron
   agent turn cold-start cost (the agent would spend more time
@@ -250,7 +250,7 @@ openclaw ecosystem if we can avoid it". Concretely:
   "launchd for things that have to run *around* the agent"
   rule. Revisit if openclaw cron ever grows native sub-minute
   scheduling with shared state.
-- **`com.opendeclawed.vdirsyncer-sync`** — runs the external
+- **`com.yabby.vdirsyncer-sync`** — runs the external
   `vdirsyncer` binary (not present inside the gateway container)
   every 15 min to pull iCal → Radicale. Not migrated: the
   agent would need either a bind-mount of the host binary + its
@@ -300,7 +300,7 @@ Pushback on these is expected, not optional:
   the upstream registry to never get compromised, and (c) deploy
   unreviewed image combinations to production. The supported update
   path is `scripts/update.sh`, which is already wired as a launchd
-  job (`com.opendeclawed.update`): it runs `git pull` to fetch
+  job (`com.yabby.update`): it runs `git pull` to fetch
   reviewed pin updates, re-runs `scripts/install-launchd.sh` to
   re-pin, and does a rolling restart. A human (or at least a
   reviewed PR) sits between every upstream image push and the

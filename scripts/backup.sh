@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# scripts/backup.sh — Restic backup of OpenDeclawed state to external NVMe (or custom path).
-# Runs hourly via launchd. Logs to ~/Library/Logs/opendeclawed/backup.log.
+# scripts/backup.sh — Restic backup of yabby state to external NVMe (or custom path).
+# Runs hourly via launchd. Logs to ~/Library/Logs/yabby/backup.log.
 # Exit non-zero on failure so launchd can track it.
 set -euo pipefail
 
@@ -13,15 +13,15 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 mkdir -p "$LOG_DIR"
 
-printf "\n${BOLD}=== OpenDeclawed Backup — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
+printf "\n${BOLD}=== yabby Backup — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Secrets from ~/.yabby/secrets.env ──────────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
@@ -31,8 +31,8 @@ set -a; source "$SECRETS_FILE"; set +a
 
 # ── Repository path ───────────────────────────────────────────────────────────
 # BACKUP_DEST env var or config file value is required. No hardcoded default —
-# the wizard sets this during setup and writes it to ~/.opendeclawed/config.
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+# the wizard sets this during setup and writes it to ~/.yabby/config.
+CONFIG_FILE="${HOME}/.yabby/config"
 
 # Read a single key from config — never source. See threat model T2.
 config_get() {
@@ -42,7 +42,7 @@ config_get() {
 }
 
 RESTIC_REPOSITORY="${BACKUP_DEST:-$(config_get BACKUP_DEST)}"
-[[ -n "$RESTIC_REPOSITORY" ]] || die "BACKUP_DEST not set. Configure it in ~/.opendeclawed/config or set the env var."
+[[ -n "$RESTIC_REPOSITORY" ]] || die "BACKUP_DEST not set. Configure it in ~/.yabby/config or set the env var."
 export RESTIC_REPOSITORY
 
 # Gracefully skip if destination volume isn't mounted
@@ -71,28 +71,28 @@ info "Starting backup..."
 TARGETS=()
 [[ -d "${HOME}/.openclaw" ]] && TARGETS+=("${HOME}/.openclaw")
 
-# 2. OpenDeclawed user config dir — secrets.env, radicale data + config + users
-[[ -d "${HOME}/.opendeclawed" ]] && TARGETS+=("${HOME}/.opendeclawed")
+# 2. yabby user config dir — secrets.env, radicale data + config + users
+[[ -d "${HOME}/.yabby" ]] && TARGETS+=("${HOME}/.yabby")
 
 # 3. Project directory (skip .git and any large model/cache blobs)
-TARGETS+=("$OPENDECLAWED_DIR")
+TARGETS+=("$YABBY_DIR")
 
 restic backup \
   "${TARGETS[@]}" \
-  --exclude "${OPENDECLAWED_DIR}/.git" \
-  --exclude "${OPENDECLAWED_DIR}/node_modules" \
+  --exclude "${YABBY_DIR}/.git" \
+  --exclude "${YABBY_DIR}/node_modules" \
   --exclude "*.gguf" \
   --exclude "*.bin" \
   --exclude "__pycache__" \
   --exclude ".venv" \
-  --tag "opendeclawed" \
+  --tag "yabby" \
   --tag "files"
 
 ok "File backup complete"
 
-# Radicale data lives under ${HOME}/.opendeclawed/radicale/ as plain .ics
+# Radicale data lives under ${HOME}/.yabby/radicale/ as plain .ics
 # files — already covered by the file backup above. OpenClaw state (sessions,
-# memory, etc.) lives under ${HOME}/.opendeclawed/ via the gateway's bind
+# memory, etc.) lives under ${HOME}/.yabby/ via the gateway's bind
 # mount — also already covered. There are no named Docker volumes to dump.
 
 # ── Retention policy ──────────────────────────────────────────────────────────

@@ -1,0 +1,11 @@
+[Unit]
+Description=yabby Specialist — Weekly Update Timer (Sunday 03:00)
+Requires=yabby-specialist-update.service
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+Persistent=true
+Unit=yabby-specialist-update.service
+
+[Install]
+WantedBy=timers.target

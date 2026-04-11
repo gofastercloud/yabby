@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# OpenDeclawed Prompt Shield — injection-screening proxy in front of mlx-vlm.
+# yabby Prompt Shield — injection-screening proxy in front of mlx-vlm.
 # See ../docs/prompt-shield-architecture.md for the design rationale.
 #
 # Two-stage build:
@@ -12,7 +12,7 @@
 #      manager, and no coreutils in the image.
 #
 # Build:
-#   docker build -t opendeclawed/prompt-shield:dev prompt-shield/
+#   docker build -t yabby/prompt-shield:dev prompt-shield/
 #
 # Digest pin is set by scripts/install-launchd.sh at deploy time, same as
 # every other image in docker-compose.yml.

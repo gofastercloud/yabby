@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bootstrap.sh — OpenDeclawed Mac Mini bootstrap.
+# bootstrap.sh — yabby Mac Mini bootstrap.
 #
 # Run this ONCE, sitting at the Mac Mini (keyboard + display attached).
 # It installs all dependencies, joins your Tailscale tailnet, and enables
@@ -7,12 +7,12 @@
 # remotely from your MacBook via install.sh.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/opendeclawed/main/bootstrap.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
 #   bash bootstrap.sh          # if already downloaded
 #
 set -euo pipefail
 
-REPO_URL="https://raw.githubusercontent.com/gofastercloud/opendeclawed/main"
+REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -45,7 +45,7 @@ ok "macOS $SW_VERS"
 
 ARCH=$(uname -m)
 if [[ "$ARCH" != "arm64" ]]; then
-  warn "Intel Mac detected. OpenDeclawed is optimised for Apple Silicon (MLX)."
+  warn "Intel Mac detected. yabby is optimised for Apple Silicon (MLX)."
   printf "Continue anyway? [y/N] "; read -r CONT
   [[ "${CONT,,}" == "y" ]] || { info "Aborted."; exit 0; }
 fi
@@ -128,13 +128,13 @@ sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdve
 ok "Performance: App Nap off, animations off, fast key repeat"
 
 # FileVault is MANDATORY — it provides the at-rest encryption for
-# ~/.opendeclawed/secrets.env. Without it, a powered-off disk leaks every
+# ~/.yabby/secrets.env. Without it, a powered-off disk leaks every
 # secret the wizard wrote. Refuse to continue if it's not enabled.
 FV_STATUS=$(fdesetup status 2>/dev/null | head -1 || echo "unknown")
 if echo "$FV_STATUS" | grep -qi "FileVault is On"; then
   ok "FileVault: enabled"
 else
-  warn "FileVault is NOT enabled. OpenDeclawed requires it for secrets.env at-rest encryption."
+  warn "FileVault is NOT enabled. yabby requires it for secrets.env at-rest encryption."
   printf "Enable FileVault now? [y/N]: "; read -r FV_ENABLE
   case "$FV_ENABLE" in
     y|Y|yes|YES|Yes)
@@ -245,7 +245,7 @@ if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/Brewfile" ]]; then
   BREWFILE="${SCRIPT_DIR}/Brewfile"
   info "Using local Brewfile: $BREWFILE"
 else
-  BREWFILE_TMP="/tmp/opendeclawed-Brewfile-$$"
+  BREWFILE_TMP="/tmp/yabby-Brewfile-$$"
   BREWFILE="$BREWFILE_TMP"
   info "Downloading Brewfile..."
   curl -fsSL "${REPO_URL}/Brewfile" -o "$BREWFILE"
@@ -290,11 +290,11 @@ sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || tr
 sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/sbin/sshd 2>/dev/null || true
 sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /usr/sbin/sshd 2>/dev/null || true
 
-SSHD_BOOTSTRAP=/etc/ssh/sshd_config.d/100-opendeclawed-bootstrap.conf
+SSHD_BOOTSTRAP=/etc/ssh/sshd_config.d/100-yabby-bootstrap.conf
 sudo mkdir -p /etc/ssh/sshd_config.d
 sudo tee "$SSHD_BOOTSTRAP" > /dev/null << EOF
-# OpenDeclawed bootstrap — temporary password auth.
-# Replaced by 200-opendeclawed-hardened.conf at end of wizard.
+# yabby bootstrap — temporary password auth.
+# Replaced by 200-yabby-hardened.conf at end of wizard.
 PasswordAuthentication yes
 KbdInteractiveAuthentication yes
 PermitRootLogin no
@@ -337,7 +337,7 @@ printf "  ✓ Screen Sharing: vnc://%s\n\n" "$TS_FQDN"
 printf "${BOLD}${CYAN}Now, on your MacBook:${RESET}\n\n"
 printf "  ${BOLD}curl -fsSL %s/install.sh | bash${RESET}\n\n" "$REPO_URL"
 printf "install.sh will:\n"
-printf "  • Create a dedicated SSH key (~/.ssh/opendeclawed)\n"
+printf "  • Create a dedicated SSH key (~/.ssh/yabby)\n"
 printf "  • Deposit the key via one password-auth connection to %s\n" "$TS_FQDN"
 printf "  • Reconnect immediately using key auth\n"
 printf "  • Write ~/.ssh/config (claw + claw-ts entries)\n"

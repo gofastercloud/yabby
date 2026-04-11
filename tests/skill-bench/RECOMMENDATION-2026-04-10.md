@@ -119,7 +119,7 @@ the dominant cost, not the model backend.
   --host 127.0.0.1 --port 11435
   --kv-bits 3 --kv-quant-scheme turboquant
   ```
-- **OpenClaw gateway** `~/.opendeclawed/openclaw.json`:
+- **OpenClaw gateway** `~/.yabby/openclaw.json`:
   - `models.providers.mlx-lm` added with `baseUrl: http://host.docker.internal:11435/v1`,
     `api: openai-completions`, `auth: api-key`, single model id
     `mlx-community/gemma-4-26b-a4b-it-4bit`.
@@ -132,7 +132,7 @@ the dominant cost, not the model backend.
     accumulation (see below).
 - **Egress firewall** rule added for port 11435 on the gateway container's
   egress (the original config only allowed 11434 for Ollama).
-- **Auth profile** at `~/.opendeclawed/agents/assistant/agent/auth-profiles.json`:
+- **Auth profile** at `~/.yabby/agents/assistant/agent/auth-profiles.json`:
   ```json
   {
     "version": 1,
@@ -177,13 +177,13 @@ idempotently after `uv tool install`.
 ### Session-history accumulation fix
 
 During the migration I found the gateway was feeding **55k-token prompts** from
-an accumulated `~/.opendeclawed/agents/assistant/sessions/<sessionId>.jsonl`
+an accumulated `~/.yabby/agents/assistant/sessions/<sessionId>.jsonl`
 file that had grown to 565 KB / 1249 lines over the dogfood install. Every turn
 appended, nothing pruned. The compaction config above (`maxHistoryShare: 0.3`,
 `keepRecentTokens: 4000`) makes the gateway auto-compact history that exceeds
 30% of the context budget, keeping the most recent 4k tokens verbatim. The
 pre-migration dogfood session is archived at
-`~/.opendeclawed/session-archive/dogfood-2026-04-10.jsonl` for reference.
+`~/.yabby/session-archive/dogfood-2026-04-10.jsonl` for reference.
 
 This is a silent footgun on any long-running OpenClaw install and not just an
 mlx-vlm issue. Anyone running the stack for more than a day will eventually hit

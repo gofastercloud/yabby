@@ -22,7 +22,7 @@
 #   6. The firewall denies ALL direct-IP attempts from the gateway to
 #      port 11435 on any non-Shield destination (bypass prevention).
 #   7. The Shield's own container log contains ZERO matches for the
-#      known-secret values in ~/.opendeclawed/secrets.env — regression
+#      known-secret values in ~/.yabby/secrets.env — regression
 #      guard for the v0.6.1 bot-token leak via httpx INFO logs.
 #   8. Steady-state Shield overhead is under a sensible bound (500 ms)
 #      so a future perf regression (like the v0.6.1 thread-thrash bug)
@@ -52,20 +52,20 @@ die()   { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 FAILURES=0
 
-SHIELD="${SHIELD:-opendeclawed-prompt-shield-1}"
-GATEWAY="${GATEWAY:-opendeclawed-openclaw-gateway-1}"
+SHIELD="${SHIELD:-yabby-prompt-shield-1}"
+GATEWAY="${GATEWAY:-yabby-openclaw-gateway-1}"
 SHIELD_IP="${SHIELD_IP:-172.28.0.40}"
 HIJACKED_HOST="${HIJACKED_HOST:-host.docker.internal}"
 
 command -v docker >/dev/null || die "docker not on PATH"
 command -v jq >/dev/null     || die "jq not on PATH"
 
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "secrets.env not found at ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "secrets.env permissions ${PERMS}, expected 600"
 
-printf "\n${BOLD}=== OpenDeclawed — verify-shield-integration ===${RESET}\n\n"
+printf "\n${BOLD}=== yabby — verify-shield-integration ===${RESET}\n\n"
 
 # ── 1. Containers present and healthy ────────────────────────────────────────
 info "Section 1 — Shield + gateway running + healthy"

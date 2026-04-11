@@ -15,13 +15,13 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Concurrency guard ─────────────────────────────────────────────────────────
 # mkdir-based lock: prevent overlapping invocations if the LLM digest turn
 # exceeds the scheduled interval.
-mkdir -p "${HOME}/.opendeclawed"
-LOCK_DIR="${HOME}/.opendeclawed/news-digest.lock.d"
+mkdir -p "${HOME}/.yabby"
+LOCK_DIR="${HOME}/.yabby/news-digest.lock.d"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   if [[ -f "${LOCK_DIR}/pid" ]] && ! kill -0 "$(cat "${LOCK_DIR}/pid" 2>/dev/null)" 2>/dev/null; then
     printf "[WARN]  Stale lock found (owner dead) — reclaiming\n"
@@ -36,7 +36,7 @@ echo "$$" > "${LOCK_DIR}/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/Library/Logs/opendeclawed"
+LOG_DIR="${HOME}/Library/Logs/yabby"
 LOG_FILE="${LOG_DIR}/news-digest.log"
 mkdir -p "$LOG_DIR"
 
@@ -49,8 +49,8 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 
 printf "\n${BOLD}=== News Digest — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Secrets from ~/.yabby/secrets.env ──────────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
@@ -86,7 +86,7 @@ ok "OpenClaw API responding"
 # ── Temp files ────────────────────────────────────────────────────────────────
 TMP_PROMPT="$(mktemp /tmp/news-digest-prompt.XXXXXX.txt)"
 TMP_STATS="$(mktemp /tmp/news-digest-stats.XXXXXX.json)"
-FEED_CACHE_DIR="${HOME}/.opendeclawed/feed-cache"
+FEED_CACHE_DIR="${HOME}/.yabby/feed-cache"
 mkdir -p "$FEED_CACHE_DIR"
 cleanup() { rm -f "$TMP_PROMPT" "$TMP_STATS"; rm -rf "$LOCK_DIR"; }
 trap cleanup EXIT INT TERM
@@ -145,7 +145,7 @@ USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0.0.0 Safari/537.36 "
-    "OpenDeclawed-DigestBot/1.0"
+    "yabby-DigestBot/1.0"
 )
 
 def parse_date(s):
@@ -179,7 +179,7 @@ def sanitise(text):
 
 def write_feed_cache(cache_dir, articles):
     """
-    Write articles to the daily feed cache (~/.opendeclawed/feed-cache/YYYY-MM-DD.json).
+    Write articles to the daily feed cache (~/.yabby/feed-cache/YYYY-MM-DD.json).
     Merges with any existing entries for today (dedup by URL).
     Purges cache files older than 90 days.
     articles: list of dicts with keys source, title, url, published (datetime or None).

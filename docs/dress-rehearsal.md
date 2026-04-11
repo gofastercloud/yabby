@@ -21,9 +21,9 @@ end-to-end.
 ## What it simulates vs. what it doesn't
 
 **Simulated:**
-- Empty `~/.opendeclawed/` (secrets.env, .env, config, radicale data, workspace, logs, all runtime state)
+- Empty `~/.yabby/` (secrets.env, .env, config, radicale data, workspace, logs, all runtime state)
 - No Docker containers, images, volumes, or networks for this project
-- No `com.opendeclawed.*` launchd agents
+- No `com.yabby.*` launchd agents
 - No mlx-vlm install (`uv tool uninstall mlx-vlm` → reinstall)
 - No local mlx patches applied (re-applied by `apply-mlx-patches.sh`)
 
@@ -48,7 +48,7 @@ macOS Security / FileVault preflights.
    clean starting point.
 3. You're on the Mini itself, or SSH'd in. The rehearsal flow uses
    `wizard.py --local` so no separate admin MacBook is required.
-4. **You understand that every existing secret in `~/.opendeclawed/secrets.env` will be nuked and then restored from a seed file you create in step 1.** If that seed is wrong, the rebuilt stack will use wrong secrets. Re-read the seed before proceeding.
+4. **You understand that every existing secret in `~/.yabby/secrets.env` will be nuked and then restored from a seed file you create in step 1.** If that seed is wrong, the rebuilt stack will use wrong secrets. Re-read the seed before proceeding.
 
 ## Step 1 — Capture the seed file
 
@@ -59,15 +59,15 @@ wizard tell you what it wants via `configs/seed.example.json`, then
 fill in your real values.
 
 ```bash
-# Ensure ~/.opendeclawed/ exists
-mkdir -p ~/.opendeclawed
+# Ensure ~/.yabby/ exists
+mkdir -p ~/.yabby
 
 # Start from the template
-cp configs/seed.example.json ~/.opendeclawed/seed.json
-chmod 600 ~/.opendeclawed/seed.json
+cp configs/seed.example.json ~/.yabby/seed.json
+chmod 600 ~/.yabby/seed.json
 
 # Edit with your real credentials — never commit this file
-$EDITOR ~/.opendeclawed/seed.json
+$EDITOR ~/.yabby/seed.json
 ```
 
 If you already have a working install and want to capture its current
@@ -91,9 +91,9 @@ def parse_env(p):
         d[k.strip()] = v.strip().strip("'").strip('"')
     return d
 
-se = parse_env(pathlib.Path.home() / '.opendeclawed/secrets.env')
-env = parse_env(pathlib.Path.home() / '.opendeclawed/.env')
-cfg = parse_env(pathlib.Path.home() / '.opendeclawed/config')
+se = parse_env(pathlib.Path.home() / '.yabby/secrets.env')
+env = parse_env(pathlib.Path.home() / '.yabby/.env')
+cfg = parse_env(pathlib.Path.home() / '.yabby/config')
 
 seed = {
     'version': 1,
@@ -120,7 +120,7 @@ missing += [k for k, v in seed['config'].items() if not v and k != 'BACKUP_DEST'
 if missing:
     raise SystemExit(f'ERROR: missing required fields: {missing}')
 
-# Write to /tmp so it survives the reset. Restore to ~/.opendeclawed/ after.
+# Write to /tmp so it survives the reset. Restore to ~/.yabby/ after.
 out = pathlib.Path('/tmp/od-seed.json')
 out.write_text(json.dumps(seed, indent=2))
 out.chmod(0o600)
@@ -168,22 +168,22 @@ bash scripts/reset-local-state.sh --execute --i-know-what-im-doing
 
 The second flag is a safety gate — the reset will refuse to run
 `--execute` alone. Takes ~30 s on a typical install; writes a log to
-`/tmp/opendeclawed-reset-<timestamp>.log`.
+`/tmp/yabby-reset-<timestamp>.log`.
 
 After the reset, verify:
 
 ```bash
-ls ~/.opendeclawed/                          # empty
-docker ps -a                                 # no opendeclawed-* containers
-launchctl list | grep opendeclawed           # no entries
+ls ~/.yabby/                          # empty
+docker ps -a                                 # no yabby-* containers
+launchctl list | grep yabby           # no entries
 which mlx_vlm.server                         # not on PATH
 ```
 
 ## Step 4 — Restore the seed
 
 ```bash
-mkdir -p ~/.opendeclawed
-install -m 0600 /tmp/od-seed.json ~/.opendeclawed/seed.json
+mkdir -p ~/.yabby
+install -m 0600 /tmp/od-seed.json ~/.yabby/seed.json
 ```
 
 `install` (the BSD/Coreutils tool, not `install.sh`) is used instead of
@@ -205,7 +205,7 @@ the installed `mlx_lm/tool_parsers/gemma4.py` and
 `mlx_vlm/server.py`. Confirm both are present:
 
 ```bash
-grep -l "LOCAL PATCH (OpenDeclawed" \
+grep -l "LOCAL PATCH (yabby" \
   ~/.local/share/uv/tools/mlx-vlm/lib/python*/site-packages/mlx_lm/tool_parsers/gemma4.py \
   ~/.local/share/uv/tools/mlx-vlm/lib/python*/site-packages/mlx_vlm/server.py
 ```
@@ -214,7 +214,7 @@ grep -l "LOCAL PATCH (OpenDeclawed" \
 
 ```bash
 uv run scripts/wizard.py \
-  --seed ~/.opendeclawed/seed.json \
+  --seed ~/.yabby/seed.json \
   --force \
   --local
 ```
@@ -247,7 +247,7 @@ applicable) `healthy`.
 End-to-end agent turn:
 
 ```bash
-docker exec opendeclawed-openclaw-gateway-1 \
+docker exec yabby-openclaw-gateway-1 \
   node dist/index.js agent --agent assistant \
     -m "Reply with STACK_OK" --timeout 900 --json \
   | uv run python3 -c "import json,sys; d=json.load(sys.stdin); print([p.get('text') for p in d.get('result',{}).get('payloads',[])])"
@@ -267,7 +267,7 @@ Outbound email:
 
 ```bash
 echo "dress-rehearsal outbound test" \
-  | docker exec -i opendeclawed-openclaw-gateway-1 \
+  | docker exec -i yabby-openclaw-gateway-1 \
     bash /home/node/.openclaw/workspace/skills/send-email/scripts/send-email.sh \
       "Rehearsal $(date -Iseconds)"
 ```
@@ -277,7 +277,7 @@ Expected: `ok id=<uuid> to=<owner_email> subject=...`
 Scheduled-skill runs (each takes ~60-90 s):
 
 ```bash
-bash scripts/email-prioritize.sh    # triages ~/.opendeclawed/inbox/new/
+bash scripts/email-prioritize.sh    # triages ~/.yabby/inbox/new/
 bash scripts/check-advisories.sh    # fast, no LLM
 bash scripts/rss-summarize.sh       # LLM summary → email
 bash scripts/news-digest.sh         # LLM digest → telegram
@@ -317,12 +317,12 @@ Diagnosis:
 
 ```bash
 # How big is the main session's JSONL transcript?
-ls -lh ~/.opendeclawed/agents/assistant/sessions/*.jsonl
-wc -l  ~/.opendeclawed/agents/assistant/sessions/*.jsonl
+ls -lh ~/.yabby/agents/assistant/sessions/*.jsonl
+wc -l  ~/.yabby/agents/assistant/sessions/*.jsonl
 
 # mlx-vlm err log — look for Metal OOM during cold prefill
 grep -E "Insufficient Memory|METAL.*Command buffer" \
-  ~/Library/Logs/opendeclawed/mlx-vlm.err.log | tail -5
+  ~/Library/Logs/yabby/mlx-vlm.err.log | tail -5
 ```
 
 If you see >100 lines in any session JSONL AND `Insufficient Memory`
@@ -332,18 +332,18 @@ in the mlx-vlm err log, that's this bug. Fix:
 # Drop the bloated session, let the gateway recreate it
 uv run python3 -c "
 import json, pathlib
-sj = pathlib.Path.home() / '.opendeclawed/agents/assistant/sessions/sessions.json'
+sj = pathlib.Path.home() / '.yabby/agents/assistant/sessions/sessions.json'
 d = json.loads(sj.read_text())
 d.pop('agent:assistant:main', None)
 sj.write_text(json.dumps(d, indent=0))
 "
-mv ~/.opendeclawed/agents/assistant/sessions/$(\
+mv ~/.yabby/agents/assistant/sessions/$(\
     uv run python3 -c "
 import json, pathlib
-d = json.loads((pathlib.Path.home() / '.opendeclawed/agents/assistant/sessions/sessions.json.before-main-reset').read_text())
+d = json.loads((pathlib.Path.home() / '.yabby/agents/assistant/sessions/sessions.json.before-main-reset').read_text())
 print(d['agent:assistant:main']['sessionId'])
 " 2>/dev/null).jsonl{,.archived} 2>/dev/null || true
-docker restart opendeclawed-openclaw-gateway-1
+docker restart yabby-openclaw-gateway-1
 ```
 
 (You want the sessions.json backup that the fix commit created; if
@@ -362,7 +362,7 @@ macOS launchd can get into a bad state after many rapid
 increasing order of disruption:
 
 1. Wait 30-60 s and retry.
-2. `launchctl remove com.opendeclawed.mlx-vlm` (legacy API), then re-bootstrap.
+2. `launchctl remove com.yabby.mlx-vlm` (legacy API), then re-bootstrap.
 3. Log out and back in.
 4. Reboot.
 
@@ -386,7 +386,7 @@ you'll see the wizard sit on step 14 for a long time.
 
 Check `docker ps` in another shell. If radicale is "unhealthy", the
 gateway won't start and step 21 will skip cron registration.
-`docker logs opendeclawed-radicale-1` is the next thing to look at —
+`docker logs yabby-radicale-1` is the next thing to look at —
 htpasswd config errors are the usual culprit.
 
 ### `[METAL] Command buffer execution failed: Insufficient Memory`
@@ -394,7 +394,7 @@ htpasswd config errors are the usual culprit.
 Mlx-vlm OOMing Metal during prefill. The `--prefill-step-size 4096`
 experiment was reverted for exactly this reason (see `b06d9cd`); if
 this resurfaces after a fresh install, something else in the launch
-config changed. Check the `com.opendeclawed.mlx-vlm` plist's
+config changed. Check the `com.yabby.mlx-vlm` plist's
 `ProgramArguments` — should NOT include `--prefill-step-size 4096`.
 
 ### `GatewaySecretRefUnavailableError` in cron registration
@@ -438,7 +438,7 @@ rehearsal does not.
 | **First-time HF model download** | The HF cache (~15 GB) is preserved across rehearsals. A truly fresh install pulls it from Hugging Face — slow connection = 30+ min, and any HF outage during install = stuck mid-wizard. |
 | **First-time mlx-vlm wheel download** | uv pulls Python wheels for the exact Python version on the Mini. We test on Python 3.13; a fresh macOS 14 install may have a different default. |
 | **Cloudflare tunnel CREATE path** | Our wizard creates the tunnel via REST API on first run. Every rehearsal preserves the tunnel id, so we test the **idempotent reuse** path on every pass — we have not exercised the create-from-scratch path since v0.4.0. |
-| **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `bordersquirrel.io`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
+| **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `getyabby.com`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
 | **The interactive wizard (no `--seed`)** | Every rehearsal uses `--seed` non-interactive mode. The Rich TUI prompt code paths are completely untested in the rehearsal. |
 | **Prompt Shield container build path (v0.6.0+)** | The prompt-shield image is built from source in `prompt-shield/` by `docker compose build prompt-shield`. First build pulls the Python base + torch CPU wheel + transformers + sentencepiece + pre-downloads the ~370 MB DeBERTa-v3 classifier INTO the image so runtime is offline. Cold build is slow (~10-15 min) and any HuggingFace outage during build blocks the whole install. Subsequent builds hit the layer cache. Replaces the pre-v0.6.0 `uv sync --extra guard` host-level install. See `docs/prompt-shield-architecture.md`. |
 
@@ -448,7 +448,7 @@ rehearsal does not.
 |-----|---------------|
 | **SSH key deposit between MacBook and Mini** | Handled by `install.sh`. Untested. |
 | **vdirsyncer initial sync with real iCal URLs** | Our seed has `ICAL_*` as null so no calendars get synced — a real install with iCloud / Google / M365 iCal URLs hits brand-new code paths. |
-| **External backup drive** | We use `/tmp/opendeclawed/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
+| **External backup drive** | We use `/tmp/yabby/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
 | **`scripts/restore.sh`** | Backups happen, restore has never been exercised. |
 | **`scripts/update.sh`** (the canonical update path) | Wired as a launchd job but the manual run + diff review hasn't been part of the rehearsal flow. |
 | **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail at the Gemma 4 model size — `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen model. |

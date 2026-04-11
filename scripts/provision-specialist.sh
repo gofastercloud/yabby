@@ -8,7 +8,7 @@
 # Prerequisites:
 #   - Raspberry Pi Imager used to flash Raspberry Pi OS Lite (64-bit) to SD card
 #   - SD card inserted and mounted (boot partition appears as /Volumes/bootfs)
-#   - ~/.ssh/opendeclawed.pub must exist (created by install.sh)
+#   - ~/.ssh/yabby.pub must exist (created by install.sh)
 #
 # Usage: bash scripts/provision-specialist.sh
 set -euo pipefail
@@ -33,14 +33,14 @@ prompt_masked() {
 
 # ── Resolve project dir ───────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Header ────────────────────────────────────────────────────────────────────
-printf "\n${BOLD}=== OpenDeclawed — Specialist Node Provisioner ===${RESET}\n"
+printf "\n${BOLD}=== yabby — Specialist Node Provisioner ===${RESET}\n"
 printf "Writes a Raspberry Pi 5 SD card for zero-touch first boot.\n\n"
 
 # ── 1. Verify SSH public key exists ───────────────────────────────────────────
-SSH_PUB_KEY_PATH="${HOME}/.ssh/opendeclawed.pub"
+SSH_PUB_KEY_PATH="${HOME}/.ssh/yabby.pub"
 if [[ ! -f "$SSH_PUB_KEY_PATH" ]]; then
   die "SSH public key not found at ${SSH_PUB_KEY_PATH}. Run install.sh first."
 fi
@@ -160,7 +160,7 @@ info "Writing specialist-config.env..."
 CONFIG_ENV_PATH="${BOOT_VOLUME}/specialist-config.env"
 
 cat > "$CONFIG_ENV_PATH" <<EOF
-# OpenDeclawed specialist node configuration.
+# yabby specialist node configuration.
 # Sourced by firstrun.sh on first boot.
 # SENSITIVE — contains auth key. firstrun.sh deletes this file after joining Tailscale.
 SPECIALIST_NAME=${SPECIALIST_NAME}
@@ -185,7 +185,7 @@ ok "Wrote ${BOOT_VOLUME}/authorized_keys"
 
 # ── 8. Substitute and write firstrun.sh ──────────────────────────────────────
 info "Preparing firstrun.sh from template..."
-TEMPLATE_PATH="${OPENDECLAWED_DIR}/scripts/specialist-firstrun.sh.template"
+TEMPLATE_PATH="${YABBY_DIR}/scripts/specialist-firstrun.sh.template"
 if [[ ! -f "$TEMPLATE_PATH" ]]; then
   die "Template not found: ${TEMPLATE_PATH}"
 fi
@@ -194,8 +194,8 @@ FIRSTRUN_PATH="${BOOT_VOLUME}/firstrun.sh"
 
 # The template sources specialist-config.env for runtime vars.
 # We only substitute the repo URL here, which must be literal in the script.
-OPENDECLAWED_REPO_URL="https://github.com/gofastercloud/opendeclawed.git"
-sed "s|{{OPENDECLAWED_REPO_URL}}|${OPENDECLAWED_REPO_URL}|g" \
+YABBY_REPO_URL="https://github.com/gofastercloud/yabby.git"
+sed "s|{{YABBY_REPO_URL}}|${YABBY_REPO_URL}|g" \
   "$TEMPLATE_PATH" > "$FIRSTRUN_PATH"
 
 chmod +x "$FIRSTRUN_PATH"

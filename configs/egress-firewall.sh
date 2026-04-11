@@ -1,5 +1,5 @@
 #!/bin/sh
-# Egress firewall for OpenDeclawed — iptables DOCKER-USER chain, rebuilt every 60s.
+# Egress firewall for yabby — iptables DOCKER-USER chain, rebuilt every 60s.
 #
 # Runs inside the egress-firewall container (network_mode: host, NET_ADMIN + NET_RAW).
 # Only containers on the openclaw-egress network have a route to the internet;

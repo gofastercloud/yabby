@@ -18,6 +18,148 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.0] — 2026-04-12 — Renamed to yabby
+
+**Project rename: OpenDeclawed → yabby, repo moves to
+`gofastercloud/yabby`, docs site moves to `getyabby.com`.**
+
+Dave authorised the rename on 2026-04-12 with the constraint
+"after v0.6.x is stable and tested, but before we go public".
+Executed per `docs/yabby-rename-plan.md` using the opinionated
+defaults inlined in that document. This is the last release
+under the historical name — **every earlier CHANGELOG entry is
+preserved verbatim under the old brand**, which is correct per
+Q10 of the rename plan (history is history, don't rewrite it).
+
+Historical CHANGELOG entries that reference "OpenDeclawed",
+"OPENDECLAWED_*", "~/.opendeclawed", "bordersquirrel.io", etc.
+are intentionally not rewritten. Only the entry you're reading
+and the ones below (dated after this release) use the new brand.
+
+### Renamed
+
+Automated via a tightly scoped sed sweep over 410 files that
+contained one of: `opendeclawed`, `OpenDeclawed`, `OPENDECLAWED`,
+`bordersquirrel.io`. Excluded from the sweep: `CHANGELOG.md`,
+`docs/yabby-rename-plan.md`, `uv.lock`, `images/`, `.git/`.
+
+Four sed patterns:
+
+1. `s/OPENDECLAWED_/YABBY_/g` — all 13 env vars:
+   `OPENDECLAWED_DIR → YABBY_DIR`,
+   `OPENDECLAWED_CONFIG_DIR → YABBY_CONFIG_DIR`,
+   `OPENDECLAWED_SECRETS_FILE → YABBY_SECRETS_FILE`,
+   `OPENDECLAWED_ENV_FILE → YABBY_ENV_FILE`,
+   `OPENDECLAWED_SECRETS_ENV_FILE → YABBY_SECRETS_ENV_FILE`,
+   `OPENDECLAWED_STATE_DIR → YABBY_STATE_DIR`,
+   `OPENDECLAWED_LOG_DIR → YABBY_LOG_DIR`,
+   `OPENDECLAWED_BLOG_FOOTER_HTML → YABBY_BLOG_FOOTER_HTML`,
+   `OPENDECLAWED_BLOG_THEME → YABBY_BLOG_THEME`,
+   `OPENDECLAWED_ALLOW_UNVERIFIED_FORK → YABBY_ALLOW_UNVERIFIED_FORK`,
+   `OPENDECLAWED_MINI_{HOST,USER,FQDN} → YABBY_MINI_{HOST,USER,FQDN}`,
+   `OPENDECLAWED_SSH_KEY → YABBY_SSH_KEY`,
+   `OPENDECLAWED_REPO_URL → YABBY_REPO_URL`.
+2. `s/OpenDeclawed/yabby/g` — CamelCase brand references in
+   prose (README, CLAUDE.md, CONTRIBUTING, SECURITY, docs/).
+   Lowercase target per Q3 of the plan ("it's an installer CLI,
+   not a product — lowercase like `curl` or `git`").
+3. `s/opendeclawed/yabby/g` — lowercase identifiers:
+   `gofastercloud/opendeclawed → gofastercloud/yabby`,
+   `~/.opendeclawed → ~/.yabby`,
+   `$HOME/.opendeclawed → $HOME/.yabby`,
+   `com.opendeclawed.* → com.yabby.*`,
+   `/opt/opendeclawed-scripts → /opt/yabby-scripts`,
+   `~/Library/Logs/opendeclawed → ~/Library/Logs/yabby`,
+   `opendeclawed/prompt-shield → yabby/prompt-shield`,
+   `opendeclawed-openclaw-gateway-1 → yabby-openclaw-gateway-1`,
+   `opendeclawed-specialist-* → yabby-specialist-*`,
+   `pyproject.toml name "opendeclawed" → "yabby"`,
+   `prompt-shield/pyproject.toml name "opendeclawed-prompt-shield" → "yabby-prompt-shield"`,
+   `FastAPI title "opendeclawed-prompt-shield" → "yabby-prompt-shield"`.
+4. `s/bordersquirrel\.io/getyabby.com/g` — the Jekyll
+   `docs/site/_config.yml` url field and `docs/site/CNAME`.
+   Historical CHANGELOG references to bordersquirrel.io are
+   preserved (the sweep excluded CHANGELOG.md).
+
+### Upstream names that explicitly did NOT change
+
+Per Q4 of the plan (and the rule "if it refers to upstream
+OpenClaw, don't touch it"):
+
+- `ghcr.io/openclaw/openclaw` container image and its SHA256 pin
+- `OPENCLAW_GATEWAY_TOKEN`, `OPENCLAW_AGENT_NAME`, `OPENCLAW_*`
+  env vars (upstream-owned)
+- `openclaw-gateway`, `openclaw-internal`, `openclaw-egress`
+  Docker service and network names
+- `~/.openclaw` / `/home/node/.openclaw` — container-side bind
+  mount target (bind source is now `~/.yabby`, target stays
+  upstream)
+- `openclaw.json` filename
+- `openclaw/skills/` and `openclaw/workspace/` subdirectory
+  names in the repo (these are OUR directories containing files
+  the upstream agent runtime reads, but the subdir names
+  themselves follow the upstream convention)
+
+This boundary is stable and must stay this way. Every one of
+these strings is load-bearing for a third-party system over
+which we have no naming authority.
+
+### File renames
+
+- `launchd/com.opendeclawed.iogpu-cap.plist.template` →
+  `launchd/com.yabby.iogpu-cap.plist.template`
+- `systemd/opendeclawed-specialist-health.service` →
+  `systemd/yabby-specialist-health.service`
+- `systemd/opendeclawed-specialist-health.timer` →
+  `systemd/yabby-specialist-health.timer`
+- `systemd/opendeclawed-specialist-update.service` →
+  `systemd/yabby-specialist-update.service`
+- `systemd/opendeclawed-specialist-update.timer` →
+  `systemd/yabby-specialist-update.timer`
+
+### Added
+
+- **`scripts/migrate-from-opendeclawed.sh`** — one-shot host-side
+  migration. Stops the running stack, boots out every
+  `com.opendeclawed.*` plist, moves `~/.opendeclawed → ~/.yabby`
+  and `~/Library/Logs/opendeclawed → ~/Library/Logs/yabby`,
+  removes the old plist files, re-runs
+  `scripts/install-launchd.sh` to install the new `com.yabby.*`
+  plists, then starts the stack under the new paths. Idempotent-
+  refusal: won't run without `--confirm`, won't run if
+  `~/.yabby/` already exists and is non-empty, can be driven
+  with `--dry-run` for a no-op preview.
+
+### Migration path (for operators reading this months later)
+
+1. `bash scripts/migrate-from-opendeclawed.sh --dry-run` — sanity
+2. `bash scripts/migrate-from-opendeclawed.sh --confirm` — execute
+3. Manual: `gh repo rename yabby --repo gofastercloud/opendeclawed`
+4. Manual: `git remote set-url origin git@github.com:gofastercloud/yabby.git`
+5. Manual: Cloudflare DNS records for `getyabby.com` pointing at
+   GitHub Pages (185.199.108.153 / .109 / .110 / .111 plus the
+   `www` CNAME).
+6. Manual: Re-verify `getyabby.com` as a sending domain in Resend
+   dashboard. Historical `bordersquirrel.io` verification stays
+   active for 48 h, then the old domain can be removed from Resend.
+7. Manual: Update any shell env (`unset OPENDECLAWED_*` + re-source
+   `~/.zshrc`).
+8. Run `bash tests/verify-shield-integration.sh` and
+   `bash tests/verify-cron-execution.sh` under the new paths.
+
+### Known unresolved at rename time
+
+- **Task #41** (weather skill / Gemma 4 tool-calling) is still
+  CHARACTERISED not FIXED — see v0.6.5 release notes. The rename
+  does not affect this; the post-rename validation plan in
+  `docs/yabby-rename-plan.md` acknowledges that scripts-backed
+  workspace skills won't reliably auto-invoke from natural
+  prompts until the inference model is swapped.
+- **`bordersquirrel.io`** is retained as a 301 redirect to
+  `getyabby.com` for ≥ 12 months per Q6 of the plan. DNS for
+  the old domain stays live; only the `docs/site/CNAME` and
+  Jekyll `url` flip to the new domain.
+
 ## [0.6.5] — 2026-04-12
 
 **Revert of the v0.6.4 TOOLS.md bodge + honest characterisation of

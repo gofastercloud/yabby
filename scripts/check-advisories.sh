@@ -15,14 +15,14 @@ warn() { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-# OPENDECLAWED_LOG_DIR and OPENDECLAWED_STATE_DIR are honoured so this script
+# YABBY_LOG_DIR and YABBY_STATE_DIR are honoured so this script
 # can run from inside the gateway container (via openclaw cron + exec tool)
-# where $HOME is /home/node and the host's ~/.opendeclawed/ is bind-mounted
+# where $HOME is /home/node and the host's ~/.yabby/ is bind-mounted
 # at /home/node/.openclaw. See docker-compose.yml + CLAUDE.md § Scheduled work.
-LOG_DIR="${OPENDECLAWED_LOG_DIR:-${HOME}/Library/Logs/opendeclawed}"
+LOG_DIR="${YABBY_LOG_DIR:-${HOME}/Library/Logs/yabby}"
 LOG_FILE="${LOG_DIR}/advisory-check.log"
 mkdir -p "$LOG_DIR"
 
@@ -37,8 +37,8 @@ fi
 
 printf "\n${BOLD}=== Advisory Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Secrets from ~/.yabby/secrets.env ──────────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"
@@ -50,7 +50,7 @@ TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-${TELEGRAM_USER_ID:-}}"
 [[ -n "$TELEGRAM_CHAT_ID" ]] || die "TELEGRAM_CHAT_ID (or TELEGRAM_USER_ID) not set in ${SECRETS_FILE}"
 
 # ── State ─────────────────────────────────────────────────────────────────────
-STATE_DIR="${OPENDECLAWED_STATE_DIR:-${HOME}/.opendeclawed}"
+STATE_DIR="${YABBY_STATE_DIR:-${HOME}/.yabby}"
 STATE_FILE="${STATE_DIR}/advisory-seen.txt"
 mkdir -p "$STATE_DIR"
 
@@ -136,7 +136,7 @@ def parse_date(s):
 def fetch(url):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "OpenDeclawed-AdvisoryBot/1.0 (+https://github.com/opendeclawed)"},
+        headers={"User-Agent": "yabby-AdvisoryBot/1.0 (+https://github.com/yabby)"},
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.read()

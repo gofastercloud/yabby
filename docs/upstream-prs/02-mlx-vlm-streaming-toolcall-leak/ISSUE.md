@@ -133,12 +133,12 @@ tripped.
 
 ## Workaround
 
-We carry a local patch in OpenDeclawed that adds a `suppress_content` flag
+We carry a local patch in yabby that adds a `suppress_content` flag
 to the streaming loop. When the accumulated `output_text` contains
 `tool_module.tool_call_start` (for Gemma 4 that's `<|tool_call>`), we stop
 yielding `delta.content` events for the rest of the stream. The terminal
 chunk with parsed `tool_calls` is unchanged. Patch is applied in-place by
-[`scripts/apply-mlx-patches.sh`](https://github.com/openclaw/opendeclawed/blob/main/scripts/apply-mlx-patches.sh);
+[`scripts/apply-mlx-patches.sh`](https://github.com/openclaw/yabby/blob/main/scripts/apply-mlx-patches.sh);
 the diff is attached to this issue's accompanying PR.
 
 ## Proposed fix

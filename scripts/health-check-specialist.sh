@@ -19,10 +19,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Load per-install config if present (may set PRIMARY_TAILSCALE_FQDN, etc.)
-# NEVER source the file — the agent can write to ~/.opendeclawed/config via
+# NEVER source the file — the agent can write to ~/.yabby/config via
 # the bind-mount and sourcing would give it arbitrary code execution (Threat
 # 2 in the threat model). Parse values with a grep helper instead.
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 
 config_get() {
   [[ -f "$CONFIG_FILE" ]] || { printf ""; return; }
@@ -34,7 +34,7 @@ PRIMARY_TAILSCALE_FQDN="${PRIMARY_TAILSCALE_FQDN:-$(config_get PRIMARY_TAILSCALE
 OLLAMA_HOST="${OLLAMA_HOST:-$(config_get OLLAMA_HOST)}"
 OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
 
-printf "\n${BOLD}=== OpenDeclawed Specialist Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
+printf "\n${BOLD}=== yabby Specialist Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 printf "  Node: $(hostname)\n"
 
 # ── 1. Local Ollama sidecar ───────────────────────────────────────────────────

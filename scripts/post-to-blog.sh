@@ -12,10 +12,10 @@
 #   --file     Path to Markdown file
 #   --status   published (default) or draft
 #   --tags     Comma-separated tag list (default: "AI,Security")
-#   --url      Ghost URL (default: read from ~/.opendeclawed/config)
+#   --url      Ghost URL (default: read from ~/.yabby/config)
 #
-# Ghost Admin API key must be set in ~/.opendeclawed/secrets.env:
-#   echo "GHOST_ADMIN_API_KEY='<id>:<secret>'" >> ~/.opendeclawed/secrets.env
+# Ghost Admin API key must be set in ~/.yabby/secrets.env:
+#   echo "GHOST_ADMIN_API_KEY='<id>:<secret>'" >> ~/.yabby/secrets.env
 #     -l GHOST_ADMIN_API_KEY -w "<key-id>:<key-secret>"
 #
 # Get the key: Ghost Admin → Settings → Integrations → Add custom integration
@@ -58,20 +58,20 @@ fi
 
 # ── Load Ghost URL ─────────────────────────────────────────────────────────────
 if [[ -z "$GHOST_URL" ]]; then
-  CONFIG_FILE="${HOME}/.opendeclawed/config"
+  CONFIG_FILE="${HOME}/.yabby/config"
   if [[ -f "$CONFIG_FILE" ]]; then
     # shellcheck source=/dev/null
     GHOST_URL="$(grep '^GHOST_URL=' "$CONFIG_FILE" | cut -d'=' -f2- | tr -d '"' | head -1 || true)"
   fi
 fi
 if [[ -z "$GHOST_URL" ]]; then
-  warn "GHOST_URL not set — skipping blog post (pass --url or add GHOST_URL to ~/.opendeclawed/config)"
+  warn "GHOST_URL not set — skipping blog post (pass --url or add GHOST_URL to ~/.yabby/config)"
   exit 0
 fi
 GHOST_URL="${GHOST_URL%/}"  # strip trailing slash
 
-# ── Load Admin API key from ~/.opendeclawed/secrets.env ─────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Load Admin API key from ~/.yabby/secrets.env ─────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 [[ -f "$SECRETS_FILE" ]] || die "Secrets file not found: ${SECRETS_FILE}"
 PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
 [[ "$PERMS" == "600" ]] || die "Secrets file permissions are ${PERMS}, expected 600"

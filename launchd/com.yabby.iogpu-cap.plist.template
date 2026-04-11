@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-com.opendeclawed.iogpu-cap — raise macOS wired GPU memory cap at boot.
+com.yabby.iogpu-cap — raise macOS wired GPU memory cap at boot.
 
 NOT installed automatically. This is a system-level daemon that requires
 sudo to install and changes a macOS kernel parameter. Enable it only on
 a dedicated inference Mac Mini with no GUI user session.
 
 Installation:
-  sudo cp launchd/com.opendeclawed.iogpu-cap.plist.template \
-           /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
-  sudo chown root:wheel /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
-  sudo chmod 644 /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
-  sudo launchctl bootstrap system /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
-  sudo launchctl enable system/com.opendeclawed.iogpu-cap
+  sudo cp launchd/com.yabby.iogpu-cap.plist.template \
+           /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
+  sudo chown root:wheel /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
+  sudo chmod 644 /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
+  sudo launchctl bootstrap system /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
+  sudo launchctl enable system/com.yabby.iogpu-cap
   sudo sysctl iogpu.wired_limit_mb    # verify
   # Should print iogpu.wired_limit_mb: 20480
 
 Uninstall:
-  sudo launchctl bootout system /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
-  sudo rm /Library/LaunchDaemons/com.opendeclawed.iogpu-cap.plist
+  sudo launchctl bootout system /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
+  sudo rm /Library/LaunchDaemons/com.yabby.iogpu-cap.plist
   sudo reboot   # to pick up the default cap again
 
 Verification after install:
@@ -36,7 +36,7 @@ get very unhappy.
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.opendeclawed.iogpu-cap</string>
+    <string>com.yabby.iogpu-cap</string>
 
     <!-- Run once at boot before any other service. -->
     <key>RunAtLoad</key>
@@ -59,8 +59,8 @@ get very unhappy.
     </array>
 
     <key>StandardOutPath</key>
-    <string>/var/log/com.opendeclawed.iogpu-cap.log</string>
+    <string>/var/log/com.yabby.iogpu-cap.log</string>
     <key>StandardErrorPath</key>
-    <string>/var/log/com.opendeclawed.iogpu-cap.log</string>
+    <string>/var/log/com.yabby.iogpu-cap.log</string>
 </dict>
 </plist>

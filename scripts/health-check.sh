@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/health-check.sh — Full health verification for the OpenDeclawed stack.
+# scripts/health-check.sh — Full health verification for the yabby stack.
 # Used by launchd (5-minute monitor) and called manually.
 # Exit 0 = all checks passed. Exit 1 = one or more checks failed.
 set -euo pipefail
@@ -24,11 +24,11 @@ warn()    { printf "  ${YELLOW}!${RESET} %s\n" "$*"; }
 section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDECLAWED_DIR="$(dirname "$SCRIPT_DIR")"
+YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Load per-install config — key-by-key only, never source.
 # Sourcing allows arbitrary code execution via config file manipulation (see threat model T2).
-CONFIG_FILE="${HOME}/.opendeclawed/config"
+CONFIG_FILE="${HOME}/.yabby/config"
 
 config_get() {
   [[ -f "$CONFIG_FILE" ]] || { printf ""; return 0; }
@@ -42,8 +42,8 @@ config_get() {
   printf '%s' "${line#*=}" | tr -d "\"'"
 }
 
-# ── Secrets from ~/.opendeclawed/secrets.env ──────────────────────────────────
-SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+# ── Secrets from ~/.yabby/secrets.env ──────────────────────────────────
+SECRETS_FILE="${YABBY_SECRETS_FILE:-${HOME}/.yabby/secrets.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   PERMS="$(stat -f '%OLp' "$SECRETS_FILE" 2>/dev/null || stat -c '%a' "$SECRETS_FILE" 2>/dev/null)"
   [[ "$PERMS" == "600" ]] || { printf "secrets.env permissions %s, expected 600\n" "$PERMS" >&2; exit 1; }
@@ -76,7 +76,7 @@ SEARXNG_HOST="$(config_get SEARXNG_HOST)"
 SEARXNG_PORT="$(config_get SEARXNG_PORT)"
 BLOCKY_DNS_HOST="$(config_get BLOCKY_DNS_HOST)"
 
-printf "\n${BOLD}=== OpenDeclawed Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
+printf "\n${BOLD}=== yabby Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
 # ── 1. mlx-vlm.server ─────────────────────────────────────────────────────────
 section "mlx-vlm.server"
@@ -112,7 +112,7 @@ fi
 section "Containers"
 CONTAINER_FAIL=0
 if docker info &>/dev/null; then
-  cd "$OPENDECLAWED_DIR"
+  cd "$YABBY_DIR"
   COMPOSE_JSON="$(docker compose ps --format json 2>/dev/null || true)"
   if [[ -z "$COMPOSE_JSON" ]]; then
     fail "No containers found — stack may not be running"
@@ -293,7 +293,7 @@ fi
 
 # ── 10. Wiki knowledge base ──────────────────────────────────────────────────
 section "Wiki Knowledge Base"
-WIKI_DIR="${HOME}/.opendeclawed/wiki"
+WIKI_DIR="${HOME}/.yabby/wiki"
 if [[ -d "$WIKI_DIR" ]]; then
   WIKI_PAGE_COUNT="$(find "$WIKI_DIR" -name '*.md' ! -name 'INDEX.md' ! -name 'LINT-*.md' 2>/dev/null | wc -l | tr -d ' ')"
   WIKI_LAST_COMPILE=""
@@ -326,11 +326,11 @@ else
 fi
 
 # ── Alert on state transitions (fail→pass and pass→fail) ────────────────────
-# Persist last-known status in ~/.opendeclawed/state/health-last-status.
+# Persist last-known status in ~/.yabby/state/health-last-status.
 # On transition pass→fail we emit an alert; on fail→pass we emit a
 # "service restored" message. Same-state runs stay silent so the user
 # isn't spammed with an "all good" every 5 minutes.
-STATE_DIR="${HOME}/.opendeclawed/state"
+STATE_DIR="${HOME}/.yabby/state"
 STATE_FILE="${STATE_DIR}/health-last-status"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
 
@@ -372,11 +372,11 @@ send_alert() {
 
 if [[ "$CURRENT_STATUS" == "fail" && "$LAST_STATUS" != "fail" ]]; then
   # pass → fail (or first run with failures): fire the existing alert.
-  send_alert "[OpenDeclawed] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): ${CURRENT_FAILURES}"
+  send_alert "[yabby] ${NUM_FAIL} health check(s) failed on $(hostname) at $(date '+%H:%M %Z'): ${CURRENT_FAILURES}"
 elif [[ "$CURRENT_STATUS" == "pass" && "$LAST_STATUS" == "fail" ]]; then
   # fail → pass: emit the "service restored" line, including which checks
   # recovered so the operator can correlate with any mitigation they ran.
-  send_alert "[OpenDeclawed] ✅ service restored on $(hostname) at $(date '+%H:%M %Z') — all health checks now passing. Previous failures: ${LAST_FAILURES:-unknown}"
+  send_alert "[yabby] ✅ service restored on $(hostname) at $(date '+%H:%M %Z') — all health checks now passing. Previous failures: ${LAST_FAILURES:-unknown}"
 fi
 
 # Persist current state for the next run. Tab-separated so cut -f1 / -f2-

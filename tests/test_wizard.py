@@ -98,7 +98,7 @@ class TestSecretsFileIO:
     @pytest.fixture(autouse=True)
     def _redirect_secrets_file(self, tmp_path, monkeypatch):
         """Point wizard's module-global SECRETS_FILE at a tmp path so
-        these tests never touch the real ~/.opendeclawed/secrets.env."""
+        these tests never touch the real ~/.yabby/secrets.env."""
         fake = tmp_path / "secrets.env"
         monkeypatch.setattr(wizard, "SECRETS_FILE", fake)
         return fake
@@ -118,7 +118,7 @@ class TestSecretsFileIO:
             "MULTILINE":   "line1\nline2\nline3",
             "UNICODE":     "Déclau é ñ 中 🦀",
             "EMPTY":       "",
-            "DOLLAR":      "$HOME/.opendeclawed",
+            "DOLLAR":      "$HOME/.yabby",
         }
         wizard._write_secrets_file(entries)
         restored = wizard._read_secrets_file()

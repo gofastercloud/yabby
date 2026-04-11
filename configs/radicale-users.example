@@ -3,17 +3,17 @@
 # Generate entries with:
 #   htpasswd -B -C 12 -c /path/to/users <username>
 #
-# At least two users are expected by the OpenDeclawed stack:
+# At least two users are expected by the yabby stack:
 #   - the agent's email local-part (e.g. "declawed") — used by the agent and
 #     vdirsyncer to read/write its own collections
 #   - "health" — minimal account used by the docker healthcheck. Password is
 #     "health" in dev; the wizard rotates this at install time.
 #
-# Both users are written to ${OPENDECLAWED_DIR}/radicale/config/users by the
+# Both users are written to ${YABBY_DIR}/radicale/config/users by the
 # wizard (mode 0600), alongside the `config` file in the same directory. They
 # share one mount because docker's read_only rootfs prevents nesting a separate
 # /config/users mount inside /config. The wizard stores the rotated passwords
-# in ${OPENDECLAWED_DIR}/secrets.env as RADICALE_PASSWORD and
+# in ${YABBY_DIR}/secrets.env as RADICALE_PASSWORD and
 # RADICALE_HEALTH_PASSWORD.
 #
 # This .example file documents the format only — never put real hashes here.

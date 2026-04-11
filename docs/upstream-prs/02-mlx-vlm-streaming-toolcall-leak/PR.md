@@ -162,9 +162,9 @@ correct one on the table.
 
 - Filed as issue #(TBD) — "Streaming `/v1/chat/completions` leaks raw
   `<|tool_call>…<tool_call|>` markup as content deltas".
-- Discovered downstream during the OpenDeclawed migration from Ollama to
+- Discovered downstream during the yabby migration from Ollama to
   `mlx_vlm.server` on 2026-04-10, see
-  https://github.com/openclaw/opendeclawed/blob/main/tests/skill-bench/RECOMMENDATION-2026-04-10.md
+  https://github.com/openclaw/yabby/blob/main/tests/skill-bench/RECOMMENDATION-2026-04-10.md
   for the full debugging story.
 - Related upstream: `ml-explore/mlx-lm` #1105 (`gemma4` tool parser, merged
   2026-04-05) introduced the tool-call framing this fix references.

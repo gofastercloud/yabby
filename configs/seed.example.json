@@ -1,5 +1,5 @@
 {
-  "_comment": "OpenDeclawed wizard seed file — placeholder template. Copy to ~/.opendeclawed/seed.json, chmod 600, and fill in real values before running `uv run scripts/wizard.py --seed ...`. See docs/seed-file.md for the full schema.",
+  "_comment": "yabby wizard seed file — placeholder template. Copy to ~/.yabby/seed.json, chmod 600, and fill in real values before running `uv run scripts/wizard.py --seed ...`. See docs/seed-file.md for the full schema.",
   "version": 1,
   "config": {
     "DOMAIN": "example.com",
@@ -7,7 +7,7 @@
     "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "Declawed",
     "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
-    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/opendeclawed"
+    "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/yabby"
   },
   "external_required": {
     "RESEND_API_KEY": "re_EXAMPLE_REPLACE_ME",

@@ -11,7 +11,7 @@ PRs welcome. The scope is narrow and the workflow is opinionated,
 both by design.
 
 The canonical document is
-[**CONTRIBUTING.md**](https://github.com/gofastercloud/opendeclawed/blob/main/CONTRIBUTING.md)
+[**CONTRIBUTING.md**](https://github.com/gofastercloud/yabby/blob/main/CONTRIBUTING.md)
 in the repo. Read it before you open a PR. The highlights:
 
 - **One long-lived branch: `main`.** Feature branches open PRs
@@ -22,11 +22,11 @@ in the repo. Read it before you open a PR. The highlights:
   release workflow will try to auto-tag and fail. The exact form
   matters — square brackets, hyphen, lowercase.
 - **Code of Conduct.** All contributions are governed by the
-  [Contributor Covenant 2.1](https://github.com/gofastercloud/opendeclawed/blob/main/CODE_OF_CONDUCT.md).
+  [Contributor Covenant 2.1](https://github.com/gofastercloud/yabby/blob/main/CODE_OF_CONDUCT.md).
   The short version: be decent, and if you can't be decent, be
   elsewhere.
 
 If you're about to touch networking, credentials, tool policy, or
 the prompt-injection defences, also read
-[SECURITY.md](https://github.com/gofastercloud/opendeclawed/blob/main/SECURITY.md)
+[SECURITY.md](https://github.com/gofastercloud/yabby/blob/main/SECURITY.md)
 first and flag the trade-offs in your PR description.

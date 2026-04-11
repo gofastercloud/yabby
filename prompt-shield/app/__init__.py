@@ -1,4 +1,4 @@
-"""OpenDeclawed Prompt Shield — injection-screening proxy in front of mlx-vlm.
+"""yabby Prompt Shield — injection-screening proxy in front of mlx-vlm.
 
 See docs/prompt-shield-architecture.md for the design rationale.
 

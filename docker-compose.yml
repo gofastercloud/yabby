@@ -1,10 +1,10 @@
-# OpenDeclawed sidecar stack — 6 containers, 2 networks.
-# Requires Ollama running on the host with the opendeclawed model loaded.
+# yabby sidecar stack — 6 containers, 2 networks.
+# Requires Ollama running on the host with the yabby model loaded.
 #
 # IMAGE DIGESTS: placeholders below (sha256:abc123...).
 # Replace with real pinned digests via `scripts/pin-images.sh` before first run.
 #
-# SECRETS: sourced from ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/.env
+# SECRETS: sourced from ${YABBY_CONFIG_DIR:-$HOME/.yabby}/.env
 #          (runtime non-secret config) plus secrets.env sourced by start.sh.
 # Never store secrets in the project directory.
 #
@@ -37,11 +37,11 @@ services:
     restart: unless-stopped
     env_file:
       # Load from user's config dir — never from the project directory.
-      # CONFIG_DIR = ~/.opendeclawed (user data); DIR = project checkout.
-      # Do NOT fall back to OPENDECLAWED_DIR here — that would resolve to
+      # CONFIG_DIR = ~/.yabby (user data); DIR = project checkout.
+      # Do NOT fall back to YABBY_DIR here — that would resolve to
       # the git checkout path and docker compose will hard-error if the
       # resulting file doesn't exist.
-      - ${OPENDECLAWED_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/.env}
+      - ${YABBY_ENV_FILE:-${YABBY_CONFIG_DIR:-$HOME/.yabby}/.env}
       # secrets.env is loaded explicitly so the gateway's process env has
       # OPENCLAW_GATEWAY_TOKEN / TELEGRAM_BOT_TOKEN / RESEND_API_KEY etc.
       # available for openclaw.json secret references (secret://VAR). Without
@@ -51,7 +51,7 @@ services:
       # the gateway's entrypoint — it only sources the bound env_file list.
       # Bind-mount (line 74) makes secrets.env also readable inside the
       # container for wrapper scripts that explicitly source it.
-      - ${OPENDECLAWED_SECRETS_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/secrets.env}
+      - ${YABBY_SECRETS_ENV_FILE:-${YABBY_CONFIG_DIR:-$HOME/.yabby}/secrets.env}
     environment:
       HOME: /home/node
       TERM: xterm-256color
@@ -65,19 +65,19 @@ services:
       # (we use 1024 heap inside a 1280 MB container to leave headroom
       # for V8 native memory + other allocations).
       NODE_OPTIONS: "--max-old-space-size=1024"
-      # The bind mount maps ~/.opendeclawed → /home/node/.openclaw inside the
+      # The bind mount maps ~/.yabby → /home/node/.openclaw inside the
       # container, so the agent-tools wrapper scripts (send-email/post-blog/
       # list-calendar) need the in-container path to secrets.env. They check
-      # this env var before falling back to $HOME/.opendeclawed/secrets.env.
-      OPENDECLAWED_SECRETS_FILE: "/home/node/.openclaw/secrets.env"
+      # this env var before falling back to $HOME/.yabby/secrets.env.
+      YABBY_SECRETS_FILE: "/home/node/.openclaw/secrets.env"
       # State + log dirs for host-side scripts invoked via the agent's `exec`
       # tool (check-advisories.sh, future migrated cron jobs). Both point at
-      # the bind-mounted ~/.opendeclawed → /home/node/.openclaw region so
+      # the bind-mounted ~/.yabby → /home/node/.openclaw region so
       # their dedup state files survive container restarts and stay in sync
       # with anything the host writes. Scripts honour these env vars with
-      # a ${HOME}/.opendeclawed fallback for direct host invocation.
-      OPENDECLAWED_STATE_DIR: "/home/node/.openclaw"
-      OPENDECLAWED_LOG_DIR: "/home/node/.openclaw/logs"
+      # a ${HOME}/.yabby fallback for direct host invocation.
+      YABBY_STATE_DIR: "/home/node/.openclaw"
+      YABBY_LOG_DIR: "/home/node/.openclaw/logs"
     extra_hosts:
       # v0.6.0: host.docker.internal is HIJACKED to point at the prompt-shield
       # container's static egress IP, NOT the real Docker host bridge. This
@@ -90,7 +90,7 @@ services:
       # docs/prompt-shield-architecture.md for the full design.
       - "host.docker.internal:172.28.0.40"
     volumes:
-      # HOST side: ~/.opendeclawed/ is OpenDeclawed's installer convention.
+      # HOST side: ~/.yabby/ is yabby's installer convention.
       # CONTAINER side: ~/.openclaw/ is OpenClaw's upstream convention — the
       # gateway binary hard-codes this path (see `openclaw config file`).
       # The bind mount bridges the two naming conventions.
@@ -102,19 +102,19 @@ services:
       # Defence-in-depth for config tampering is enforced at the file-system
       # level (umask 077, owner-only) and by upstream OpenClaw validating
       # every write against the schema.
-      - ${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}:/home/node/.openclaw
+      - ${YABBY_CONFIG_DIR:-$HOME/.yabby}:/home/node/.openclaw
       # Host-side scripts available inside the container at a stable read-only
       # path. Used by openclaw cron agent turns that need to invoke the
       # canonical host-side bash script rather than a duplicated skill copy
       # (e.g. the "Daily news roundup" cron entry runs
-      # `bash /opt/opendeclawed-scripts/post-daily-blog.sh` via the agent's
+      # `bash /opt/yabby-scripts/post-daily-blog.sh` via the agent's
       # exec tool). Read-only — the container never writes here, preserving
       # the "scripts are source-controlled and reviewed in PRs" invariant.
       # This mount is a deliberate narrow exception to the project's
-      # "only ~/.opendeclawed is mounted" convention: the scripts dir is
+      # "only ~/.yabby is mounted" convention: the scripts dir is
       # the git checkout's scripts/ subdirectory, not user data.
-      - ${OPENDECLAWED_DIR:-./}/scripts:/opt/opendeclawed-scripts:ro
-      # Skills are seeded into ~/.opendeclawed/workspace/skills/ by install.sh
+      - ${YABBY_DIR:-./}/scripts:/opt/yabby-scripts:ro
+      # Skills are seeded into ~/.yabby/workspace/skills/ by install.sh
       # (from openclaw/skills/ in the repo) so they land at the highest-
       # precedence location per OpenClaw's skill lookup order:
       #   <workspace>/skills (highest)
@@ -126,7 +126,7 @@ services:
       # A separate bind mount at /home/node/.openclaw/skills would conflict
       # with the config dir mount above, so we copy-on-install instead.
       # The openclaw-data named volume is no longer used — state lives
-      # directly under ~/.opendeclawed/ (bind-mounted above), which means
+      # directly under ~/.yabby/ (bind-mounted above), which means
       # it's automatically included in the restic backup job without
       # needing a separate `docker run --rm -v openclaw-data:/data ... tar`
       # export step.
@@ -209,12 +209,12 @@ services:
     # this file, the prompt-shield image is BUILT locally from source in
     # this repo and has no external registry digest to pin — the supply
     # chain is the git history + signed commits. scripts/scan-images.sh
-    # deliberately skips images prefixed with `opendeclawed/` for the
+    # deliberately skips images prefixed with `yabby/` for the
     # same reason (see the filter in that script).
     build:
       context: ./prompt-shield
       dockerfile: Dockerfile
-    image: opendeclawed/prompt-shield:dev
+    image: yabby/prompt-shield:dev
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -241,7 +241,7 @@ services:
       # secrets.env supplies TELEGRAM_BOT_TOKEN + TELEGRAM_USER_ID so
       # rejection alerts can fire. Any other vars in secrets.env are
       # inert here — the Shield reads only those two.
-      - ${OPENDECLAWED_SECRETS_ENV_FILE:-${OPENDECLAWED_CONFIG_DIR:-$HOME/.opendeclawed}/secrets.env}
+      - ${YABBY_SECRETS_ENV_FILE:-${YABBY_CONFIG_DIR:-$HOME/.yabby}/secrets.env}
     tmpfs:
       # Distroless + read_only root means Python needs a writable /tmp for
       # matplotlib-style temp files (transformers touches it during model
@@ -267,7 +267,7 @@ services:
     labels:
       # Dozzle picks this up automatically via the Docker socket watch;
       # these labels just surface it in the UI with a readable name.
-      dev.dozzle.group: "opendeclawed"
+      dev.dozzle.group: "yabby"
       dev.dozzle.name: "prompt-shield"
     healthcheck:
       # Internal /healthz — 200 when classifier is loaded. Uses distroless
@@ -312,7 +312,7 @@ services:
   # Auth: htpasswd (bcrypt). Both the `config` file and the `users` htpasswd
   # file live in the single /config directory mount — a separate /config/users
   # mount fails when the rootfs is read_only because runc cannot create the
-  # mountpoint. The wizard writes both files into ${OPENDECLAWED_DIR}/radicale/config/
+  # mountpoint. The wizard writes both files into ${YABBY_DIR}/radicale/config/
   # at install time using the templates configs/radicale-config and
   # configs/radicale-users.example.
   radicale:
@@ -337,11 +337,11 @@ services:
     environment:
       TZ: ${TZ:-UTC}
     volumes:
-      # Radicale state lives in the USER DATA dir (~/.opendeclawed/radicale/),
-      # NOT the project dir. OPENDECLAWED_CONFIG_DIR points at user data;
-      # OPENDECLAWED_DIR points at the git checkout. These are different.
-      - ${OPENDECLAWED_CONFIG_DIR:-${HOME}/.opendeclawed}/radicale/data:/data
-      - ${OPENDECLAWED_CONFIG_DIR:-${HOME}/.opendeclawed}/radicale/config:/config:ro
+      # Radicale state lives in the USER DATA dir (~/.yabby/radicale/),
+      # NOT the project dir. YABBY_CONFIG_DIR points at user data;
+      # YABBY_DIR points at the git checkout. These are different.
+      - ${YABBY_CONFIG_DIR:-${HOME}/.yabby}/radicale/data:/data
+      - ${YABBY_CONFIG_DIR:-${HOME}/.yabby}/radicale/config:/config:ro
     tmpfs:
       - /tmp:size=16m,mode=1777
     ports:
@@ -442,7 +442,7 @@ services:
     environment:
       UWSGI_WORKERS: "1"
       UWSGI_THREADS: "4"
-      # SEARXNG_SECRET must be set in ~/.opendeclawed/secrets.env — random 32+ char string.
+      # SEARXNG_SECRET must be set in ~/.yabby/secrets.env — random 32+ char string.
       SEARXNG_SECRET: ${SEARXNG_SECRET}
     ports:
       # Loopback only — agent accesses via container IP 172.27.0.30:8080.
