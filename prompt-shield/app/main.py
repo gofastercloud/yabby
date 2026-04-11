@@ -33,6 +33,23 @@ logging.basicConfig(
 )
 logger = logging.getLogger("prompt-shield")
 
+# ── Silence httpx/httpcore request-level logging ──────────────────────────────
+# httpx logs every request at INFO with the full URL, INCLUDING the
+# Telegram bot token in the path segment
+# (`https://api.telegram.org/bot<TOKEN>/sendMessage`). That token would
+# then land in the container's stdout log and get picked up by Dozzle,
+# effectively turning the Shield into a secret-leakage machine on every
+# injection alert. The fix is to drop httpx and httpcore to WARNING so
+# the normal request success line is suppressed. Actual errors still
+# surface at WARN/ERROR level.
+#
+# We also silence the transformers library's own INFO chatter at model
+# load time — it's noisy and the /healthz state is a better signal of
+# "classifier is ready" than scraping log lines.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("transformers").setLevel(logging.WARNING)
+
 
 # ── Configuration ────────────────────────────────────────────────────────────
 

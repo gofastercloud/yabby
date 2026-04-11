@@ -18,6 +18,61 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.1] — 2026-04-11
+
+**HOTFIX for a secret-leak regression discovered during the v0.6.0
+dress rehearsal: the Prompt Shield was leaking the Telegram bot
+token into its own container logs on every injection-alert send.**
+
+Impact: low but urgent. The container log is captured by Dozzle
+(`127.0.0.1:9999`, loopback-only, tailscale-serve-gated by default),
+so nobody outside the operator could actually see the token on an
+unconfigured stack. But:
+
+- Anyone with Dozzle access (or any future log-forwarding target)
+  could see the token in plaintext.
+- A bug report with logs, a screenshot, an `scp dozzle.log
+  colleague@somewhere`, or a future log-shipping integration all
+  would have exposed it.
+- The leak happened on EVERY injection alert, not just one, so
+  the more the Shield did its job, the more the token was logged.
+
+Root cause: httpx's default `INFO`-level logger emits every
+outgoing request as `HTTP Request: POST <url>`, where `<url>` for
+the Telegram `sendMessage` call is
+`https://api.telegram.org/bot<TOKEN>/sendMessage` — the bot token
+is part of the path. That line went straight to stdout via
+`logging.basicConfig(level=INFO, ...)` in `prompt-shield/app/main.py`.
+
+### Fixed
+
+- **`prompt-shield/app/main.py`**: add explicit
+  `logging.getLogger("httpx").setLevel(logging.WARNING)` (and the
+  same for `httpcore` and `transformers`) right after the root
+  `basicConfig()` call. Normal request-success lines are
+  suppressed; actual errors still surface at WARN/ERROR level.
+  The rejection alert is still logged via the Shield's own
+  `REJECT caller=... label=... score=... preview=...` line in
+  `prompt-shield.main`, which does not include any secrets.
+
+### Verified
+
+- Post-rebuild, rerun the injection probe against the live Shield
+  — confirmed no bot token in `docker logs`, confirmed the
+  rejection alert still lands in Telegram, confirmed the REJECT
+  line still carries full forensic context (caller IP, score,
+  preview).
+
+### Not changed
+
+- No config layout change, no caller-visible behaviour change.
+- No change to classifier, routing, firewall, or any other
+  subsystem. This is a pure log-level fix.
+- The `REJECT` log line continues to include the full flagged
+  payload preview (200 chars) because that payload is an
+  attacker-supplied string and an operator needs it to triage —
+  it is not a secret.
+
 ## [0.6.0] — 2026-04-11
 
 **Prompt Shield** — every LLM request the OpenClaw gateway makes now

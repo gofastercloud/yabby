@@ -17,7 +17,11 @@
 # Digest pin is set by scripts/install-launchd.sh at deploy time, same as
 # every other image in docker-compose.yml.
 
-ARG PYTHON_VERSION=3.12
+# Python version MUST match the distroless runtime (debian12 → 3.11) or the
+# venv's binary symlinks dangle when copied into the runtime stage. This was
+# a real bug in the v0.6.0 first-deploy attempt — switching from 3.12 to 3.11
+# here is load-bearing, not preference.
+ARG PYTHON_VERSION=3.11
 ARG UV_VERSION=0.5.11
 
 # ─── Stage 1: builder ────────────────────────────────────────────────────────
@@ -27,9 +31,11 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     UV_LINK_MODE=copy \
     UV_NO_CACHE=1 \
+    UV_PYTHON_PREFERENCE=only-system \
     HF_HOME=/opt/hf-cache \
     TRANSFORMERS_CACHE=/opt/hf-cache \
     HF_HUB_DISABLE_TELEMETRY=1 \
+    PYTHONPATH=/opt/deps \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
@@ -55,8 +61,22 @@ COPY pyproject.toml ./
 # Create the venv and install dependencies. We use `uv pip install .` (not
 # `uv pip compile`) because the dep versions are already pinned in
 # pyproject.toml — no lock step needed.
-RUN uv venv /opt/venv && \
-    VIRTUAL_ENV=/opt/venv uv pip install \
+# Install packages directly into a target directory (no venv). This is the
+# cleanest pattern for Distroless Python runtime images: the runtime uses
+# its own bundled Python interpreter and libpython, and we just hand it a
+# PYTHONPATH pointing at the copied site-packages. No venv symlinks to
+# dangle, no libpython version mismatch — only .py + .so files.
+#
+# Two previous approaches failed at runtime:
+#   1. `uv venv /opt/venv` — the venv's python binary was a symlink that
+#      dangled in distroless.
+#   2. `python -m venv --copies /opt/venv` — the copied python binary
+#      needed libpython3.11.so.1.0 from the builder's /usr/lib, which
+#      distroless doesn't bundle.
+# The --target install is immune to both of those.
+RUN uv pip install \
+        --python /usr/local/bin/python \
+        --target /opt/deps \
         "fastapi==0.115.0" \
         "uvicorn[standard]==0.30.6" \
         "httpx==0.27.2" \
@@ -67,10 +87,10 @@ RUN uv venv /opt/venv && \
         --extra-index-url https://download.pytorch.org/whl/cpu
 
 # Preload the classifier into /opt/hf-cache so the runtime image can run
-# with TRANSFORMERS_OFFLINE=1. This is the single biggest change in
-# behaviour compared to pre-v0.6.0 guard.py: the model download moves from
-# first-request-latency (bad user experience) into build time (pay once).
-RUN /opt/venv/bin/python -c "\
+# with TRANSFORMERS_OFFLINE=1. The single biggest UX change from pre-v0.6.0
+# guard.py: the model download moves from first-request-latency (bad user
+# experience) into build time (pay once).
+RUN PYTHONPATH=/opt/deps python -c "\
 from transformers import AutoModelForSequenceClassification, AutoTokenizer; \
 m='protectai/deberta-v3-base-prompt-injection-v2'; \
 AutoTokenizer.from_pretrained(m); \
@@ -80,10 +100,11 @@ print('model cached to', '/opt/hf-cache')"
 # ─── Stage 2: runtime (Distroless) ───────────────────────────────────────────
 FROM gcr.io/distroless/python3-debian12:nonroot
 
-# Copy the venv and the preloaded model cache. No apt, no shell, no package
-# manager in the final image — just the Python interpreter (from distroless),
-# our venv, and the model weights.
-COPY --from=builder --chown=nonroot:nonroot /opt/venv /opt/venv
+# Copy the installed packages and the preloaded model cache. No venv, no
+# pip, no package manager in the final image — just the distroless
+# bundled Python interpreter (at /usr/bin/python, version 3.11) reading
+# modules from PYTHONPATH=/opt/deps.
+COPY --from=builder --chown=nonroot:nonroot /opt/deps /opt/deps
 COPY --from=builder --chown=nonroot:nonroot /opt/hf-cache /opt/hf-cache
 
 # Keep `app` as a Python package inside /opt/prompt-shield so main.py's
@@ -93,8 +114,11 @@ COPY --from=builder --chown=nonroot:nonroot /opt/hf-cache /opt/hf-cache
 WORKDIR /opt/prompt-shield
 COPY --chown=nonroot:nonroot ./app ./app
 
-ENV PATH=/opt/venv/bin:$PATH \
-    PYTHONPATH=/opt/prompt-shield \
+# PYTHONPATH carries BOTH /opt/prompt-shield (for the `app` package) and
+# /opt/deps (for all third-party site-packages we installed via
+# `uv pip install --target`). Order matters: /opt/prompt-shield first so
+# local imports win over any accidental name collision.
+ENV PYTHONPATH=/opt/prompt-shield:/opt/deps \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/opt/hf-cache \
@@ -107,11 +131,11 @@ USER nonroot
 
 EXPOSE 11435
 
-# uvicorn with uvloop + httptools for the lowest-latency ASGI stack. Single
-# worker because the Shield is single-tenant (one gateway) and adding
-# workers would replicate the ~800 MB DeBERTa model per worker. Single
-# worker + asyncio.to_thread() for the CPU-bound classify call keeps the
-# event loop responsive during streaming forwards.
+# uvicorn via `python -m uvicorn` using the distroless-bundled python
+# interpreter. Single worker — the Shield is single-tenant (one gateway),
+# and adding workers would replicate the ~800 MB DeBERTa model per worker.
+# asyncio.to_thread() for the CPU-bound classify call keeps the event
+# loop responsive during streaming forwards.
 ENTRYPOINT ["python", "-m", "uvicorn", "app.main:app", \
             "--host", "0.0.0.0", \
             "--port", "11435", \
