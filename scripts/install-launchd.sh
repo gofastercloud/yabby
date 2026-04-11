@@ -30,18 +30,54 @@ mkdir -p "$LAUNCH_AGENTS_DIR"
 mkdir -p "$LOG_DIR"
 
 # ── Helper: write a plist from a heredoc ──────────────────────────────────────
+# launchctl's load/unload API can return "Input/output error" (exit 5) after
+# rapid reload cycles within a single session — the dress-rehearsal rebuild
+# hit this reproducibly. We handle it with:
+#   1. `launchctl bootout` first (modern API; ignore "no such process" errors).
+#   2. Brief sleep so launchd's internal state settles.
+#   3. `launchctl bootstrap` (modern API).
+#   4. Fall back to legacy `launchctl load -w` if bootstrap fails.
+#   5. Retry once with a longer sleep if the first attempt fails.
+#   6. Verify the service is actually registered via `launchctl list` and
+#      fail loudly if it's missing — no silent [OK] on failed loads.
 write_plist() {
   local label="$1"
   local content="$2"
   local dest="${LAUNCH_AGENTS_DIR}/${label}.plist"
+  local domain="gui/$(id -u)"
 
   printf "%s" "$content" > "$dest"
   info "Written: ${dest}"
 
-  # Unload if already loaded (idempotent re-install)
-  launchctl unload "$dest" 2>/dev/null || true
-  launchctl load -w "$dest"
-  ok "Loaded: ${label}"
+  # plutil-lint in case the heredoc produced something malformed.
+  if ! plutil -lint "$dest" >/dev/null 2>&1; then
+    die "plist ${dest} is malformed — refusing to load"
+  fi
+
+  local attempt
+  for attempt in 1 2; do
+    # Tear down any prior load. Both commands tolerate "not loaded".
+    launchctl bootout "${domain}/${label}" 2>/dev/null || true
+    launchctl unload "$dest" 2>/dev/null || true
+    sleep 0.5
+
+    # Try modern bootstrap first; fall back to legacy load -w.
+    if launchctl bootstrap "$domain" "$dest" 2>/dev/null \
+       || launchctl load -w "$dest" 2>/dev/null; then
+      # Verify the service is actually registered (accept whatever PID it has).
+      if launchctl list 2>/dev/null | awk '{print $3}' | grep -qx "$label"; then
+        ok "Loaded: ${label}"
+        return 0
+      fi
+    fi
+
+    if (( attempt < 2 )); then
+      warn "load attempt ${attempt} for ${label} didn't stick — retrying in 2s"
+      sleep 2
+    fi
+  done
+
+  die "Failed to load ${label} after 2 attempts. Check 'launchctl print-disabled ${domain}' and 'launchctl error 5' for the underlying issue."
 }
 
 # ── 0. com.opendeclawed.mlx-vlm ──────────────────────────────────────────────
@@ -78,15 +114,13 @@ write_plist "com.opendeclawed.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"
         <string>3</string>
         <string>--kv-quant-scheme</string>
         <string>turboquant</string>
-        <!-- NOTE: --prefill-step-size 4096 was added by M3 in 807ebf5 based
-             on a cited ~1.5x speedup from lmstudio-js issue #507 (different
-             model, different hardware). On our M4 Pro 24 GB + Gemma 4 26B-A4B
-             + TurboQuant KV + 20k+ token prompts it reliably OOMs Metal
-             mid-prefill around the 12k-token mark with
-             "[METAL] Command buffer execution failed: Insufficient Memory".
-             Reverted to the default step size (512) which keeps peak wired
-             memory inside the 24 GB ceiling even on our 21k-token system
-             prompts. See docs/performance.md measured baselines. -->
+        <!-- Default prefill step size is used. An earlier experiment
+             overrode it to 4096 (807ebf5 M3) but that reliably OOMed Metal
+             on our M4 Pro 24 GB stack at ~20k token prompts; reverted in
+             b06d9cd. See docs/performance.md for measured baselines.
+             NOTE: double hyphens are forbidden inside XML comments per
+             the spec, so CLI flag names with leading double hyphens must
+             not appear in prose comments in this plist. -->
     </array>
 
     <!-- Start immediately when loaded -->
