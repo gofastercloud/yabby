@@ -136,6 +136,21 @@ All containers resolve DNS through Blocky (172.27.0.53). Egress-networked contai
 2. Restart Blocky: `docker compose restart blocky`
 3. If the new domain requires a non-HTTPS port or a new container-to-container path, also add an ACCEPT rule in `configs/egress-firewall.sh` and restart the egress-firewall container.
 
+## Daily Container Vulnerability Scanning
+
+`scripts/scan-images.sh` runs grype against the SHA256-pinned images in
+`docker-compose.yml` + `docker-compose.blog.yml` once a day via launchd
+(`com.opendeclawed.scan-images`, 03:30 local). Critical findings trigger a
+Telegram alert; full results in `~/Library/Logs/opendeclawed/scan-images.log`.
+
+Grype is installed via Homebrew (`brew "grype"` in `Brewfile` — the Homebrew
+formula pins the source tarball by SHA256) and is the only supported install
+path. The scanner MUST NOT bootstrap grype via `curl | sh`, download a release
+binary directly, or auto-update grype — a newer version is a reviewed Brewfile
+bump PR. The vuln DB is fetched from Anchore's official source (grype's
+built-in default). The scanner is read-only: it reports findings, it never
+updates images, rewrites compose files, or touches the live stack.
+
 ## Hardening Checklist
 
 Run after install and after major updates:
