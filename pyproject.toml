@@ -1,6 +1,6 @@
 [project]
 name = "opendeclawed"
-version = "0.4.4"
+version = "0.5.0"
 description = "One-command installer for a hardened, fully local AI agent on Apple Silicon"
 readme = "README.md"
 requires-python = ">=3.12"
