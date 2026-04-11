@@ -491,83 +491,18 @@ write_plist "com.opendeclawed.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?
 </dict>
 </plist>"
 
-# ── 6. com.opendeclawed.advisory-check ───────────────────────────────────────
-# Advisory RSS poller: ACSC, CISA, MS-ISAC, HIBP. Immediate Telegram alert.
-write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.advisory-check</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
-        <string>advisory-check</string>
-        <string>--</string>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/check-advisories.sh</string>
-    </array>
-    <key>StartInterval</key>
-    <integer>1800</integer>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/advisory-check.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/advisory-check.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <true/>
-</dict>
-</plist>"
-
-# ── 7. com.opendeclawed.scan-images ──────────────────────────────────────────
-# Daily 03:30: grype vulnerability scan of the SHA256-pinned compose images.
-# Wrapped in notify-on-failure.sh so a non-zero exit (either crit findings or
-# a scanner error) also pings Telegram with the tail of stdout. Scheduled
-# between the hourly backup at :00 and the mlx-vlm kickstart at 04:00.
-write_plist "com.opendeclawed.scan-images" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\">
-<dict>
-    <key>Label</key>
-    <string>com.opendeclawed.scan-images</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
-        <string>scan-images</string>
-        <string>--</string>
-        <string>${BREW_PREFIX}/bin/bash</string>
-        <string>${OPENDECLAWED_DIR}/scripts/scan-images.sh</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>3</integer>
-        <key>Minute</key>
-        <integer>30</integer>
-    </dict>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>${LAUNCHD_PATH}</string>
-        <key>HOME</key>
-        <string>${HOME}</string>
-    </dict>
-    <key>WorkingDirectory</key>
-    <string>${OPENDECLAWED_DIR}</string>
-    <key>StandardOutPath</key>
-    <string>${LOG_DIR}/scan-images.log</string>
-    <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/scan-images.log</string>
-</dict>
-</plist>"
+# ── 6,7 removed ──────────────────────────────────────────────────────────────
+# advisory-check + scan-images migrated to openclaw cron in v0.5.0 (task #32).
+# They run as "Advisory check" (schedule */30 * * * *) and "Container vuln
+# scan" (schedule 30 3 * * *) via `openclaw cron add --session isolated
+# --light-context`, registered by scripts/wizard.py::step_register_cron_jobs.
+# The agent invokes scripts/check-advisories.sh and scripts/scan-images.sh
+# via its `exec` tool — host scripts/ is bind-mounted read-only at
+# /opt/opendeclawed-scripts (docker-compose.yml). Both scripts still Telegram
+# directly for their own domain alerts (per-advisory, per-delta); the cron
+# announce channel relays a one-line run summary for operator observability.
+# See CLAUDE.md § Scheduled work for the "openclaw cron is the default"
+# rule that drove this migration.
 
 # ── 8,10 removed ─────────────────────────────────────────────────────────────
 # The news-digest, calendar-summary, email-prioritize, rss-summarize, and
@@ -635,14 +570,13 @@ printf "  com.opendeclawed.backup           — restic backup every hour\n"
 printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
 printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
-printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min (wrapped in notify-on-failure)\n"
-printf "  com.opendeclawed.scan-images      — daily container vuln scan at 03:30 (grype, notify-on-failure)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n"
-printf "${BOLD}LLM-invoking scheduled jobs are now native OpenClaw cron:${RESET}\n"
-printf "  news-digest, calendar-summary, email-prioritize,\n"
-printf "  rss-summarize, wiki-compile — all registered via the wizard's\n"
-printf "  step_register_cron_jobs step and visible via:\n"
+printf "${BOLD}Scheduled jobs now running via native OpenClaw cron:${RESET}\n"
+printf "  news-digest, daily-news-roundup, calendar-summary,\n"
+printf "  email-prioritize, rss-summarize, wiki-compile,\n"
+printf "  advisory-check, container-vuln-scan — all registered via\n"
+printf "  the wizard's step_register_cron_jobs step and visible via:\n"
 printf "      docker exec opendeclawed-openclaw-gateway-1 node dist/index.js cron list\n"
 printf "\n"
 printf "${BOLD}Optional: system-level VRAM cap${RESET}\n"

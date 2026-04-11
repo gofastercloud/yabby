@@ -232,33 +232,33 @@ openclaw ecosystem if we can avoid it". Concretely:
 | `rss-summarize` | **openclaw cron** | LLM-invoking (narrative summary of advisory feeds). |
 | `calendar-summary` | **openclaw cron** | LLM-invoking (daily agenda). |
 | `wiki-compile` | **openclaw cron** | LLM-invoking (weekly knowledge base build). |
+| `Advisory check` | **openclaw cron** | External data fetch (CISA/MS-ISAC/HIBP/ACSC RSS). Agent `exec`s `scripts/check-advisories.sh`; script Telegrams per-item alerts itself; cron delivery channel relays a run summary. Migrated v0.5.0 (task #32). |
+| `Container vuln scan` | **openclaw cron** | Daily grype delta scan. Agent `exec`s `scripts/scan-images.sh`; script Telegrams on NEW/RESOLVED criticals only (PR #26 delta-mode); cron delivery relays a run summary. Migrated v0.5.0 (task #32). |
 
-### What's still wrong (follow-up work)
+### What's still on launchd (deliberate exceptions)
 
-These jobs are currently on launchd but **should** be migrated to
-openclaw cron under the rule above:
-
-- **`com.opendeclawed.advisory-check`** — `scripts/check-advisories.sh`
-  polls CISA / MS-ISAC / HIBP RSS feeds every 30 min and sends raw
-  Telegram alerts on new items. No LLM, but it's **external data
-  crawling** and should run via an agent `web_fetch` + cron
-  delivery channel. Tracked for migration.
-- **`com.opendeclawed.scan-images`** — the grype scanner shipped in
-  PR #16 (v0.4.3+). Runs a local binary (grype) but the result is
-  "read external data, decide if it's newsworthy, report to the
-  operator" — same shape as every openclaw cron job. Tracked for
-  migration (same task as advisory-check).
 - **`com.opendeclawed.resend-inbound`** — polls Resend API every
-  5 min, writes `.eml` to `~/.opendeclawed/inbox/new/`. External
-  data fetch. Arguable because it has to write to the agent's
-  own inbox dir, which is a subtle self-loop. Worth a prototype
-  as part of the same migration. If the prototype is ugly, leave
-  on launchd with a note explaining why.
-- **`com.opendeclawed.vdirsyncer-sync`** — iCloud/Google/M365 iCal
-  → Radicale. Uses the external `vdirsyncer` binary for HTTP +
-  ICS parsing. Replicating in the agent means `web_fetch` + a
-  new ICS parser skill. More work for less benefit. Punt unless
-  the resend-inbound prototype is trivial.
+  60s and drops `.eml` files into `~/.opendeclawed/inbox/new/`
+  where the `email-prioritize` cron entry then reads them. Not
+  migrated: per-minute schedule sits below the openclaw cron
+  agent turn cold-start cost (the agent would spend more time
+  loading than polling), and a self-loop where an agent cron
+  entry writes the input for a different agent cron entry
+  introduces a consistency window openclaw has no visibility
+  into. Keeping this on launchd treats the Resend poll as a
+  system primitive feeding the agent, which matches the
+  "launchd for things that have to run *around* the agent"
+  rule. Revisit if openclaw cron ever grows native sub-minute
+  scheduling with shared state.
+- **`com.opendeclawed.vdirsyncer-sync`** — runs the external
+  `vdirsyncer` binary (not present inside the gateway container)
+  every 15 min to pull iCal → Radicale. Not migrated: the
+  agent would need either a bind-mount of the host binary + its
+  `~/.config/vdirsyncer` config + the host Python runtime it's
+  installed under, or a full reimplementation in a skill. Both
+  are more invasive than the problem justifies. Deliberate
+  exception under the "launchd is correct when the agent can't
+  run the work" clause.
 
 When adding any NEW scheduled work, it **must** default to openclaw
 cron. If you think your new job needs launchd, stop and justify it
