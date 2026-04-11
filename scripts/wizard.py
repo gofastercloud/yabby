@@ -333,6 +333,7 @@ SEED_FIELDS_EXTERNAL_OPTIONAL = (
     "GHOST_URL",
     "GHOST_BLOG_TITLE",
     "GHOST_BLOG_DESCRIPTION",
+    "GHOST_BLOG_MODE",  # "auto" / "manual" / "default" — see _ni_prime_answers
 )
 SEED_FIELDS_INTERNAL_GENERATED = (
     "OPENCLAW_GATEWAY_TOKEN",
@@ -1019,6 +1020,38 @@ def _ni_confirm_lookup(label: str) -> tuple[bool, bool | None]:
         if needle in label:
             return True, bool(answer)
     return False, None
+
+
+def _seed_blog_mode_to_picker() -> str:
+    """Translate the seed's optional GHOST_BLOG_MODE field into the
+    `step_blog_setup` 3-way picker answer.
+
+      "auto"     → "2"  (auto-generate via local Gemma 4)
+      "manual"   → "1"  (type them yourself; seed should also supply
+                          GHOST_BLOG_TITLE / GHOST_BLOG_DESCRIPTION)
+      "default"  → "3"  (use defaults — title=AGENT_NAME, no tagline)
+      None / "" / unknown → "3"
+
+    The seed file is the source of truth in non-interactive mode, but
+    we also fall back to "manual" if the operator set GHOST_BLOG_TITLE
+    explicitly without setting the mode — that's the obvious intent.
+    """
+    if SEED is None:
+        return "3"
+    mode = (SEED.get("external_optional", {}) or {}).get("GHOST_BLOG_MODE")
+    if isinstance(mode, str):
+        m = mode.strip().lower()
+        if m == "auto":
+            return "2"
+        if m == "manual":
+            return "1"
+        if m == "default":
+            return "3"
+    # Implicit manual mode if a title was supplied without an explicit mode.
+    title = (SEED.get("external_optional", {}) or {}).get("GHOST_BLOG_TITLE")
+    if isinstance(title, str) and title.strip():
+        return "1"
+    return "3"
 
 
 def prompt(label: str, default: str = "", password: bool = False) -> str:
@@ -3969,11 +4002,27 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
         #    explicit-path branch, then provide BACKUP_DEST from the seed.
         "Use which volume": lambda: "",
         "Backup destination path on Mini": lambda: state["data"].get("backup_dest") or "",
-        # ── step_blog_setup: 3-way blog title/tagline picker. Always pick
-        #    option 3 (defaults) in non-interactive mode — the seed can
-        #    pre-populate GHOST_BLOG_TITLE / GHOST_BLOG_DESCRIPTION in
-        #    external_optional if the operator wants custom values.
-        "Choose 1/2/3":            lambda: "3",
+        # ── step_blog_setup: 3-way blog title/tagline picker.
+        #
+        # Default: option 3 (use defaults — title=AGENT_NAME, no tagline).
+        #
+        # Override via the seed file's `external_optional.GHOST_BLOG_MODE`
+        # field, which can be:
+        #   "auto"     — pick option 2 (auto-generate via local Gemma 4)
+        #                NOTE: this only works if mlx-vlm.server is already
+        #                running on 127.0.0.1:11435 by the time step_blog_setup
+        #                runs. In a fresh install that's true (mlx-vlm is
+        #                started in step 14, blog setup is step 20).
+        #   "manual"   — pick option 1 (type them yourself). The seed can then
+        #                supply GHOST_BLOG_TITLE + GHOST_BLOG_DESCRIPTION
+        #                under external_optional and they'll be honoured.
+        #   "default"  — pick option 3 (this is the default if the field is
+        #                missing or set to None).
+        #
+        # If GHOST_BLOG_TITLE is already set in external_optional, manual
+        # mode is the obvious match — but the operator can set GHOST_BLOG_MODE
+        # explicitly if they want to override that inference.
+        "Choose 1/2/3":            lambda: _seed_blog_mode_to_picker(),
         "Blog title":              from_secret("GHOST_BLOG_TITLE"),
         "Blog tagline":            from_secret("GHOST_BLOG_DESCRIPTION"),
     })

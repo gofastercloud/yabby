@@ -55,11 +55,23 @@ if [[ -z "${BODY// /}" ]]; then
   exit 2
 fi
 
-# ── Secrets ──────────────────────────────────────────────────────────────────
+# ── Secrets + non-secret config ──────────────────────────────────────────────
+# Source BOTH secrets.env (API keys) AND .env (DOMAIN, AGENT_NAME, etc.) if the
+# caller hasn't already exported them. Host scripts that shell out to this
+# wrapper must have access to both — the pre-launch scrub uncovered a
+# pre-existing bug where rss-summarize.sh only sourced secrets.env, let
+# DOMAIN fall back to the literal "example.com" placeholder, and Resend
+# rejected the send with a 403 on an unverified domain. Sourcing .env here
+# makes this wrapper robust to incomplete caller environments.
 SECRETS_FILE="${OPENDECLAWED_SECRETS_FILE:-${HOME}/.opendeclawed/secrets.env}"
+ENV_FILE="${OPENDECLAWED_ENV_FILE:-${HOME}/.opendeclawed/.env}"
 if [[ -f "$SECRETS_FILE" ]]; then
   # shellcheck disable=SC1090
   set -a; source "$SECRETS_FILE"; set +a
+fi
+if [[ -f "$ENV_FILE" ]]; then
+  # shellcheck disable=SC1090
+  set -a; source "$ENV_FILE"; set +a
 fi
 
 if [[ -z "${RESEND_API_KEY:-}" ]]; then
@@ -67,7 +79,17 @@ if [[ -z "${RESEND_API_KEY:-}" ]]; then
   exit 3
 fi
 
-FROM="${AGENT_NAME:-assistant}@${DOMAIN:-example.com}"
+# Refuse to construct a sender address from an unset/empty DOMAIN. The old
+# fallback `${DOMAIN:-example.com}` was a silent footgun: on any install where
+# the caller hadn't exported DOMAIN, the wrapper would construct `foo@example.com`
+# which Resend rejects with a 403, producing a confusing "domain not verified"
+# error far downstream from the real cause. Fail loud, fail early.
+if [[ -z "${DOMAIN:-}" ]]; then
+  echo "send-email: DOMAIN is not set. Source ~/.opendeclawed/.env or export DOMAIN explicitly before calling this wrapper." >&2
+  exit 4
+fi
+
+FROM="${AGENT_NAME:-assistant}@${DOMAIN}"
 
 # ── Send via Resend ──────────────────────────────────────────────────────────
 # Body is JSON-escaped via python so newlines/quotes pass through cleanly.
