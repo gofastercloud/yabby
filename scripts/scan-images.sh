@@ -28,11 +28,45 @@
 # Schedule: daily 03:30 local time via launchd (com.opendeclawed.scan-images),
 # sandwiched between backup :00 and the mlx-vlm kickstart at 04:00.
 #
+# Delta-mode (added task #32, v0.5.0):
+#   By default the scanner compares the CURRENT scan to a baseline file
+#   (~/.opendeclawed/state/scan-images-baseline.json) and only raises a
+#   Telegram alert when there are NEW critical CVEs — or when previously
+#   seen criticals have been RESOLVED. The full scan is still written to
+#   the log every run. Deduplication key is (image, cve), so one CVE
+#   affecting ten packages in a single image counts as ONE vulnerability.
+#
+#   The baseline is auto-reset when the set of pinned image refs changes
+#   (i.e. after a digest bump): rather than surface the entire new image's
+#   pre-existing CVEs as "new", the scanner treats the new scan as the
+#   baseline and waits for the next run to compute a delta. Operators can
+#   also force-reset explicitly with --reset-baseline.
+#
+# Flags:
+#   --force-alert     Bypass delta comparison; always alert if crit > 0.
+#                     Use for first-run bootstrap or manual investigations.
+#   --reset-baseline  Delete the baseline state file and exit 0 without
+#                     scanning. Run this once after a digest bump if you
+#                     want to skip the auto-reset-on-next-run path.
+#
 # Exit codes:
-#   0 — no critical findings (or grype unavailable / nothing to scan)
-#   1 — at least one image has grype "Critical" severity findings
+#   0 — no critical findings, no NEW criticals vs baseline, or grype unavailable
+#   1 — NEW critical finding(s) vs baseline (or --force-alert and crit>0)
 #   2 — scanner itself failed (grype db update broken, yq missing, etc.)
 set -euo pipefail
+
+FORCE_ALERT=0
+RESET_BASELINE_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --force-alert)    FORCE_ALERT=1 ;;
+    --reset-baseline) RESET_BASELINE_ONLY=1 ;;
+    -h|--help)
+      sed -n '1,40p' "$0"; exit 0 ;;
+    *)
+      printf 'unknown flag: %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -56,6 +90,25 @@ fi
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 printf "\n${BOLD}=== scan-images — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
+
+# ── Delta-mode state ─────────────────────────────────────────────────────
+# Persistent baseline: the previous run's findings, JSON-shaped to match
+# scripts/scan_images_helpers.py::parse_scan. Stored under
+# ~/.opendeclawed/state/ so it survives launchd restarts but can be
+# trivially nuked via --reset-baseline (or manually by the operator).
+STATE_DIR="${OPENDECLAWED_STATE_DIR:-${HOME}/.opendeclawed/state}"
+BASELINE_FILE="${STATE_DIR}/scan-images-baseline.json"
+mkdir -p "$STATE_DIR"
+
+if (( RESET_BASELINE_ONLY )); then
+  if [[ -f "$BASELINE_FILE" ]]; then
+    rm -f "$BASELINE_FILE"
+    ok "baseline removed: ${BASELINE_FILE}"
+  else
+    info "no baseline to remove at ${BASELINE_FILE}"
+  fi
+  exit 0
+fi
 
 # ── Graceful degradation: grype is not a hard dep of the main stack ──────
 if ! command -v grype >/dev/null 2>&1; then
@@ -129,6 +182,13 @@ TOTAL_HIGH=0
 TOTAL_MED=0
 TOTAL_LOW=0
 
+# Accumulate per-image findings for delta-mode. We write a single JSON
+# blob (shape: {schema, generated_at, images, findings}) at the end of
+# the scan loop and hand it to scripts/scan_images_helpers.py.
+CURRENT_SCAN="${TMP_DIR}/current-scan.json"
+FINDINGS_JSONL="${TMP_DIR}/findings.jsonl"
+: > "$FINDINGS_JSONL"
+
 for ref in "${IMAGES[@]}"; do
   safe="$(printf '%s' "$ref" | tr '/:@' '___')"
   out="${TMP_DIR}/${safe}.json"
@@ -172,7 +232,37 @@ for ref in "${IMAGES[@]}"; do
       | "\(.vulnerability.id)|\(.artifact.name // "?")|\(.vulnerability.description // "" | gsub("[\r\n]+"; " ") | .[0:160])"
     ' "$out")
   fi
+
+  # Append ALL findings (any severity) as JSONL for the delta helper.
+  # Delta-mode filters to Critical itself, but persisting everything
+  # keeps the baseline useful if we ever widen the delta scope.
+  jq -c --arg image "$ref" '
+    .matches[]?
+    | {
+        image: $image,
+        cve: (.vulnerability.id // "UNKNOWN"),
+        package: (.artifact.name // ""),
+        version: (.artifact.version // ""),
+        severity: (.vulnerability.severity // "Unknown")
+      }
+  ' "$out" >> "$FINDINGS_JSONL" || true
 done
+
+# ── Build the current-scan JSON blob for delta comparison ───────────────
+{
+  printf '{"schema":1,"generated_at":"%s","images":[' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  first=1
+  for ref in "${IMAGES[@]}"; do
+    if (( first )); then first=0; else printf ','; fi
+    printf '%s' "$(jq -Rn --arg s "$ref" '$s')"
+  done
+  printf '],"findings":['
+  # jq -s turns the JSONL stream into a JSON array literal.
+  if [[ -s "$FINDINGS_JSONL" ]]; then
+    jq -cs '.' "$FINDINGS_JSONL" | sed -e 's/^\[//' -e 's/\]$//'
+  fi
+  printf ']}\n'
+} > "$CURRENT_SCAN"
 
 # ── Emit the summary table to the log ────────────────────────────────────
 printf "\n${BOLD}=== Scan summary ===${RESET}\n"
@@ -182,18 +272,78 @@ done
 printf "${BOLD}Totals:${RESET} critical=%d high=%d medium=%d low=%d\n" \
   "$TOTAL_CRIT" "$TOTAL_HIGH" "$TOTAL_MED" "$TOTAL_LOW"
 
-# ── Alert on criticals ───────────────────────────────────────────────────
-if (( TOTAL_CRIT == 0 )); then
-  ok "no critical findings across ${#IMAGES[@]} image(s)"
+# ── Delta-mode: compare current scan to persistent baseline ─────────────
+# The helper module handles missing/malformed baselines gracefully —
+# it returns an empty scan, so a first run looks like "everything is new".
+# After delta computation we ALWAYS rewrite the baseline so the next run
+# compares to today's pinned-digest set.
+DELTA_JSON=""
+if command -v python3 >/dev/null 2>&1; then
+  if DELTA_JSON=$(
+    PYTHONPATH="${SCRIPT_DIR}" python3 -m scan_images_helpers diff \
+      "$BASELINE_FILE" "$CURRENT_SCAN" 2>/dev/null
+  ); then
+    NEW_CRIT=$(jq -r '.new_count' <<<"$DELTA_JSON")
+    RESOLVED_CRIT=$(jq -r '.resolved_count' <<<"$DELTA_JSON")
+    IMAGES_CHANGED=$(jq -r '.images_changed' <<<"$DELTA_JSON")
+    printf "${BOLD}Delta vs baseline:${RESET} new_crit=%s resolved_crit=%s images_changed=%s\n" \
+      "$NEW_CRIT" "$RESOLVED_CRIT" "$IMAGES_CHANGED"
+    if [[ "$IMAGES_CHANGED" == "true" ]]; then
+      info "pinned image refs changed since last baseline — treating this scan as new baseline"
+    fi
+  else
+    warn "delta helper failed — falling back to raw totals"
+    NEW_CRIT="$TOTAL_CRIT"
+    RESOLVED_CRIT=0
+    IMAGES_CHANGED="true"
+  fi
+else
+  warn "python3 not available — skipping delta computation"
+  NEW_CRIT="$TOTAL_CRIT"
+  RESOLVED_CRIT=0
+  IMAGES_CHANGED="true"
+fi
+
+# Persist the new baseline for the NEXT run (regardless of alert outcome).
+cp "$CURRENT_SCAN" "$BASELINE_FILE"
+info "baseline updated: ${BASELINE_FILE}"
+
+# ── Alert gating ─────────────────────────────────────────────────────────
+# --force-alert: always alert if crit > 0 (bootstrap / manual).
+# otherwise:     alert only on NEW criticals, OR on RESOLVED criticals
+#                so the operator sees when upstream has shipped a fix.
+#                A baseline reset (image set changed or first run against
+#                empty baseline) does NOT alert — the full numbers are in
+#                the log and will delta cleanly on the next run.
+SHOULD_ALERT=0
+ALERT_KIND="delta"
+if (( FORCE_ALERT )); then
+  if (( TOTAL_CRIT > 0 )); then
+    SHOULD_ALERT=1
+    ALERT_KIND="force"
+  fi
+elif [[ "$IMAGES_CHANGED" == "true" ]]; then
+  info "baseline reset (image set changed) — suppressing alert this run"
+elif (( NEW_CRIT > 0 )) || (( RESOLVED_CRIT > 0 )); then
+  SHOULD_ALERT=1
+fi
+
+if (( ! SHOULD_ALERT )); then
+  if (( TOTAL_CRIT == 0 )); then
+    ok "no critical findings across ${#IMAGES[@]} image(s)"
+  else
+    ok "${TOTAL_CRIT} critical(s) present but unchanged vs baseline — no alert"
+  fi
   exit 0
 fi
 
-warn "${TOTAL_CRIT} critical finding(s) across scanned images — alerting"
+warn "${TOTAL_CRIT} total crit / new=${NEW_CRIT} resolved=${RESOLVED_CRIT} — alerting (${ALERT_KIND})"
 
 # Build a message capped at ~3500 chars (Telegram ceiling is 4096).
-header="OpenDeclawed: container vuln scan — ${TOTAL_CRIT} CRITICAL finding(s)
+header="OpenDeclawed: container vuln scan — ${ALERT_KIND} alert
 host: $(hostname -s) | $(date '+%Y-%m-%d %H:%M %Z')
 totals: crit=${TOTAL_CRIT} high=${TOTAL_HIGH} med=${TOTAL_MED} low=${TOTAL_LOW}
+delta:  new_crit=${NEW_CRIT} resolved_crit=${RESOLVED_CRIT}
 
 affected:"
 
@@ -235,5 +385,10 @@ else
   warn "telegram credentials missing — skipping alert"
 fi
 
-# Exit 1 so launchd / operator notices.
-exit 1
+# Exit 1 only when there's actually something new to escalate. A resolved-
+# only delta (no new criticals) emits a Telegram "good news" alert but
+# exits 0 so launchd's failure logic ignores it.
+if (( NEW_CRIT > 0 )) || (( FORCE_ALERT && TOTAL_CRIT > 0 )); then
+  exit 1
+fi
+exit 0
