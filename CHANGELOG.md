@@ -18,6 +18,174 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.5.0] — 2026-04-11
+
+First MINOR bump since v0.4.0. Bundles five PRs and closes three
+long-running threads: the drift-prone three-branch workflow is gone,
+the pre-existing openclaw cron delivery channel bug is fixed, the
+grype scanner grew delta-mode + pinned digests, four launchd jobs
+migrated to openclaw cron per the new architectural rule, and the
+v0.4.4 prompt-injection guard regressions are closed as a stopgap
+before the v0.6.0 network-enforced proxy architecture lands.
+
+### Changed — workflow (PR #24)
+
+- **Dropped the `development` branch entirely.** The three-branch
+  `feature → development → main` flow is now `feature → main`.
+  Rationale: for a solo dev with occasional contributors, `development`
+  added friction (the drift problem: `development` never got the
+  version+changelog bump, so every release required manual
+  `git checkout origin/main -- pyproject.toml CHANGELOG.md`
+  reconciliation) without earning its keep (the staging value was
+  zero because we've never actually used it to batch features). Four
+  consecutive releases (v0.4.1, v0.4.2, v0.4.3, v0.4.4) hit the drift
+  problem. That's a symptom, not noise.
+- Feature PRs now target `main` directly. Each merge to `main`
+  triggers `release.yml`; PRs that don't bump version must include
+  `[skip-release]` on the PR title (first line of the squash commit
+  message — the sigil is `startsWith()`-checked, not `contains()`).
+- Branch protection on `main` gained `pytest` as a fourth required
+  status check (was: `lint-and-secrets`, `shellcheck`, `python-syntax`).
+- `CONTRIBUTING.md § Branch workflow`, `CLAUDE.md § Branch workflow`,
+  and `~/.claude/.../memory/project_release_workflow.md` all
+  rewritten to reflect the main-only flow. A "Why we dropped
+  development" subsection in `CLAUDE.md` captures the reasoning so
+  future contributors don't re-propose reintroducing it.
+
+### Fixed — openclaw cron delivery channel (PR #25)
+
+- **Every existing openclaw cron job has been silently failing
+  delivery since the v0.4.0 migration.** Surfaced during v0.4.4
+  verification: `Email prioritize`, `News digest`, `Daily news
+  roundup` all showed status `error` on their last run with
+  `"Telegram recipient must be a numeric chat ID"` despite the `to`
+  field being correctly set to `user:<numeric>`.
+- **Root cause**: `scripts/wizard.py:_register_cron` passed
+  `--to "user:${TELEGRAM_USER_ID}"` to `openclaw cron add`. Inside
+  the gateway container, the telegram provider's `parseTelegramTarget`
+  regex `/^(.+):(\d+)$/` split `user:8173035721` into
+  `chatId="user"` + `threadId="8173035721"`. Delivery then called
+  `normalizeTelegramChatId("user")`, which failed the numeric regex
+  and threw the error.
+- **Fix**: one-character change — `--to "${TELEGRAM_USER_ID}"`
+  (bare numeric, no prefix). Also cleaned up 8 stale delivery-queue
+  entries and patched the 6 existing cron jobs on the live stack
+  via `cron edit`.
+- **Regression test**: new `tests/verify-cron-execution.sh`
+  (249 lines) — registers a canary cron entry, triggers it via
+  `cron run`, polls `cron runs --id ...`, asserts `status=ok`
+  and `deliveryStatus=delivered`, and cleans up via EXIT trap. This
+  test would have caught the bug on day one; the previous
+  `verify-schedule.sh` only covered cron *registration*, not
+  *execution* or *delivery*, which is why the bug was silent for
+  so long. The new test gates every cron-touching PR going forward.
+
+### Added — grype scanner delta-mode + digest bumps (PR #26)
+
+- **Delta-mode** in `scripts/scan-images.sh`: persists the previous
+  scan's findings to `~/.opendeclawed/state/scan-images-baseline.json`
+  and on subsequent runs only Telegram-alerts on NEW criticals (by
+  deduped `(image, cve-id)` tuple). The v0.4.4 baseline of 46 raw
+  critical matches collapsed to **16 unique (image, CVE) pairs**.
+  Auto-resets the baseline when the pinned image set changes (so
+  digest bumps don't trigger false "new criticals" alerts).
+- New flags `--force-alert` (bypass delta, always send full summary)
+  and `--reset-baseline` (delete the baseline file).
+- **Image digest bumps** against the 14-day supply-chain age gate:
+  - **`ghcr.io/openclaw/openclaw`**: old pin `d65cc3d5...` was
+    actually **2 days old** and already violated the 14-day gate
+    (just not enforced). Bumped to the newest gate-compliant release
+    `2026.3.24` (17 days old). The next release `2026.3.28` was
+    **13 days old** — failed the gate by one day. **Trade-off: +8
+    upstream-base-image criticals** (36 → 44, all pre-existing
+    glibc/openssl/libxml2 in the older base). Accepted to restore
+    the supply-chain gate. Delta-mode silences the +8 going forward.
+  - **`ghost:5-alpine`**: was a mutable tag, now pinned to the
+    specific digest the mutable tag currently resolves to.
+    Reproducibility win, crit count unchanged at 8.
+- **13 new pytest cases** for the delta-computation pure functions
+  in `scripts/scan_images_helpers.py`. Test count: 91 → 104.
+
+### Added — launchd → openclaw cron migrations (PR #27)
+
+Per the architectural rule documented in `CLAUDE.md § Scheduled work`
+(PR #18, v0.4.4): anything that fetches external data, touches the
+LLM, or produces operator-visible results runs via `openclaw cron`,
+not launchd. Two jobs migrated, two audited-and-punted:
+
+- **`com.opendeclawed.advisory-check`** → migrated. Was
+  `scripts/check-advisories.sh` every 30 minutes on launchd, polling
+  CISA/MS-ISAC/HIBP RSS feeds for new items and raw-Telegram-alerting
+  via `notify-on-failure.sh`. Now an openclaw cron entry; the agent
+  invokes the existing script via its `exec` tool and the cron's
+  `delivery.channel = telegram` ships the summary.
+- **`com.opendeclawed.scan-images`** → migrated. Was the grype
+  scanner on launchd daily at 03:30. Now an openclaw cron entry
+  invoking the existing script (which already had delta-mode from
+  PR #26).
+- **`com.opendeclawed.resend-inbound`** → **punted**, documented as
+  a deliberate exception. The script writes `.eml` files into the
+  agent's own inbox directory which is a subtle self-loop pattern
+  that's worth a separate design pass. `CLAUDE.md § Scheduled work`
+  has the rationale.
+- **`com.opendeclawed.vdirsyncer-sync`** → **punted** for the same
+  reason (external binary dependency, not worth the container-mount
+  complexity for a simple cron). Documented in `CLAUDE.md`.
+
+Both migrations verified end-to-end by running the new
+`tests/verify-cron-execution.sh` against the live stack —
+`status=ok` + `deliveryStatus=delivered` for both.
+
+### Fixed — prompt-injection guard regressions (PR #28, STOPGAP)
+
+- **`scripts/post-daily-blog.sh`** (new in v0.4.4): was passing RSS
+  items + SearXNG enrichment straight to mlx-vlm with no screening.
+  Now invokes `scripts/guard.py` on the combined payload before the
+  LLM call. Matches the pattern in `rss-summarize.sh` / `news-digest.sh` /
+  `email-prioritize.sh` / `check-advisories.sh`.
+- **`scripts/wiki-compile.sh`**: same regression class since
+  inception. Now screens the prompt content (which includes cached
+  feed content) before calling mlx-vlm.
+- **This is a stopgap.** The v0.6.0 `opendeclawed-prompt-proxy`
+  architecture will enforce prompt-injection screening at the
+  network layer — mlx-vlm will be unreachable except through the
+  proxy, and the whole class of "did caller X remember to screen?"
+  audit questions will disappear. See
+  `docs/prompt-shield-architecture.md` (to be written for v0.6.0).
+
+### Known issues carried forward to v0.6.0
+
+- **Prompt-injection screening is still opt-in at the script layer**
+  rather than enforced at the network layer. The v0.5.0 stopgap
+  closes the current regressions but not the architectural gap.
+  Fix: v0.6.0 ships a hardened `opendeclawed-prompt-proxy`
+  container that is the only thing with access to mlx-vlm, with
+  prompt-armor as the engine, priority-queue routing, 429/503
+  backoff, streaming response forwarding, and content-hash LRU
+  cache. Delete `scripts/guard.py` and the 6 caller invocations
+  when that ships.
+- **`resend-inbound` and `vdirsyncer-sync`** remain on launchd
+  pending a separate design pass.
+- **Full dress rehearsal intentionally deferred to v0.6.0.** v0.5.0
+  is shipped without a full fresh-install rebuild test because the
+  v0.6.0 release will change the mlx-vlm endpoint architecture
+  significantly (UDS or native-host proxy, new docker network,
+  updated egress-firewall rules, per-caller rate limiting,
+  streaming forwarding). Running two dress rehearsals two days
+  apart would catch the same 80% of issues twice; the interesting
+  failure modes (latency tax, UDS bridging, cache behaviour, queue
+  contention) are all new in v0.6.0. One big rehearsal after v0.6.0
+  catches everything.
+
+### Verified (spot-check)
+
+- Pytest **104/104** green
+- `verify-cron-execution.sh` PASS against live stack for the
+  canary + manual trigger of migrated Email prioritize + News digest
+  jobs
+- `cron list` shows all jobs at `status=ok` or `idle` (no more
+  `error` — the pre-PR-#25 state)
+
 ## [0.4.4] — 2026-04-11
 
 Blog features pack + the openclaw-cron architectural principle + the
