@@ -9,25 +9,30 @@ Everything below is short. Please read it anyway.
 
 ## Branch workflow
 
-Three branches matter:
-
-| Branch | Purpose | How to reach it |
-|---|---|---|
-| `main` | Release branch. Every commit on `main` is a tagged release (automated). | Only via a PR from `development` |
-| `development` | Integration branch. All feature work lands here first. | Via PRs from feature branches |
-| `feat/<anything>` | Your working branch. | Branch from `development`, open PRs against `development` |
+One long-lived branch: **`main`**. Everything else is short-lived
+feature branches (`feat/*`, `fix/*`, `refactor/*`, `docs/*`) that
+open PRs directly against `main`.
 
 ```text
-feature branch  →  development  →  main (= release, auto-tagged)
+feature branch  →  main  (= release, auto-tagged on merge when version bumped)
 ```
 
-**Nobody pushes directly to `main` or `development` — branch protection
-enforces this at the GitHub level.** CI must pass. External contributor
-PRs need 1 approval; the maintainer can self-merge their own PRs.
+`main` is GitHub-protected:
+
+- **Required status checks**: `lint-and-secrets`, `shellcheck`,
+  `python-syntax`, `pytest`. All four gate merges.
+- **1 review required** for external contributor PRs.
+- **Linear history** required (squash-merge or rebase-merge).
+- **No force push, no deletion, no direct push.**
+- **Conversation resolution** required before merge.
+
+The maintainer (Dave) has **admin bypass** on `main` so own PRs can
+self-merge via `gh pr merge --squash --admin --delete-branch` once
+CI is green. External contributor PRs still need the 1 review.
 
 ### Release discipline
 
-Every merge from `development` to `main` is a release. The
+Every merge to `main` is **potentially** a release. The
 `.github/workflows/release.yml` workflow triggers on push to `main`
 and:
 
@@ -35,12 +40,32 @@ and:
 2. Extracts the matching `## [X.Y.Z]` section from `CHANGELOG.md`
 3. Creates an annotated tag `vX.Y.Z` and a GitHub Release
 
-This means **every release PR to `main` must bump `pyproject.toml`
-version AND add a matching `## [X.Y.Z] — YYYY-MM-DD` section to
-`CHANGELOG.md`**, or the release workflow will fail loudly. Docs-only
-pushes to `main` can skip the release by including `[skip release]` in
-the merge commit message, but this should be rare — changelog entries
-are how users find out what happened.
+**Feature-pack release flow** (the common case): merge several
+feature PRs with `[skip-release]` in the PR title (the commit title
+release.yml looks at). None of them bump the version or touch
+`CHANGELOG.md`. When the pack is complete, open one final release PR
+that bumps `pyproject.toml` version AND adds a matching
+`## [X.Y.Z] — YYYY-MM-DD` section rolling up everything that landed.
+That PR, without the sigil, triggers release.yml and ships the tag.
+
+**Docs-only and in-flight feature PRs MUST include `[skip-release]`
+in the PR title** (exact form, square brackets + hyphen — that's the
+sigil release.yml checks). Without it, release.yml will try to
+auto-tag and fail because there's no matching changelog section.
+
+### Why one branch and not two
+
+We used to run `feature → development → main`. It earned its keep
+for exactly zero releases and cost us manual reconciliation on four
+consecutive ones (v0.4.1–v0.4.4): `development` never received the
+version+changelog bump, so every release required a
+`git checkout origin/main -- pyproject.toml CHANGELOG.md` dance to
+unbreak the drift. For a solo maintainer with occasional
+contributors, a staging branch is pure friction — no batching
+benefit, double branch protection to keep in sync, and a trap for
+anyone who forgets to rebase. Main-only flow maps feature PRs
+cleanly onto release PRs via the `[skip-release]` sigil. Full
+rationale in [CLAUDE.md](CLAUDE.md#why-we-dropped-development).
 
 ## Before you open a PR
 
@@ -51,9 +76,9 @@ are how users find out what happened.
 2. **Open an issue first for anything non-trivial.** A quick "I want
    to do X because Y" conversation saves everyone time. One-line typo
    fixes can skip this.
-3. **Branch from `development`, not `main`.** Your PR base should be
-   `development` unless you're doing a release PR (which will be rare
-   if you're not the maintainer).
+3. **Branch from `main`.** Your PR base is `main`. If your PR
+   isn't a release PR, put `[skip-release]` in the title so
+   release.yml doesn't try to cut a tag for it.
 
 ## Scope
 
