@@ -151,6 +151,15 @@ for cf in "${COMPOSE_FILES[@]}"; do
   # `yq '.services[].image'` yields one image ref per line; strip nulls/blanks.
   while IFS= read -r ref; do
     [[ -z "$ref" || "$ref" == "null" || "$ref" == "---" ]] && continue
+    # Skip locally-built opendeclawed/* images: they're source-controlled
+    # in this repo and reviewed per-commit, so the grype scan shape
+    # (which targets published registry digests) doesn't apply. Vuln
+    # scanning of OUR own Python code happens via the 14-day age-gated
+    # dependency pins in pyproject.toml + trufflehog + CI, not via
+    # grype. Added in v0.6.0 alongside the prompt-shield image.
+    case "$ref" in
+      opendeclawed/*) continue ;;
+    esac
     IMAGES+=("$ref")
   done < <(yq '.services[].image' "$cf" 2>/dev/null || true)
 done

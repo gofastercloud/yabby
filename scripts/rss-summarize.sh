@@ -184,24 +184,8 @@ fi
 
 info "${ITEM_COUNT} item(s) found — dispatching to agent for summary..."
 
-# ── Prompt injection guard ──────────────────────────────────────────────────
-GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
-if [[ -f "$GUARD_SCRIPT" ]]; then
-  GUARD_TEXT="$(python3 -c "
-import json, sys
-for i in json.load(open(sys.argv[1])):
-    print(f\"{i.get('title','')} {i.get('link','')}\")
-" "$TMP_ITEMS" 2>/dev/null || true)"
-  if [[ -n "$GUARD_TEXT" ]]; then
-    GUARD_RC=0
-    printf '%s' "$GUARD_TEXT" | python3 "$GUARD_SCRIPT" --source "rss-summarize advisory content" || GUARD_RC=$?
-    case "$GUARD_RC" in
-      0) ok "Advisory content passed injection guard" ;;
-      1) die "Prompt injection detected in advisory feed — aborting" ;;
-      2) warn "guard.py unavailable — proceeding without screening" ;;
-    esac
-  fi
-fi
+# Injection screening is handled by the Prompt Shield container — see
+# docs/prompt-shield-architecture.md.
 
 # ── Build prompt ───────────────────────────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/rss-summary-prompt.XXXXXX.txt)"

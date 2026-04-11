@@ -199,30 +199,12 @@ if [[ "$ENTRY_COUNT" -eq 0 ]]; then
   exit 0
 fi
 
-# ── Prompt injection guard on email content ─────────────────────────────────
-# Emails are the highest-risk ingestion point for prompt injection. Run them
-# through guard.py before the agent sees anything. If the guard flags the
-# batch, we STILL move the files to cur/ (to avoid re-flagging forever) but
-# we do NOT feed them to the LLM — we send a plain Telegram alert about the
-# injection attempt and stop.
-GUARD_SCRIPT="${OPENDECLAWED_DIR}/scripts/guard.py"
-GUARD_HIT=0
-if [[ -f "$GUARD_SCRIPT" ]]; then
-  GUARD_TEXT="$(python3 -c "
-import json, sys
-data = json.load(open(sys.argv[1]))
-print('\n'.join(f\"{e['from']} | {e['subject']} | {e['snippet']}\" for e in data))
-" "$DIGEST_JSON" 2>/dev/null || true)"
-  if [[ -n "$GUARD_TEXT" ]]; then
-    GUARD_RC=0
-    printf '%s' "$GUARD_TEXT" | python3 "$GUARD_SCRIPT" --source "inbox email content" || GUARD_RC=$?
-    case "$GUARD_RC" in
-      0) ok "Inbox content passed injection guard" ;;
-      1) warn "Prompt injection detected in inbox batch — triage will be skipped"; GUARD_HIT=1 ;;
-      2) warn "guard.py unavailable — proceeding without injection screening" ;;
-    esac
-  fi
-fi
+# Injection screening is handled by the Prompt Shield container — see
+# docs/prompt-shield-architecture.md. If an email batch contains an
+# injection attempt, the Shield rejects the gateway's LLM call, the
+# agent turn fails, and the operator gets a Telegram ping from the
+# Shield directly. Messages stay in new/ until the operator cleans
+# the inbox manually — there is NO automatic quarantine path.
 
 # ── Build the agent prompt ──────────────────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/email-prio-prompt.XXXXXX.txt)"
@@ -253,41 +235,31 @@ PROMPT_EOF
 } > "$PROMPT_FILE"
 
 # ── Dispatch to agent ───────────────────────────────────────────────────────
-if [[ "$GUARD_HIT" -eq 1 ]]; then
-  # Send a plain, non-LLM Telegram alert and move messages to cur/ anyway.
-  ALERT_TEXT="⚠️ Email prioritize: ${ENTRY_COUNT} new message(s) flagged by injection guard. Skipping LLM triage. Review inbox manually."
-  python3 - "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID" "$ALERT_TEXT" <<'PYEOF'
-import sys, json, urllib.request, urllib.parse
-token, chat_id, text = sys.argv[1], sys.argv[2], sys.argv[3]
-url = f"https://api.telegram.org/bot{token}/sendMessage"
-data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
-req = urllib.request.Request(url, data=data, method="POST")
-with urllib.request.urlopen(req, timeout=10) as r:
-    print("  Telegram alert sent:", json.loads(r.read()).get('ok'))
-PYEOF
-else
-  info "Dispatching triage prompt to agent (${ENTRY_COUNT} messages)..."
-  # We use --no-deliver because we want to build a custom Telegram alert
-  # with a standardised prefix. The agent's reply gets piped into sendMessage.
-  REPLY="$("${SCRIPT_DIR}/agent-exec.sh" --stdin --no-deliver --timeout 600 < "$PROMPT_FILE")" || {
-    warn "Agent turn failed — messages will be retried on next run (not moved to cur/)"
-    exit 1
-  }
+info "Dispatching triage prompt to agent (${ENTRY_COUNT} messages)..."
+# We use --no-deliver because we want to build a custom Telegram alert
+# with a standardised prefix. The agent's reply gets piped into sendMessage.
+# If the Prompt Shield rejects this turn (injection in inbox content), the
+# agent-exec call will fail with a non-zero exit and the messages stay in
+# new/ for manual review.
+REPLY="$("${SCRIPT_DIR}/agent-exec.sh" --stdin --no-deliver --timeout 600 < "$PROMPT_FILE")" || {
+  warn "Agent turn failed — messages will be retried on next run (not moved to cur/)"
+  exit 1
+}
 
-  if [[ -z "${REPLY// /}" ]]; then
-    warn "Agent returned empty reply — retrying next run"
-    exit 1
-  fi
+if [[ -z "${REPLY// /}" ]]; then
+  warn "Agent returned empty reply — retrying next run"
+  exit 1
+fi
 
-  HEADER="📬 *Inbox triage* — ${ENTRY_COUNT} new message(s)"
-  FULL_MSG="${HEADER}
+HEADER="📬 *Inbox triage* — ${ENTRY_COUNT} new message(s)"
+FULL_MSG="${HEADER}
 
 ${REPLY}"
 
-  # Send via the bot directly. We don't try MarkdownV2 here because the
-  # agent reply is free-form and might contain unescaped special chars; a
-  # plaintext message is safer than rejecting with a 400.
-  FULL_MSG="$FULL_MSG" python3 - "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID" <<'PYEOF'
+# Send via the bot directly. We don't try MarkdownV2 here because the
+# agent reply is free-form and might contain unescaped special chars; a
+# plaintext message is safer than rejecting with a 400.
+FULL_MSG="$FULL_MSG" python3 - "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID" <<'PYEOF'
 import os, sys, json, urllib.request, urllib.parse
 token, chat_id = sys.argv[1], sys.argv[2]
 text = os.environ['FULL_MSG']
@@ -308,7 +280,6 @@ with urllib.request.urlopen(req, timeout=15) as r:
         print("  Telegram error:", resp, file=sys.stderr)
         sys.exit(1)
 PYEOF
-fi
 
 # ── Move processed messages from new/ to cur/ with :2,S (seen) suffix ───────
 MOVED=0

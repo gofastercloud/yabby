@@ -1,0 +1,13 @@
+# Keep the build context tight: the final Distroless image only needs
+# the app/ source + pyproject.toml. Everything else is noise.
+tests/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+.mypy_cache/
+.ruff_cache/
+README.md
+.dockerignore

@@ -18,6 +18,166 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.0] — 2026-04-11
+
+**Prompt Shield** — every LLM request the OpenClaw gateway makes now
+traverses a dedicated hardened container that runs ProtectAI's
+DeBERTa-v3 prompt-injection classifier over the request body before
+forwarding to `mlx_vlm.server`. Rejected requests get an opaque
+HTTP 500 back to the caller and a Telegram ping to the operator.
+This is **defence in depth, not a load-bearing security control** —
+the real controls are the egress firewall, isolated-session cron,
+and the rest of the existing stack — but it closes three concrete
+gaps left by the v0.5.0 `scripts/guard.py` stopgap pattern:
+
+1. **Centralisation.** Six scripts used to carry their own copy of
+   the `guard.py` invocation glue (`post-daily-blog.sh`,
+   `wiki-compile.sh`, `rss-summarize.sh`, `news-digest.sh`,
+   `email-prioritize.sh`, `check-advisories.sh`). All six now
+   delete that code. One chokepoint, one place to configure, one
+   place to debug.
+2. **Coverage.** The old guard only screened content that a script
+   explicitly piped into it. Anything the agent pulled in during a
+   live turn via `web_fetch` / `web_search` / `read_email` bypassed
+   it entirely. The Shield screens every prompt that reaches
+   mlx-vlm, regardless of how it got into the message payload.
+3. **Separation of controls.** Callers are completely blind to the
+   Shield. `openclaw/openclaw.json` is unchanged — the gateway
+   still reads `http://host.docker.internal:11435/v1` as its LLM
+   endpoint. The entire redirection is achieved via a one-line
+   `extra_hosts` hijack in `docker-compose.yml` that points
+   `host.docker.internal` at the Shield container's static egress
+   IP (172.28.0.40). There is no env var, no config flag, and no
+   bypass path exposed to callers.
+
+Full architecture doc: `docs/prompt-shield-architecture.md`.
+
+### Added
+
+- **`prompt-shield/`** — new subproject at the repo root.
+  - Distroless Python runtime image (built from source, not pulled
+    from an external registry). Two-stage Dockerfile: a builder
+    stage that uv-installs pinned deps + preloads the DeBERTa
+    classifier into `/opt/hf-cache`, and a distroless runtime stage
+    that runs as UID 65532 with no shell, no package manager, and
+    `TRANSFORMERS_OFFLINE=1` so the runtime never needs to reach
+    huggingface.co.
+  - FastAPI app (~200 lines total) with three routes: `/healthz`,
+    `/v1/models` (pass-through), `/v1/chat/completions` (classify
+    then forward). Streaming SSE responses forward via
+    `httpx.aiter_raw()` byte-for-byte so the gateway's token-level
+    UI stays live.
+  - Telegram alerting is fire-and-forget — a Telegram outage must
+    not delay the 500 going back to the caller.
+  - 28 pytest unit tests cover the full caller-facing contract
+    (clean forwards, injection rejection with no upstream leakage,
+    upstream failure opaque 500, streaming passthrough, tool-
+    result injection — the gap the old guard couldn't see). Runs
+    in ~80 ms with classifier and upstream mocked.
+- **Firewall: per-container section for prompt-shield** in
+  `configs/egress-firewall.sh`. Allowed outbound destinations:
+  mlx-vlm on the host, Blocky for DNS, Telegram (`:443`) for
+  rejection alerts. Everything else denied.
+- **Firewall: inter-container rule** for `gateway → prompt-shield:11435`
+  added in the ICC=false section so the hijacked LLM call survives
+  the deny-all catchall on the egress subnet.
+- **Dozzle labels** on the prompt-shield service so it shows up in
+  the Dozzle UI under the "opendeclawed" group automatically.
+- **New file: `docs/prompt-shield-architecture.md`** — 300+ lines
+  covering framing, topology, container hardening, firewall rule
+  deltas, request flow, strip-out list, verification items, and
+  explicitly deferred open questions.
+
+### Changed
+
+- **`docker-compose.yml`**:
+  - Added the `prompt-shield` service block (Distroless, read_only,
+    cap_drop ALL, non-root, 1 GB memory cap, 60 s healthcheck
+    grace for model load).
+  - Gateway `extra_hosts` now maps `host.docker.internal` to
+    `172.28.0.40` (prompt-shield) instead of `host-gateway`. This
+    is the entire mechanism by which `openclaw.json` stays
+    untouched while every LLM call is re-routed through the
+    Shield.
+  - Gateway `depends_on` now waits for `prompt-shield:
+    service_healthy` before starting.
+- **`configs/egress-firewall.sh`**: removed the historical
+  `ipt -s "$GW_IP" -p tcp --dport 11435 -j ACCEPT` rule. The
+  gateway's deny-all catchall now kills any attempt to reach
+  the real host on port 11435 directly — the Shield is the
+  only permitted path. This is the load-bearing invariant for
+  "every LLM call goes through the Shield": if anyone
+  re-introduces a hostname-bypass in `openclaw.json`, the
+  firewall still catches the direct attempt.
+- **`scripts/scan-images.sh`**: now skips images whose refs begin
+  with `opendeclawed/`. Locally-built images from this repo
+  have no external registry digest to pin and are supply-chain-
+  controlled via git, not via grype.
+
+### Removed — guard.py strip-out
+
+- **`scripts/guard.py`** — deleted outright. ~135 lines.
+- **`scripts/test-guard.sh`** — deleted outright. Guard-specific
+  test harness; no replacement is needed because the Shield's
+  own pytest suite covers the classifier contract.
+- **`scripts/post-daily-blog.sh`** — removed the GUARD_SCRIPT block
+  (lines 426-456 in the pre-strip version).
+- **`scripts/wiki-compile.sh`** — removed the GUARD_SCRIPT block.
+- **`scripts/rss-summarize.sh`** — removed the GUARD_SCRIPT block.
+- **`scripts/news-digest.sh`** — removed the GUARD_SCRIPT block.
+- **`scripts/email-prioritize.sh`** — removed the GUARD_SCRIPT
+  block and its GUARD_HIT branching in the dispatch path, which
+  collapsed a two-path "skip LLM on guard-hit / dispatch on
+  clear" into a single "dispatch" path. If the Shield rejects an
+  email batch the agent turn fails, messages stay in `new/`, and
+  the operator gets a ping — manual inbox cleanup is the
+  recovery path.
+- **`scripts/check-advisories.sh`** — removed the GUARD_SCRIPT
+  block. Note: this script never called mlx-vlm, so the pre-v0.6.0
+  guard here was protecting Telegram plaintext output from a
+  misapplied classifier — it's removed with no replacement
+  because the threat (RSS-injected Telegram commands) is handled
+  by Telegram's own parser when messages are sent as plaintext.
+- **`scripts/wizard.py`**: the remote `uv sync --extra guard`
+  install step is gone. The Shield's classifier lives inside the
+  container image now; `install-launchd.sh` + `docker compose up`
+  is the only install path.
+- **`pyproject.toml`**: the `[project.optional-dependencies] guard`
+  extra (transformers, torch, sentencepiece, protobuf) is gone.
+  Those deps now live in `prompt-shield/pyproject.toml` only.
+- **`uv.lock`**: regenerated — no more transformers/torch/
+  sentencepiece/protobuf in the parent project lock.
+
+### Verification
+
+- `uv run pytest tests/` — 104/104 green (parent project).
+- `PYTHONPATH=. uv run --no-project --python 3.12 --with … pytest prompt-shield/tests/` — 28/28 green (Shield project).
+- `shellcheck --severity=error configs/egress-firewall.sh scripts/*.sh` — clean.
+- `docker compose config --quiet` — clean.
+- `grep -r guard scripts/ openclaw/ pyproject.toml` — returns
+  nothing except historical mentions in `CHANGELOG.md` (as
+  intended; the pre-v0.6.0 stopgap is preserved in the change
+  history).
+
+### Known deferred
+
+- **Dress rehearsal.** Explicitly held for the v0.6.x cycle, not
+  blocked on merging v0.6.0 itself. Covers the full
+  `docs/v0.6.0-test-plan.md` checklist including tool calling
+  (currently regressed per user report 2026-04-11), the weather
+  skill (regression task #41), blog mechanics, all cron jobs,
+  and the Shield's load-bearing verification items.
+- **Queue / 429 backoff in the Shield.** Descoped. Single-tenant
+  gateway doesn't need it. Revisit only if the rehearsal shows
+  a concurrency problem.
+- **Response-side injection screening.** Out of scope (wrong
+  layer — the threat is input poisoning, not LLM output).
+- **Separate OSS extraction of the Shield.** Explicitly deferred
+  per Dave's 2026-04-11 framing: "build it in opendeclawed, we
+  can take it out and release it separately later". No
+  standalone repo, no generalisation work, no public OSS
+  documentation effort in the v0.6.0 scope.
+
 ## [0.5.1] — 2026-04-11
 
 Emergency hotfix for three breaking changes in the openclaw 2026.3.24
