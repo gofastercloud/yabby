@@ -209,6 +209,44 @@ function req(path, method, body, headers) {
 NODE
 }
 
+# ── Blog theme: pinned upstream Casper ──────────────────────────────────────
+#
+# Downloads a SHA256-pinned copy of TryGhost/Casper from the GitHub tag
+# archive, repackages it (strips the Casper-x.y.z/ wrapper directory so
+# Ghost's gscan finds package.json at the zip root), uploads via the
+# Admin API, and activates it. Idempotent: if the chosen theme is
+# already active, logs and skips.
+#
+# Why pin by SHA256: this is the watchtower=NO principle applied to
+# upstream artifacts. A Casper release is a stable input; it should
+# only change when an operator consciously updates the pin and opens a
+# PR reviewing the diff. Same reasoning as the SHA256 pins on Docker
+# image digests.
+#
+# Why the GitHub tag archive vs a release asset: TryGhost/Casper does
+# not publish a theme zip as a release asset — only the source archive
+# is available. That source archive has a Casper-5.10.1/ wrapper dir
+# which Ghost's gscan will accept, but repacking from inside the
+# wrapper is safer and unambiguous. Repacking is done in-process with
+# Python's stdlib zipfile — no new runtime deps.
+#
+# Operator override: set OPENDECLAWED_BLOG_THEME=casper (or one of the
+# other supported themes — see BLOG_THEME_CATALOGUE below) in
+# secrets.env. Unknown values fall back to casper.
+#
+# Skip entirely: set GHOST_SKIP_THEME=1 in secrets.env.
+
+# Catalogue of supported themes. Each entry is: name|version|sha256.
+# When adding or updating an entry, you MUST:
+#   1. Download the source zip manually
+#   2. Compute the SHA256 via `shasum -a 256 <file>`
+#   3. Paste the hex digest into this catalogue
+#   4. Open a PR so another pair of eyes can eyeball the change
+# DO NOT add "latest" or floating tags. Pin the version. Always.
+BLOG_THEME_CATALOGUE="\
+casper|5.10.1|dff66e7b0fbc203fecb7b553a3071ac7c1f0cdf5723baa162a9073f5e4a0d7c2\
+"
+
 # Apply site title + description via the Admin Settings endpoint.
 #
 # IMPORTANT — must use session-cookie auth, NOT integration API key.
@@ -315,6 +353,258 @@ function req(path, method, body, headers) {
   process.exit(4);
 });
 NODE
+}
+
+# Install + activate a SHA256-pinned upstream Ghost theme.
+#
+# Args: none (reads OPENDECLAWED_BLOG_THEME from env, defaults to casper).
+# Returns 0 on success OR on clean no-op (theme already active, or
+# GHOST_SKIP_THEME=1). Non-zero on hard failure (hash mismatch, upload
+# rejected, etc.).
+apply_blog_theme() {
+  if [[ "${GHOST_SKIP_THEME:-0}" == "1" ]]; then
+    log "apply_blog_theme: GHOST_SKIP_THEME=1, skipping"
+    return 0
+  fi
+  if [[ -z "${GHOST_OWNER_PASSWORD:-}" ]]; then
+    log "apply_blog_theme: GHOST_OWNER_PASSWORD not in env — cannot log in"
+    return 1
+  fi
+
+  local requested="${OPENDECLAWED_BLOG_THEME:-casper}"
+  local entry=""
+  local IFS_SAVE="$IFS"
+  IFS=$'\n'
+  # shellcheck disable=SC2206
+  local rows=($(printf '%s\n' "$BLOG_THEME_CATALOGUE" | tr ' ' '\n' | grep -v '^$'))
+  IFS="$IFS_SAVE"
+  local row
+  for row in "${rows[@]}"; do
+    local name="${row%%|*}"
+    if [[ "$name" == "$requested" ]]; then
+      entry="$row"
+      break
+    fi
+  done
+  if [[ -z "$entry" ]]; then
+    log "apply_blog_theme: unknown theme '${requested}', falling back to casper"
+    for row in "${rows[@]}"; do
+      if [[ "${row%%|*}" == "casper" ]]; then
+        entry="$row"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$entry" ]]; then
+    log "apply_blog_theme: no theme in catalogue, skipping"
+    return 1
+  fi
+
+  local theme_name theme_version theme_sha256
+  theme_name="${entry%%|*}"
+  local rest="${entry#*|}"
+  theme_version="${rest%%|*}"
+  theme_sha256="${rest#*|}"
+
+  log "apply_blog_theme: requested=${theme_name} v${theme_version}"
+
+  local cache_dir="${HOME}/.opendeclawed/themes"
+  mkdir -p "$cache_dir"
+  # Pinned filename is under our control; upstream GitHub archive name
+  # is case-sensitive (Casper-5.10.1.zip) but we store under our own.
+  local repack_zip="${cache_dir}/${theme_name}-${theme_version}.repacked.zip"
+
+  if [[ ! -f "$repack_zip" ]]; then
+    local source_zip="${cache_dir}/${theme_name}-${theme_version}.source.zip"
+    # Map name → GitHub repo. Extend this as catalogue grows.
+    local repo
+    case "$theme_name" in
+      casper)   repo="TryGhost/Casper" ;;
+      *)        log "apply_blog_theme: no repo mapping for '${theme_name}'"; return 1 ;;
+    esac
+
+    local url="https://github.com/${repo}/archive/refs/tags/v${theme_version}.zip"
+    log "apply_blog_theme: downloading ${url}"
+    if ! curl -sfL -m 120 -o "${source_zip}.tmp" "$url"; then
+      log "apply_blog_theme: download failed"
+      rm -f "${source_zip}.tmp"
+      return 1
+    fi
+    mv "${source_zip}.tmp" "$source_zip"
+
+    local actual_sha256
+    actual_sha256="$(shasum -a 256 "$source_zip" | awk '{print $1}')"
+    if [[ "$actual_sha256" != "$theme_sha256" ]]; then
+      log "apply_blog_theme: SHA256 MISMATCH for ${theme_name} v${theme_version}"
+      log "  expected: ${theme_sha256}"
+      log "  actual:   ${actual_sha256}"
+      log "  → refusing to install. Investigate upstream drift and update the catalogue via PR."
+      rm -f "$source_zip"
+      return 1
+    fi
+    log "apply_blog_theme: SHA256 verified (${actual_sha256})"
+
+    # Sanity: it's a valid zip
+    if ! unzip -tq "$source_zip" >/dev/null 2>&1; then
+      log "apply_blog_theme: downloaded file is not a valid zip"
+      rm -f "$source_zip"
+      return 1
+    fi
+
+    # Repack via the pure-function helper — strips the top-level
+    # wrapper dir so package.json lands at the zip root (Ghost's
+    # gscan requirement). No new runtime deps.
+    if ! PYTHONPATH="${SCRIPT_DIR}" python3 -m blog_theme_helpers repack "$source_zip" "${repack_zip}.tmp"; then
+      log "apply_blog_theme: repack failed"
+      rm -f "${repack_zip}.tmp"
+      return 1
+    fi
+    mv "${repack_zip}.tmp" "$repack_zip"
+    log "apply_blog_theme: repacked zip at ${repack_zip}"
+  else
+    log "apply_blog_theme: using cached repack ${repack_zip}"
+  fi
+
+  # Copy repacked zip into the Ghost container, upload+activate via Node
+  # using the session cookie. Ghost themes upload endpoint accepts a
+  # multipart form with a single 'file' field.
+  if ! docker cp "$repack_zip" "${CONTAINER}:/tmp/opendeclawed-theme.zip" >/dev/null 2>&1; then
+    log "apply_blog_theme: docker cp failed"
+    return 1
+  fi
+
+  GHOST_THEME_NAME="$theme_name" ghost_exec_node >>"$LOG_FILE" 2>&1 <<'NODE' || return 1
+const http = require("http");
+const fs = require("fs");
+
+function jreq(path, method, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const h = Object.assign({
+      "Accept-Version": "v5.0",
+      "Content-Type": "application/json",
+      "Origin": process.env.GHOST_URL,
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "127.0.0.1",
+    }, headers || {});
+    if (data) h["Content-Length"] = Buffer.byteLength(data);
+    const r = http.request({host: "127.0.0.1", port: 2368, path, method, headers: h}, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: d}));
+    });
+    r.on("error", reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+function uploadZip(path, cookie, zipPath) {
+  return new Promise((resolve, reject) => {
+    const boundary = "----OpenDeclawedBoundary" + Math.random().toString(36).slice(2);
+    const head = Buffer.from(
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="theme.zip"\r\n` +
+      `Content-Type: application/zip\r\n\r\n`,
+      "utf8"
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
+    const fileBuf = fs.readFileSync(zipPath);
+    const body = Buffer.concat([head, fileBuf, tail]);
+    const req = http.request({
+      host: "127.0.0.1", port: 2368, path, method: "POST",
+      headers: {
+        "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        "Content-Length": body.length,
+        "Accept-Version": "v5.0",
+        "Origin": process.env.GHOST_URL,
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-For": "127.0.0.1",
+        "Cookie": cookie,
+      },
+    }, res => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => resolve({status: res.statusCode, body: d}));
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+(async () => {
+  // 1. Session login
+  const s = await jreq("/ghost/api/admin/session", "POST", {
+    username: process.env.GHOST_OWNER_EMAIL,
+    password: process.env.GHOST_OWNER_PASSWORD,
+  });
+  if (s.status !== 201 && s.status !== 200) {
+    console.log("theme: session login failed:", s.status);
+    process.exit(2);
+  }
+  const sc = s.headers["set-cookie"];
+  if (!sc || !sc.length) {
+    console.log("theme: no session cookie");
+    process.exit(2);
+  }
+  const cookie = sc.map(c => c.split(";")[0]).join("; ");
+
+  // 2. Check current active theme — idempotency short-circuit
+  const list = await jreq("/ghost/api/admin/themes/", "GET", null, {Cookie: cookie});
+  if (list.status !== 200) {
+    console.log("theme: list failed:", list.status, list.body.slice(0, 300));
+    process.exit(3);
+  }
+  let active = null;
+  try {
+    const parsed = JSON.parse(list.body);
+    for (const t of (parsed.themes || [])) {
+      if (t.active) { active = t.name; break; }
+    }
+  } catch (e) {}
+  console.log(`theme: currently active = ${active}`);
+  if (active === process.env.GHOST_THEME_NAME) {
+    console.log(`theme: ${active} already active — skipping upload/activate`);
+    return;
+  }
+
+  // 3. Upload
+  const up = await uploadZip(
+    "/ghost/api/admin/themes/upload/",
+    cookie,
+    "/tmp/opendeclawed-theme.zip",
+  );
+  if (up.status !== 200 && up.status !== 201) {
+    console.log("theme: upload failed:", up.status, up.body.slice(0, 500));
+    process.exit(4);
+  }
+  let uploadedName = null;
+  try {
+    const parsed = JSON.parse(up.body);
+    if (parsed.themes && parsed.themes[0]) uploadedName = parsed.themes[0].name;
+  } catch (e) {}
+  console.log("theme: uploaded name=" + uploadedName);
+  if (!uploadedName) {
+    console.log("theme: upload ok but no name in response");
+    process.exit(4);
+  }
+
+  // 4. Activate
+  const act = await jreq(`/ghost/api/admin/themes/${encodeURIComponent(uploadedName)}/activate/`, "PUT", null, {Cookie: cookie});
+  if (act.status !== 200) {
+    console.log("theme: activate failed:", act.status, act.body.slice(0, 500));
+    process.exit(5);
+  }
+  console.log(`theme: activated ${uploadedName}`);
+})().catch(e => {
+  console.log("theme: exception:", e.message);
+  process.exit(6);
+});
+NODE
+
+  # Clean the in-container zip
+  docker exec "$CONTAINER" rm -f /tmp/opendeclawed-theme.zip 2>/dev/null || true
 }
 
 # Generate a fresh welcome post body via the local mlx-vlm server.
@@ -554,6 +844,11 @@ PY
       log "Welcome post: replaced default with LLM-generated content (or no-op if already done)."
     else
       log "WARN: replace_default_welcome_post failed — see ${LOG_FILE}. Ghost default welcome post is still in place."
+    fi
+    if apply_blog_theme; then
+      log "Blog theme: installed/activated (or already active — idempotent)."
+    else
+      log "WARN: apply_blog_theme failed — see ${LOG_FILE}. Blog is still usable on Ghost default theme."
     fi
     log "Nothing else to do."
     exit 0
@@ -817,6 +1112,13 @@ if replace_default_welcome_post; then
   log "Welcome post: replaced default with LLM-generated content."
 else
   log "WARN: replace_default_welcome_post failed — see ${LOG_FILE}. Ghost default welcome post is still in place."
+fi
+
+# ── 11. Install + activate the pinned upstream blog theme ─────────────────
+if apply_blog_theme; then
+  log "Blog theme: installed/activated (or already active — idempotent)."
+else
+  log "WARN: apply_blog_theme failed — see ${LOG_FILE}. Blog is still usable on Ghost default theme."
 fi
 
 log "Done."
