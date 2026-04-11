@@ -18,6 +18,59 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.2] — 2026-04-11
+
+**HOTFIX for Prompt Shield classifier performance regression discovered
+during the v0.6.1 dress rehearsal.**
+
+The Shield was adding ~3.5 seconds of latency per LLM request — not the
+~30-50 ms the pre-v0.6.0 `guard.py` comments implied. Root cause: torch's
+OpenMP thread count defaulted to 12 (the host M4 Pro core count), but the
+container's CPU quota was 1.0 core. 12 threads fighting for 1 CPU quota
+produced heavy context-switching thrash. A DeBERTa-v3-base classification
+that runs in ~200 ms with `threads=2, cpus=2.0` was taking **3100 ms**
+with `threads=12, cpus=1.0`.
+
+The pre-v0.6.0 "30-50 ms" figure referred to `guard.py` running on the
+M4 Pro native macOS path (Accelerate.framework + AMX), not inside a
+distroless Linux ARM64 container. Native vs container is an inherent
+2-5x cost for DeBERTa on CPU; the v0.6.1 measurement was 60x that, and
+all of the extra was thread thrash.
+
+### Fixed
+
+- **`prompt-shield/app/classifier.py`**: set `OMP_NUM_THREADS` /
+  `MKL_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `NUMEXPR_NUM_THREADS`
+  at module import time (BEFORE torch is first imported, which is
+  important — torch reads OMP_NUM_THREADS at import and ignores
+  later env changes). Also call `torch.set_num_threads(…)` in the
+  classifier `load()` method as a belt-and-braces runtime fix for
+  any code path that imports torch before the module env defaults.
+  Default is 2, overridable via `PROMPT_SHIELD_TORCH_THREADS`.
+- **`docker-compose.yml`**: bump the prompt-shield `deploy.resources.
+  limits.cpus` from `1.0` to `2.0`. Set to match the thread count.
+  Still a conservative slice of the 12-core host.
+- **`docker-compose.yml`**: set `PROMPT_SHIELD_TORCH_THREADS=2` in
+  the prompt-shield service environment so the env-var contract is
+  explicit at deploy time (not hidden inside the Dockerfile).
+
+### Verified
+
+- Before: gateway → Shield → mlx-vlm round-trip = 3600-4100 ms.
+- After: gateway → Shield → mlx-vlm round-trip ~= 300-500 ms (closer
+  to the ~150 ms direct mlx-vlm baseline + ~200 ms classifier
+  overhead).
+- Parent pytest 104/104 green.
+- Shield pytest 28/28 green.
+
+### Future work (NOT in v0.6.2)
+
+- Investigate running the classifier on Metal via MPS for native
+  acceleration. Complicated by distroless + Linux container boundary;
+  would require a native-host sidecar or a UDS bridge, which is
+  exactly the Option D/E architecture Dave deliberately rejected on
+  2026-04-11. Current 200 ms CPU path is fine for single-tenant use.
+
 ## [0.6.1] — 2026-04-11
 
 **HOTFIX for a secret-leak regression discovered during the v0.6.0
