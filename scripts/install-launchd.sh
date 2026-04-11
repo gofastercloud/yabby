@@ -526,6 +526,49 @@ write_plist "com.opendeclawed.advisory-check" "<?xml version=\"1.0\" encoding=\"
 </dict>
 </plist>"
 
+# ── 7. com.opendeclawed.scan-images ──────────────────────────────────────────
+# Daily 03:30: grype vulnerability scan of the SHA256-pinned compose images.
+# Wrapped in notify-on-failure.sh so a non-zero exit (either crit findings or
+# a scanner error) also pings Telegram with the tail of stdout. Scheduled
+# between the hourly backup at :00 and the mlx-vlm kickstart at 04:00.
+write_plist "com.opendeclawed.scan-images" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.opendeclawed.scan-images</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/notify-on-failure.sh</string>
+        <string>scan-images</string>
+        <string>--</string>
+        <string>${BREW_PREFIX}/bin/bash</string>
+        <string>${OPENDECLAWED_DIR}/scripts/scan-images.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>${OPENDECLAWED_DIR}</string>
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/scan-images.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/scan-images.log</string>
+</dict>
+</plist>"
+
 # ── 8-10 removed ─────────────────────────────────────────────────────────────
 # The news-digest, blog-post, calendar-summary, email-prioritize,
 # rss-summarize, and wiki-compile plists were deleted in the migration from
@@ -585,6 +628,7 @@ printf "  com.opendeclawed.tailscale        — tailscale up at login\n"
 printf "  com.opendeclawed.resend-inbound   — Resend inbound poll every 60 seconds\n"
 printf "  com.opendeclawed.update           — weekly update (Sun 03:00)\n"
 printf "  com.opendeclawed.advisory-check   — advisory RSS poll every 30 min (wrapped in notify-on-failure)\n"
+printf "  com.opendeclawed.scan-images      — daily container vuln scan at 03:30 (grype, notify-on-failure)\n"
 printf "  com.opendeclawed.vdirsyncer-sync  — vdirsyncer calendar sync every 15 min\n"
 printf "\n"
 printf "${BOLD}LLM-invoking scheduled jobs are now native OpenClaw cron:${RESET}\n"
