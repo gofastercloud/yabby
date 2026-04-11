@@ -91,3 +91,9 @@ docker-compose.override.yaml
 
 # ── Claude Code worktree cache (agent runs) ─────────────────────────────
 .claude/worktrees/
+
+# ── Jekyll build output for docs/site (GitHub Pages project site) ───────
+docs/site/_site/
+docs/site/.jekyll-cache/
+docs/site/.sass-cache/
+docs/site/Gemfile.lock
