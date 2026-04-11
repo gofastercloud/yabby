@@ -18,6 +18,92 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.6.4] — 2026-04-11
+
+**Fix task #41: the "broken" weather skill was actually invisible to
+the agent because `openclaw/workspace/TOOLS.md` didn't mention it.**
+
+Root cause: the agent's session-start instructions
+(`openclaw/workspace/AGENTS.md`) say "Read TOOLS.md — it lists the
+skills and commands wired up on THIS install." TOOLS.md is the
+agent's ground-truth for "what can I actually do here." But TOOLS.md
+listed only the four custom workspace skills (`send-email`,
+`post-blog`, `calendar`, `research`) and was silent on every
+**bundled** skill shipped with OpenClaw itself, including the
+`weather` skill — even though `openclaw skills list` correctly showed
+it as `✓ ready`.
+
+When Dave asked "What is the current weather in London?", Gemma 4
+26B-A4B had no documented knowledge of the weather skill, so it
+either:
+
+- Returned an empty response (`--light-context` mode, 4.7 s, no
+  delivery — the model ran out of leads on what tool to call), or
+- Hallucinated a time-of-day string passed off as "weather" (full
+  context, 5.8 s — "The current weather in London is 15:11 UTC,
+  Saturday, April 11, 2026.").
+
+When the prompt explicitly named the skill ("Use the weather skill
+to look up…"), the agent invoked it correctly via `curl wttr.in/...`
+and returned the right answer in ~50 s. Which confirmed the skill
+infrastructure + network path + firewall allow for port 80 all
+worked — the problem was purely documentation.
+
+### Fixed
+
+- **`openclaw/workspace/TOOLS.md`**:
+  - Split the skills section into "Workspace skills" (the four
+    custom ones) and "Bundled skills (ship with OpenClaw itself,
+    enabled on this install)".
+  - Added an explicit `weather` entry under Bundled skills with
+    example `curl wttr.in/London?format=3` invocations, a "USE this
+    skill" directive whenever the owner asks about weather /
+    temperature / rain / forecasts, and a "DO NOT use this skill
+    for" list (historical archives, severe-weather alerts,
+    marine/aviation-specific data).
+  - Updated the stale "Ollama at host.docker.internal:11434"
+    reference to "mlx-vlm at host.docker.internal:11435" with
+    Gemma 4 26B-A4B + TurboQuant 3-bit KV. v0.4.0 migrated off
+    Ollama but this doc was never updated until now.
+  - Updated the stale SearXNG plugin reference ("wired into
+    OpenClaw via the native `searxng` plugin") to reflect the
+    2026.3.24+ path via `tools.web.search.provider: searxng`.
+
+### Verified
+
+Post-deploy re-test (same prompt, same mode):
+
+```
+prompt : "What is the current weather in London?"
+mode   : --light-context --session isolated
+result : duration=84s, status=ok, delivered=true
+summary: "london: ☀️ +12°C"
+```
+
+The summary matches `curl wttr.in/London?format=3` byte-for-byte,
+which proves the agent invoked the bundled skill via the `exec`
+tool, ran the canonical curl command, and used the result. Task #41
+closed.
+
+### Why this matters for v0.6.x
+
+It's a one-file fix but it's the answer to Dave's "tool calling
+seems badly broken" report from 2026-04-11. Tool calling itself was
+never broken — the agent's workspace docs were lying to it about
+what skills existed. Other bundled OpenClaw skills (there are ~50+
+in `/app/skills/`) remain undocumented in TOOLS.md and may be
+equally invisible, but none are actively wired into the OpenDeclawed
+install, so this targeted fix addresses the specific regression Dave
+flagged without bloating the doc.
+
+### Follow-up
+
+- [ ] Audit the other bundled `/app/skills/*` to see which ones
+      *should* be documented in TOOLS.md because this install has
+      their dependencies configured. (Candidates: `gh-issues`,
+      `1password` etc. — most require auth we haven't set up.)
+      Separate PR.
+
 ## [0.6.3] — 2026-04-11
 
 **Cleanup fix for a stale openclaw plugin config entry discovered during
