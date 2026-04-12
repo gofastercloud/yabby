@@ -80,11 +80,17 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 
 # ── Logging ──────────────────────────────────────────────────────────────
-LOG_DIR="${HOME}/Library/Logs/yabby"
+# Detect container vs host: macOS has ~/Library/Logs, Linux containers don't.
+if [[ -d "${HOME}/Library" ]]; then
+  LOG_DIR="${HOME}/Library/Logs/yabby"
+else
+  LOG_DIR="/tmp/yabby-logs"
+fi
 LOG_FILE="${LOG_DIR}/scan-images.log"
 mkdir -p "$LOG_DIR"
 # Rotate >5 MB, matching the rss-summarize / check-advisories convention.
-if [[ -f "$LOG_FILE" ]] && [[ "$(stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]]; then
+LOG_SIZE="$(stat -f%z "$LOG_FILE" 2>/dev/null || stat -c%s "$LOG_FILE" 2>/dev/null || echo 0)"
+if [[ -f "$LOG_FILE" ]] && [[ "$LOG_SIZE" -gt 5242880 ]]; then
   mv "$LOG_FILE" "${LOG_FILE}.1"
 fi
 exec > >(tee -a "$LOG_FILE") 2>&1
@@ -114,6 +120,10 @@ fi
 if ! command -v grype >/dev/null 2>&1; then
   warn "grype not found on PATH — skipping vulnerability scan"
   warn "install via 'brew bundle --file=${YABBY_DIR}/Brewfile' (DO NOT curl|sh)"
+  # Write a "skipped" result so the agent knows the scan didn't run
+  _TR="${YABBY_STATE_DIR:-${HOME}/.yabby}/tool-results/grype"
+  mkdir -p "$_TR"
+  printf '{"date":"%s","status":"skipped","reason":"grype not installed"}\n' "$(date '+%Y-%m-%d')" > "$_TR/$(date '+%Y-%m-%d').json"
   exit 0
 fi
 
@@ -348,6 +358,34 @@ elif [[ "$IMAGES_CHANGED" == "true" ]]; then
 elif (( NEW_CRIT > 0 )) || (( RESOLVED_CRIT > 0 )); then
   SHOULD_ALERT=1
 fi
+
+# ── Write structured results for agent consumption ──────────────────────
+# Always write results regardless of alert status. The agent reads
+# ~/.yabby/tool-results/grype/ (mounted read-only into the gateway
+# container) to summarise and alert.
+TOOL_RESULTS_DIR="${YABBY_STATE_DIR:-${HOME}/.yabby}/tool-results/grype"
+mkdir -p "$TOOL_RESULTS_DIR"
+RESULTS_DATE="$(date '+%Y-%m-%d')"
+_img_changed="false"; [[ "$IMAGES_CHANGED" == "true" ]] && _img_changed="true"
+_alerted="false"; (( SHOULD_ALERT )) && _alerted="true"
+cat > "${TOOL_RESULTS_DIR}/${RESULTS_DATE}.json" <<RESULTS_EOF
+{
+  "date": "${RESULTS_DATE}",
+  "host": "$(hostname -s)",
+  "status": "completed",
+  "total_criticals": ${TOTAL_CRIT},
+  "total_high": ${TOTAL_HIGH},
+  "total_medium": ${TOTAL_MED},
+  "total_low": ${TOTAL_LOW},
+  "new_criticals": ${NEW_CRIT},
+  "resolved_criticals": ${RESOLVED_CRIT},
+  "images_scanned": ${#IMAGES[@]},
+  "images_changed": ${_img_changed},
+  "alerted": ${_alerted},
+  "grype_version": "${GRYPE_VERSION:-unknown}"
+}
+RESULTS_EOF
+info "results written to ${TOOL_RESULTS_DIR}/${RESULTS_DATE}.json"
 
 if (( ! SHOULD_ALERT )); then
   if (( TOTAL_CRIT == 0 )); then

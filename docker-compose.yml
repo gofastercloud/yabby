@@ -121,6 +121,10 @@ services:
       # "only ~/.yabby is mounted" convention: the scripts dir is
       # the git checkout's scripts/ subdirectory, not user data.
       - ${YABBY_DIR:-./}/scripts:/opt/yabby-scripts:ro
+      # Host-side tool results (grype scans, etc.) written by launchd jobs,
+      # read by the agent for alerting. See "launchd writes, agent reads"
+      # pattern in CLAUDE.md.
+      - ${YABBY_CONFIG_DIR:-$HOME/.yabby}/tool-results:/home/node/.openclaw/tool-results:ro
       # Skills are seeded into ~/.yabby/workspace/skills/ by install.sh
       # (from openclaw/skills/ in the repo) so they land at the highest-
       # precedence location per OpenClaw's skill lookup order:
