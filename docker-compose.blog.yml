@@ -83,7 +83,8 @@ services:
   # Routes public HTTPS traffic to Ghost. Outbound-only to Cloudflare's edge.
   # Routing: blog.<domain> → http://ghost:2368 (configured by wizard via CF API).
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Pinned 2026-04-12. Previous: unpinned :latest (policy violation).
+    image: cloudflare/cloudflared@sha256:6b599ca3e974349ead3286d178da61d291961182ec3fe9c505e1dd02c8ac31b0
     restart: unless-stopped
     read_only: true
     security_opt:
