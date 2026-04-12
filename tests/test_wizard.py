@@ -47,7 +47,7 @@ class TestSlugifyEmail:
 
 
 # ---------------------------------------------------------------------------
-# _shell_escape / _unescape_single_quoted round-trip
+# _shell_escape round-trip (v0.7.2+: double-quoting format)
 # ---------------------------------------------------------------------------
 
 class TestShellEscapeRoundTrip:
@@ -69,18 +69,36 @@ class TestShellEscapeRoundTrip:
             "''",  # two single quotes
         ],
     )
-    def test_round_trip(self, value):
+    def test_round_trip(self, value, tmp_path):
+        """_shell_escape produces a value that _read_secrets_file can
+        parse back to the original. Tests the full file-based round-trip
+        because the escape format (double-quoting for values with special
+        chars, bare for simple values) is designed for the file-level
+        write+read cycle, not a standalone unescape function."""
         escaped = wizard._shell_escape(value)
-        # Escaped form is always a single-quoted block.
-        assert escaped.startswith("'") and escaped.endswith("'")
-        restored = wizard._unescape_single_quoted(escaped)
-        assert restored == value
+        # No bash-escape sequences (the old '\'' trick that broke
+        # Docker Compose's env_file parser).
+        assert "'\\'" not in escaped
+        # Write to a temp file in the same format _write_secrets_file uses.
+        f = tmp_path / "test.env"
+        f.write_text(f"TEST_KEY={escaped}\n")
+        # Read it back via _read_secrets_file (monkeypatch the path).
+        original_path = wizard.SECRETS_FILE
+        wizard.SECRETS_FILE = f
+        try:
+            result = wizard._read_secrets_file()
+        finally:
+            wizard.SECRETS_FILE = original_path
+        assert result.get("TEST_KEY") == value, (
+            f"round-trip failed for {value!r}: escaped={escaped!r}, "
+            f"read back={result.get('TEST_KEY')!r}"
+        )
 
     def test_bash_parses_escaped_form(self, tmp_path):
         """The escaped form must be parseable by bash as a single token
         with the same bytes — run bash to verify."""
         import subprocess
-        value = "Dave's blog: a \"cynical\" look at ${things}\nand newlines"
+        value = "Yabby's blog: a \"cynical\" look at ${things}\nand newlines"
         escaped = wizard._shell_escape(value)
         probe = tmp_path / "probe.sh"
         probe.write_text(f"V={escaped}\nprintf '%s' \"$V\"\n")
