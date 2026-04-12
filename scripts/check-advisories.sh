@@ -84,9 +84,10 @@ trap cleanup EXIT
 # ── Fetch + parse feeds ───────────────────────────────────────────────────────
 info "Fetching advisory feeds..."
 
-python3 - "$STATE_FILE" "$TMP_NEW" "$TMP_SEEN" "$FIRST_RUN" <<'PYEOF'
+python3 - "$STATE_FILE" "$TMP_NEW" "$TMP_SEEN" "$FIRST_RUN" "$YABBY_DIR" <<'PYEOF'
 import sys
 import json
+import os
 import urllib.request
 import xml.etree.ElementTree as ET
 import datetime
@@ -95,16 +96,14 @@ state_file     = sys.argv[1]
 new_items_file = sys.argv[2]
 additions_file = sys.argv[3]
 first_run      = sys.argv[4] == "1"
+yabby_dir      = sys.argv[5]
 
-FEEDS = {
-    # ASD ACSC feeds removed 2026-04-10: cyber.gov.au consistently times out
-    # from non-AU IPs (geo-blocking or aggressive rate limiting). Produces
-    # nothing but noisy timeout warnings every 30 minutes.
-    # Was: "ASD ACSC Alerts/Advisories/Threats" → https://www.cyber.gov.au/rss/{alerts,advisories,threats}
-    "CISA Bulletins":     "https://www.cisa.gov/cybersecurity-advisories/bulletins.xml",
-    "MS-ISAC Advisories": "https://www.cisecurity.org/feed/advisories",
-    "Have I Been Pwned":  "https://haveibeenpwned.com/feed/breaches/",
-}
+# Load feeds from centralised config (immediate tier only)
+sys.path.insert(0, os.path.join(yabby_dir, "scripts", "lib"))
+import load_feeds as load_feeds_mod
+
+_feeds = load_feeds_mod.load_feeds(tier="immediate")
+FEEDS = {f["name"]: f["url"] for f in _feeds}
 
 NS_ATOM = "http://www.w3.org/2005/Atom"
 
