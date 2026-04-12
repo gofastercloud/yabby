@@ -123,7 +123,13 @@ for i in range(7):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        for art in data:
+        # Handle both formats: bare list [article, ...] and the
+        # wrapped form {"date": ..., "articles": [...]} that
+        # news-digest.sh writes. Without this, iterating a dict
+        # silently yields its keys ("date", "articles") instead
+        # of article objects, and all articles are skipped.
+        articles_list = data.get("articles", data) if isinstance(data, dict) else data
+        for art in articles_list:
             url = art.get("url", "")
             if url and url not in processed:
                 raw_articles.append({

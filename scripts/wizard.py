@@ -826,10 +826,15 @@ def tmux_run_job(window: str, cmd: str) -> int:
     exit_file  = f"/tmp/od-{window}.exit"
     script_file = f"/tmp/od-{window}.sh"
 
+    # Quote file paths inside the script template to prevent word-splitting
+    # if a window name ever contains spaces (currently they don't, but
+    # defence-in-depth against a future caller). cmd is NOT quoted here
+    # because it's already a pre-composed shell command string from the
+    # caller; quoting it would break pipelines and redirections.
     script_content = textwrap.dedent(f"""\
         #!/bin/bash
-        {cmd} 2>&1 | tee {log_file}
-        echo ${{PIPESTATUS[0]}} > {exit_file}
+        {cmd} 2>&1 | tee {shlex.quote(log_file)}
+        echo ${{PIPESTATUS[0]}} > {shlex.quote(exit_file)}
     """)
     remote_write_file(script_file, script_content)
     # Quote everything that crosses the ssh shell boundary. window is
@@ -860,8 +865,8 @@ def tmux_run_job(window: str, cmd: str) -> int:
     else:
         tail_proc = subprocess.Popen(
             _ssh_base() + [
-                f"bash -c 'until [ -f {log_file} ]; do sleep 0.2; done; "
-                f"tail -n 9999 -F {log_file}'"
+                f"bash -c 'until [ -f {shlex.quote(log_file)} ]; do sleep 0.2; done; "
+                f"tail -n 9999 -F {shlex.quote(log_file)}'"
             ],
             stdin=subprocess.DEVNULL,
         )
