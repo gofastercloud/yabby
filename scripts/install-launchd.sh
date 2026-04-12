@@ -114,13 +114,15 @@ write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
         <string>3</string>
         <string>--kv-quant-scheme</string>
         <string>turboquant</string>
-        <!-- Default prefill step size is used. An earlier experiment
-             overrode it to 4096 (807ebf5 M3) but that reliably OOMed Metal
-             on our M4 Pro 24 GB stack at ~20k token prompts; reverted in
-             b06d9cd. See docs/performance.md for measured baselines.
-             NOTE: double hyphens are forbidden inside XML comments per
-             the spec, so CLI flag names with leading double hyphens must
-             not appear in prose comments in this plist. -->
+        <string>--prefill-step-size</string>
+        <string>2048</string>
+        <!-- prefill-step-size 2048 chunks the Metal command buffer so
+             the full 28k-token system prompt (workspace files + tool
+             definitions) can prefill without OOMing the GPU. The previous
+             experiment with 4096 (807ebf5 M3) was too large; 2048 keeps
+             peak Metal memory within the wired limit on M4 Pro 24 GB.
+             Validated during v0.7.4 dress rehearsal: 28,351 tokens
+             prefilled in 57s without OOM. See docs/performance.md. -->
     </array>
 
     <!-- Start immediately when loaded -->

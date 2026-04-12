@@ -29,7 +29,12 @@ services:
     # date satisfies the 14-day gate; the next tag 2026.3.28 was built
     # 2026-03-29 (13 days old, FAIL). Still well above the minimum safe
     # CVE-2026-32922 floor of v2026.2.26. See PR discussion + SECURITY.md.
-    image: ghcr.io/openclaw/openclaw@sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
+    # Slim variant: built locally via scripts/build-openclaw-slim.sh using
+    # upstream's --build-arg OPENCLAW_VARIANT=slim (node:24-bookworm-slim
+    # base). Drops ImageMagick + dev packages → 34 → 2 critical CVEs,
+    # 2.4 → 1.55 GB image size. Upstream pinned digest for traceability:
+    #   ghcr.io/openclaw/openclaw@sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
+    image: yabby/openclaw-gateway:slim
     read_only: true
     security_opt:
       - no-new-privileges:true
