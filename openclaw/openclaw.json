@@ -276,9 +276,17 @@
   // the profile step, making the `allow` list a no-op for them.
   "tools": {
     "profile": "minimal",
+    // Individual tool names instead of groups. group:runtime and group:fs
+    // expanded to 20+ tool definitions that inflated the system prompt to
+    // ~28k tokens — past the Metal wired-memory ceiling on M4 Pro 24 GB,
+    // causing OOM on cold prefill. Listing only the 7 tools yabby actually
+    // uses keeps the prompt under ~20k tokens.
     "alsoAllow": [
-      "group:runtime",
-      "group:fs",
+      "exec",
+      "process",
+      "read",
+      "write",
+      "edit",
       "web_search",
       "web_fetch"
     ],
@@ -347,7 +355,17 @@
             "language": "en"
           }
         }
-      }
+      },
+      // Disable plugins yabby doesn't use. Each loaded plugin registers
+      // tool schemas in the system prompt (~2-4k tokens each). The gateway
+      // defaults to loading all stock plugins; with 6 loaded the prompt
+      // hits ~28k tokens, OOMing Metal on M4 Pro 24 GB cold prefill.
+      // Keep: acpx (exec/process), searxng (web_search), telegram (messaging).
+      // Disable: browser, device-pair, phone-control, talk-voice.
+      "browser": { "enabled": false },
+      "device-pair": { "enabled": false },
+      "phone-control": { "enabled": false },
+      "talk-voice": { "enabled": false }
     }
   },
 
