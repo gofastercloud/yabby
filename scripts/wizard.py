@@ -180,13 +180,44 @@ NI_CONFIRMS: dict[str, bool] = {}
 
 
 def _shell_escape(value: str) -> str:
-    """POSIX-safe single-quote escape for use as RHS of KEY=... in a file
-    later sourced by bash. Handles single quotes, multiline, unicode, etc."""
-    return "'" + value.replace("'", "'\\''") + "'"
+    """Escape a value for use as the RHS of KEY=... in a file that is
+    consumed by TWO parsers:
+
+    1. ``set -a; source secrets.env; set +a`` (bash shell)
+    2. Docker Compose's ``env_file:`` directive
+
+    The previous implementation used POSIX single-quoting with the
+    ``'val'\\''ue'`` apostrophe-escape trick, which is valid bash but
+    Docker Compose's env_file parser rejects it with "unexpected character
+    in variable name". Discovered during the v0.7.2 dress rehearsal when
+    the LLM-generated blog title "Yabby's Ghost in the Machine" contained
+    an apostrophe.
+
+    Double-quoting with backslash escaping is understood by BOTH consumers:
+    - bash: interprets ``\\``, ``\\"``, ``\\$``, ``\\``` inside "..."
+    - docker compose: strips the outer ``"`` and treats the value literally
+      (it does NOT interpret backslash escapes, but since we only escape
+      characters that are not normally special inside env values, the
+      result is identical)
+
+    Values that contain no special characters are returned unquoted for
+    cleanliness.
+    """
+    if not any(c in value for c in ' \t#"\'\\\n$`'):
+        return value
+    escaped = (value
+               .replace("\\", "\\\\")
+               .replace('"', '\\"')
+               .replace("$", "\\$")
+               .replace("`", "\\`"))
+    return f'"{escaped}"'
 
 
 def _unescape_single_quoted(rhs: str) -> str:
-    """Reverse of _shell_escape for the `'...'` form."""
+    """Reverse of the legacy POSIX single-quote escape (pre-v0.7.2).
+    Kept for backwards compatibility: if a secrets.env from a prior
+    install uses the old ``'val'\\''ue'`` form, this can still parse it.
+    The new ``_shell_escape`` writes double-quoted values instead."""
     inner = rhs[1:-1]
     return inner.replace("'\\''", "'")
 
@@ -215,6 +246,50 @@ def _read_secrets_file() -> dict[str, str]:
         if not key:
             i += 1
             continue
+        # Double-quoted value (v0.7.2+ canonical form from _shell_escape).
+        if rhs.startswith('"'):
+            buf = rhs
+            while True:
+                # Check if the double-quoted string is complete: an unescaped
+                # closing `"` at the end of the buffer.
+                inner = buf[1:]  # strip opening "
+                # Walk the string looking for an unescaped closing quote.
+                j = 0
+                closed = False
+                while j < len(inner):
+                    if inner[j] == '\\' and j + 1 < len(inner):
+                        j += 2  # skip escaped char
+                    elif inner[j] == '"':
+                        closed = True
+                        break
+                    else:
+                        j += 1
+                if closed:
+                    break
+                i += 1
+                if i >= len(lines):
+                    break
+                buf = buf + "\n" + lines[i]
+            # Extract the content between the outer quotes and unescape.
+            inner = buf[1:]
+            end_idx = 0
+            while end_idx < len(inner):
+                if inner[end_idx] == '\\' and end_idx + 1 < len(inner):
+                    end_idx += 2
+                elif inner[end_idx] == '"':
+                    break
+                else:
+                    end_idx += 1
+            val = inner[:end_idx]
+            val = (val
+                   .replace("\\`", "`")
+                   .replace("\\$", "$")
+                   .replace('\\"', '"')
+                   .replace("\\\\", "\\"))
+            result[key] = val
+            i += 1
+            continue
+        # Legacy single-quoted value (pre-v0.7.2 form from old _shell_escape).
         # Multi-line single-quoted value: keep slurping lines until we
         # find the closing single quote (that is not escaped via '\'').
         if rhs.startswith("'"):
