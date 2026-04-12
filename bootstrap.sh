@@ -117,6 +117,7 @@ SUDO_PID=$!
 BREWFILE_TMP=""
 cleanup() {
   kill "$SUDO_PID" 2>/dev/null || true
+  sudo -k 2>/dev/null || true  # revoke cached sudo credentials
   [[ -n "$BREWFILE_TMP" ]] && rm -f "$BREWFILE_TMP"
 }
 trap cleanup EXIT
