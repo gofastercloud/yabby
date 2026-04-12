@@ -250,8 +250,12 @@ PYEOF
 
 # ── Update state file ─────────────────────────────────────────────────────────
 if [[ -s "$TMP_SEEN" ]]; then
-  cat "$TMP_SEEN" >> "$STATE_FILE"
-  sort -u "$STATE_FILE" -o "$STATE_FILE"
+  # Atomic merge: combine new + existing GUIDs, deduplicate, write to a
+  # temp file, then mv (atomic on POSIX). Prevents race conditions if two
+  # cron runs overlap — the non-atomic append+sort-in-place pattern could
+  # lose GUIDs or produce duplicates.
+  cat "$TMP_SEEN" "$STATE_FILE" | sort -u > "${STATE_FILE}.tmp.$$"
+  mv "${STATE_FILE}.tmp.$$" "$STATE_FILE"
 fi
 
 # ── First run: done (no alerts) ───────────────────────────────────────────────
