@@ -6,11 +6,70 @@
 # temporary SSH password auth. After it completes, everything else is driven
 # remotely from your MacBook via install.sh.
 #
-# Usage:
+# Usage (interactive — first-time users):
 #   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
 #   bash bootstrap.sh          # if already downloaded
 #
+# Usage (non-interactive — automated/repeat installs):
+#   YABBY_NONINTERACTIVE=1 \
+#   YABBY_HOSTNAME=claw \
+#   YABBY_TZ=Australia/Sydney \
+#   YABBY_TS_AUTHKEY=tskey-... \
+#   YABBY_FV=auto \
+#   bash bootstrap.sh
+#
+# All YABBY_* env vars suppress the corresponding interactive prompt.
+# YABBY_NONINTERACTIVE=1 makes any missing required value a hard error
+# instead of falling back to a prompt. See docs/install-env-vars.md for
+# the full env var manifest.
+#
 set -euo pipefail
+
+# ── Env var prompt fallthrough ────────────────────────────────────────────────
+# Helper: prompt for a value, but use the env var if set, and hard-fail
+# in non-interactive mode if neither the env var nor a default is available.
+YABBY_NONINTERACTIVE="${YABBY_NONINTERACTIVE:-}"
+
+prompt_or_env() {
+  # prompt_or_env <env_var_name> <prompt_text> <default_value> <output_var_name>
+  local var="$1" prompt="$2" default="$3" out="$4"
+  local value="${!var:-}"
+  if [[ -n "$value" ]]; then
+    printf -v "$out" '%s' "$value"
+    return 0
+  fi
+  if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+    if [[ -n "$default" ]]; then
+      printf -v "$out" '%s' "$default"
+      return 0
+    fi
+    die "$var is required in non-interactive mode (YABBY_NONINTERACTIVE=1) and no default is available."
+  fi
+  if [[ -n "$default" ]]; then
+    printf "%s [%s]: " "$prompt" "$default"
+  else
+    printf "%s: " "$prompt"
+  fi
+  read -r value
+  printf -v "$out" '%s' "${value:-$default}"
+}
+
+prompt_secret_or_env() {
+  # Same as prompt_or_env but reads with -s (no echo) for secrets.
+  local var="$1" prompt="$2" out="$3"
+  local value="${!var:-}"
+  if [[ -n "$value" ]]; then
+    printf -v "$out" '%s' "$value"
+    return 0
+  fi
+  if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+    die "$var is required in non-interactive mode (YABBY_NONINTERACTIVE=1)."
+  fi
+  printf "%s: " "$prompt"
+  read -rs value
+  printf "\n"
+  printf -v "$out" '%s' "$value"
+}
 
 REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
 
@@ -69,11 +128,11 @@ ok "Running as: $CURRENT_USER"
 section "Hostname"
 
 CURRENT_HOST=$(scutil --get HostName 2>/dev/null || hostname -s)
-printf "This hostname becomes your Tailscale device name (e.g. 'claw').\n"
-printf "Current: %s\n" "$CURRENT_HOST"
-printf "Enter desired hostname [%s]: " "$CURRENT_HOST"
-read -r NEW_HOST
-NEW_HOST="${NEW_HOST:-$CURRENT_HOST}"
+if [[ -z "${YABBY_HOSTNAME:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+  printf "This hostname becomes your Tailscale device name (e.g. 'claw').\n"
+  printf "Current: %s\n" "$CURRENT_HOST"
+fi
+prompt_or_env YABBY_HOSTNAME "Enter desired hostname" "$CURRENT_HOST" NEW_HOST
 if [[ "$NEW_HOST" != "$CURRENT_HOST" ]]; then
   sudo scutil --set HostName      "$NEW_HOST"
   sudo scutil --set LocalHostName "$NEW_HOST"
@@ -87,11 +146,11 @@ fi
 section "Timezone"
 
 CURRENT_TZ=$(systemsetup -gettimezone 2>/dev/null | awk '{print $NF}' || echo "UTC")
-printf "Current: %s\n" "$CURRENT_TZ"
-printf "Examples: UTC  America/New_York  Australia/Sydney  Europe/London\n"
-printf "Enter timezone [%s]: " "$CURRENT_TZ"
-read -r NEW_TZ
-NEW_TZ="${NEW_TZ:-$CURRENT_TZ}"
+if [[ -z "${YABBY_TZ:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+  printf "Current: %s\n" "$CURRENT_TZ"
+  printf "Examples: UTC  America/New_York  Australia/Sydney  Europe/London\n"
+fi
+prompt_or_env YABBY_TZ "Enter timezone" "$CURRENT_TZ" NEW_TZ
 sudo systemsetup -settimezone "$NEW_TZ" 2>/dev/null \
   || warn "Could not set timezone — check: sudo systemsetup -listtimezones"
 ok "Timezone → $NEW_TZ"
@@ -135,15 +194,35 @@ if echo "$FV_STATUS" | grep -qi "FileVault is On"; then
   ok "FileVault: enabled"
 else
   warn "FileVault is NOT enabled. yabby requires it for secrets.env at-rest encryption."
-  printf "Enable FileVault now? [y/N]: "; read -r FV_ENABLE
-  case "$FV_ENABLE" in
-    y|Y|yes|YES|Yes)
+  # YABBY_FV controls behaviour when FileVault is off:
+  #   auto / yes  → enable now (no prompt)
+  #   skip        → continue without enabling (testing only — secrets are NOT
+  #                 at-rest encrypted; do not use for a real deploy)
+  #   prompt / unset → ask interactively (default for first-time users)
+  FV_CHOICE="${YABBY_FV:-prompt}"
+  if [[ "$FV_CHOICE" == "prompt" ]]; then
+    if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+      die "YABBY_FV must be set to 'auto', 'yes', or 'skip' in non-interactive mode."
+    fi
+    printf "Enable FileVault now? [y/N]: "; read -r FV_ENABLE
+    case "$FV_ENABLE" in
+      y|Y|yes|YES|Yes) FV_CHOICE="auto" ;;
+      *)               FV_CHOICE="abort" ;;
+    esac
+  fi
+  case "$FV_CHOICE" in
+    auto|yes)
       sudo fdesetup enable -user "$CURRENT_USER" \
         || die "FileVault enable failed. Enable manually (System Settings → Privacy & Security → FileVault) and re-run."
       ok "FileVault: enabling (macOS will complete encryption in the background — the disk is NOT yet at-rest-encrypted)"
-      warn "Background encryption can take hours on a populated disk. Do NOT power-cycle or close the terminal until 'fdesetup status' reports 'FileVault is On'."
-      printf "I understand FileVault encryption is running in the background and will let it finish [press Enter to continue]: "
-      read -r _ack
+      warn "Background encryption can take hours on a populated disk. Do NOT power-cycle until 'fdesetup status' reports 'FileVault is On'."
+      if [[ -z "$YABBY_NONINTERACTIVE" && "${YABBY_FV:-}" != "auto" && "${YABBY_FV:-}" != "yes" ]]; then
+        printf "I understand FileVault encryption is running in the background and will let it finish [press Enter to continue]: "
+        read -r _ack
+      fi
+      ;;
+    skip)
+      warn "YABBY_FV=skip — continuing without FileVault. This is INSECURE for a real deploy. Use only for testing."
       ;;
     *)
       die "FileVault is required. Enable it via System Settings → Privacy & Security → FileVault and re-run bootstrap.sh."
@@ -198,10 +277,12 @@ TS_STATE=$(tailscale status --json 2>/dev/null \
 if [[ "$TS_STATE" == "Running" ]]; then
   ok "Tailscale already connected"
 else
-  printf "\nCreate a reusable auth key at:\n"
-  printf "  ${CYAN}https://login.tailscale.com/admin/settings/keys${RESET}\n"
-  printf "  (Reusable: yes  •  Expiry: 90 days  •  Tags: optional)\n\n"
-  printf "Tailscale auth key: "; read -rs TS_AUTH_KEY; printf "\n"
+  if [[ -z "${YABBY_TS_AUTHKEY:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+    printf "\nCreate a reusable auth key at:\n"
+    printf "  ${CYAN}https://login.tailscale.com/admin/settings/keys${RESET}\n"
+    printf "  (Reusable: yes  •  Expiry: 90 days  •  Tags: optional)\n\n"
+  fi
+  prompt_secret_or_env YABBY_TS_AUTHKEY "Tailscale auth key" TS_AUTH_KEY
   [[ -n "$TS_AUTH_KEY" ]] || die "Auth key required."
 
   tailscale up \
@@ -260,26 +341,54 @@ ok "All dependencies installed"
 # ── OrbStack ──────────────────────────────────────────────────────────────────
 section "OrbStack"
 
-if [[ -d "/Applications/OrbStack.app" ]]; then
-  if docker info &>/dev/null 2>&1; then
-    ok "OrbStack already running, Docker engine ready"
-  else
-    info "Launching OrbStack for first-time setup..."
-    open -a OrbStack
-
-    printf "\n${YELLOW}${BOLD}Action required:${RESET}\n"
-    printf "OrbStack is opening. Please:\n"
-    printf "  1. Click through the welcome screen\n"
-    printf "  2. Grant permissions when prompted (network extension etc.)\n"
-    printf "  3. Wait for the Docker engine indicator to turn green\n\n"
-    pause "Press Enter once OrbStack is running and Docker is ready:"
-
-    docker info &>/dev/null \
-      && ok "Docker engine ready" \
-      || warn "Docker not responding yet — it may need another moment"
-  fi
-else
+if [[ ! -d "/Applications/OrbStack.app" ]]; then
   die "OrbStack not found at /Applications/OrbStack.app. Install it from https://orbstack.dev (free for personal use) and re-run bootstrap.sh — the rest of the stack depends on Docker and will fail later if OrbStack isn't running."
+fi
+
+if docker info &>/dev/null 2>&1; then
+  ok "OrbStack already running, Docker engine ready"
+else
+  # Boot OrbStack headlessly via the `orb` CLI rather than `open -a OrbStack`.
+  # `orb start` brings the VM up without forcing the GUI window to focus and
+  # without blocking on the first-run onboarding wizard.
+  #
+  # IMPORTANT: if a System Settings dialog appears on first launch asking to
+  # "Allow OrbStack to install a privileged helper", you can safely click
+  # DENY. Per https://docs.orbstack.dev/faq, the helper only buys the
+  # /var/run/docker.sock symlink and the shell-CLI installation — yabby
+  # uses neither. yabby talks to OrbStack via the canonical socket at
+  # ${HOME}/.orbstack/run/docker.sock, which works regardless of admin
+  # choice. Declining keeps the install GUI-click-free.
+  info "Starting OrbStack via 'orb start' (headless)..."
+  if ! command -v orb &>/dev/null; then
+    warn "orb CLI not on PATH — falling back to 'open -a OrbStack'."
+    open -a OrbStack
+  else
+    orb start 2>&1 | tail -5 || warn "orb start returned non-zero — engine may still come up"
+  fi
+
+  # Poll for the engine.
+  for i in $(seq 1 15); do
+    docker info &>/dev/null && break
+    sleep 2
+  done
+
+  if docker info &>/dev/null; then
+    ok "Docker engine ready"
+  else
+    warn "Docker engine did not come up within 30s. If a System Settings dialog appeared"
+    warn "asking to allow a privileged helper, click DENY (yabby doesn't need it) and"
+    warn "re-run bootstrap.sh. If the OrbStack onboarding window is blocking, close it"
+    warn "(your settings auto-save) and re-run."
+    if [[ -z "$YABBY_NONINTERACTIVE" ]]; then
+      pause "Press Enter to retry once OrbStack is ready:"
+      docker info &>/dev/null \
+        && ok "Docker engine ready" \
+        || die "Docker engine still not responding — investigate manually."
+    else
+      die "Docker engine not responding in non-interactive mode."
+    fi
+  fi
 fi
 
 # ── SSH (temporary password auth) ────────────────────────────────────────────

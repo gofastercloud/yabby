@@ -9,11 +9,55 @@
 #   - ssh, ssh-keygen, ssh-copy-id  (built into macOS)
 #   - curl
 #
-# Usage:
+# Usage (interactive — first-time users):
 #   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
 #   bash install.sh          # if already downloaded / in a clone
 #
+# Usage (non-interactive — automated/repeat installs):
+#   YABBY_NONINTERACTIVE=1 \
+#   YABBY_MINI_HOST=claw \
+#   YABBY_MINI_USER=dave \
+#   YABBY_REPO_DIR=$HOME/Code/yabby \
+#   YABBY_SSH_PASSPHRASE='your-strong-passphrase' \
+#   bash install.sh
+#
+# All YABBY_* env vars suppress the corresponding interactive prompt.
+# YABBY_NONINTERACTIVE=1 makes any missing required value a hard error
+# instead of falling back to a prompt. See docs/install-env-vars.md for
+# the full env var manifest.
+#
 set -euo pipefail
+
+# ── Env var prompt fallthrough ────────────────────────────────────────────────
+# Each YABBY_* env var below suppresses the corresponding interactive prompt.
+# Set YABBY_NONINTERACTIVE=1 to make any missing required value a hard error
+# (useful for CI / automation). See docs/install-env-vars.md for the full
+# manifest.
+YABBY_NONINTERACTIVE="${YABBY_NONINTERACTIVE:-}"
+
+prompt_or_env() {
+  # prompt_or_env <env_var_name> <prompt_text> <default_value> <output_var_name>
+  local var="$1" prompt="$2" default="$3" out="$4"
+  local value="${!var:-}"
+  if [[ -n "$value" ]]; then
+    printf -v "$out" '%s' "$value"
+    return 0
+  fi
+  if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+    if [[ -n "$default" ]]; then
+      printf -v "$out" '%s' "$default"
+      return 0
+    fi
+    die "$var is required in non-interactive mode (YABBY_NONINTERACTIVE=1) and no default is available."
+  fi
+  if [[ -n "$default" ]]; then
+    printf "%s [%s]: " "$prompt" "$default"
+  else
+    printf "%s: " "$prompt"
+  fi
+  read -r value
+  printf -v "$out" '%s' "${value:-$default}"
+}
 
 REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
 REPO_HTTPS="https://github.com/gofastercloud/yabby.git"
@@ -21,6 +65,7 @@ SSH_KEY="$HOME/.ssh/yabby"
 SSH_CONFIG="$HOME/.ssh/config"
 DEFAULT_MINI_HOST="claw"
 DEFAULT_MINI_USER="$(id -un)"
+DEFAULT_REPO_DIR="$HOME/Code/yabby"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -183,14 +228,11 @@ fi
 # ── Mini connection details ───────────────────────────────────────────────────
 section "Mac Mini Details"
 
-printf "Hostname set in bootstrap.sh (the name you gave the Mac Mini).\n"
-printf "Mini hostname [%s]: " "$DEFAULT_MINI_HOST"
-read -r MINI_HOST
-MINI_HOST="${MINI_HOST:-$DEFAULT_MINI_HOST}"
-
-printf "Username on the Mini [%s]: " "$DEFAULT_MINI_USER"
-read -r MINI_USER
-MINI_USER="${MINI_USER:-$DEFAULT_MINI_USER}"
+if [[ -z "${YABBY_MINI_HOST:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+  printf "Hostname set in bootstrap.sh (the name you gave the Mac Mini).\n"
+fi
+prompt_or_env YABBY_MINI_HOST "Mini hostname" "$DEFAULT_MINI_HOST" MINI_HOST
+prompt_or_env YABBY_MINI_USER "Username on the Mini" "$DEFAULT_MINI_USER" MINI_USER
 
 MINI_FQDN="${MINI_HOST}.${TS_SUFFIX}"
 ok "Will connect to: ${MINI_USER}@${MINI_FQDN}"
@@ -213,12 +255,28 @@ if [[ -f "${SSH_KEY}" ]]; then
   ok "Dedicated key already exists: $SSH_KEY"
 else
   info "Creating dedicated SSH key for yabby..."
-  printf "\n${YELLOW}Choose a strong passphrase${RESET} — this key is the only way in once password auth is disabled.\n\n"
-  ssh-keygen \
-    -t ed25519 \
-    -a 100 \
-    -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
-    -f "$SSH_KEY"
+  # Passphrase: prefer YABBY_SSH_PASSPHRASE if set (automation path).
+  # Otherwise, in interactive mode, ssh-keygen prompts the user. In
+  # non-interactive mode without a passphrase env var, we hard-fail —
+  # we never silently create a passphrase-less key, since this key is
+  # the only way in once password auth is disabled.
+  if [[ -n "${YABBY_SSH_PASSPHRASE:-}" ]]; then
+    ssh-keygen \
+      -t ed25519 \
+      -a 100 \
+      -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
+      -f "$SSH_KEY" \
+      -N "$YABBY_SSH_PASSPHRASE"
+  elif [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+    die "YABBY_SSH_PASSPHRASE is required in non-interactive mode. Set it to a strong passphrase, or to '' (empty) if you accept a passphrase-less key — but understand that anyone with read access to ${SSH_KEY} then has root on the Mini."
+  else
+    printf "\n${YELLOW}Choose a strong passphrase${RESET} — this key is the only way in once password auth is disabled.\n\n"
+    ssh-keygen \
+      -t ed25519 \
+      -a 100 \
+      -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
+      -f "$SSH_KEY"
+  fi
   ok "Key created: $SSH_KEY"
   ok "  -t ed25519  : compact, fast, PQC-hybrid compatible"
   ok "  -a 100      : 100 KDF rounds (vs default 16)"
@@ -328,10 +386,7 @@ if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/scripts/wizard.py" ]]; then
   REPO_DIR="$SCRIPT_DIR"
   ok "Using existing clone: $REPO_DIR"
 else
-  DEFAULT_REPO_DIR="$HOME/Code/yabby"
-  printf "Where to clone the repo [%s]: " "$DEFAULT_REPO_DIR"
-  read -r REPO_DIR
-  REPO_DIR="${REPO_DIR:-$DEFAULT_REPO_DIR}"
+  prompt_or_env YABBY_REPO_DIR "Where to clone the repo" "$DEFAULT_REPO_DIR" REPO_DIR
 
   if [[ -d "$REPO_DIR/.git" ]]; then
     ok "Repo already cloned at $REPO_DIR — pulling latest"
