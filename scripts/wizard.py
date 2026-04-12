@@ -3553,7 +3553,7 @@ CRON_JOBS: list[dict[str, str]] = [
     # Needs python3 + mlx-vlm which the slim gateway container lacks.
     {
         "name": "Email prioritize",
-        "schedule": "*/15 * * * *",
+        "schedule": "*/5 * * * *",
         "message": "Scan ~/.yabby/inbox/new/ for unread email and classify each by urgency. Send a Telegram summary. Move processed messages to cur/ with a Seen flag.",
     },
     {
@@ -3568,7 +3568,7 @@ CRON_JOBS: list[dict[str, str]] = [
     },
     {
         "name": "Wiki compile",
-        "schedule": "0 4 * * 0",
+        "schedule": "0 4 * * 1,3,5",
         "message": "Compile the wiki knowledge base from the last week of notes, advisories, and digests. Save the result to the workspace wiki.",
     },
     # Advisory check: moved to launchd (com.yabby.check-advisories) in v0.7.6.
@@ -3592,6 +3592,25 @@ CRON_JOBS: list[dict[str, str]] = [
             "new vs resolved delta, and whether any action is needed. "
             "If the file says status=skipped, report that grype is not "
             "installed. Keep response under 300 characters."
+        ),
+    },
+    {
+        # Agent-side image update reader. Reads results from the host-side
+        # check-image-updates.sh (launchd, runs at 04:00) and cross-references
+        # with the latest grype scan results to recommend updates.
+        "name": "Image update check",
+        "schedule": "0 5 * * *",
+        "message": (
+            "Read today's image update check from "
+            "~/.yabby/tool-results/image-updates/ and the latest grype "
+            "scan from ~/.yabby/tool-results/grype/. Use your `read` tool. "
+            "Cross-reference: for each image with an upstream update, check "
+            "if the grype scan shows critical vulnerabilities for that image. "
+            "Report to the operator: (a) which updates would resolve known "
+            "critical CVEs, (b) total images with updates available, "
+            "(c) recommend running scripts/update.sh if critical fixes exist. "
+            "If no updates or no results files, say so. "
+            "Keep response under 500 characters."
         ),
     },
 ]
@@ -3667,7 +3686,8 @@ def step_register_cron_jobs(state: dict) -> None:
         "const names=new Set(["
         "'News digest','Blog post','Daily news roundup',"
         "'Email prioritize','RSS summarize','Calendar summary',"
-        "'Wiki compile','Advisory check','Container vuln scan'"
+        "'Wiki compile','Advisory check','Container vuln scan',"
+        "'Image update check'"
         "]);"
         "try{const j=JSON.parse(d);const arr=Array.isArray(j)?j:(j.jobs||[]);"
         "arr.forEach(x=>{if(names.has(x.name))console.log(x.id);});}"

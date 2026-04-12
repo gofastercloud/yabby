@@ -518,6 +518,7 @@ services:
           memory: 32m
           cpus: "0.1"
 
+
   # ── dozzle ────────────────────────────────────────────────────────────────
   # Real-time Docker log viewer. Bound to 127.0.0.1 only.
   # To access remotely, run: tailscale serve 9999
