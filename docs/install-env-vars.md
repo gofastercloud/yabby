@@ -48,6 +48,7 @@ These are consumed by `bootstrap.sh` running on the Mac Mini itself.
 | `YABBY_TZ` | no | current `systemsetup -gettimezone` | Timezone. Examples: `UTC`, `America/New_York`, `Australia/Sydney`, `Europe/London`. |
 | `YABBY_FV` | no | `prompt` | FileVault behaviour. Values: `auto` / `yes` (enable now, no prompt), `skip` (continue without — INSECURE, testing only), `prompt` (ask interactively — the default). |
 | `YABBY_TS_AUTHKEY` | yes (in non-interactive mode) | none | Tailscale auth key (`tskey-auth-...`). Create one at <https://login.tailscale.com/admin/settings/keys> with "Reusable: yes" and a 90-day expiry. |
+| `YABBY_GPU_RESERVE_GB` | no | `4` | GB of unified memory to reserve for macOS + Docker containers. The remainder is given to the GPU via `iogpu.wired_limit_mb`. Must be >= 4. Example: on 24 GB hardware with reserve 4, wired limit = 20480 MB. |
 
 ## install.sh — MacBook-side env vars
 

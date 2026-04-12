@@ -352,12 +352,15 @@ Things we didn't do but could, roughly in order of effort-to-payoff:
    `tests/skill-bench/mlx-results-qwen3-30b-a3b-2507-20260410-180100.json`
    (8/8 pass, ~600 ms per task on small prompts). Re-evaluate when the
    upstream KV-bits flag lands.
-6. **Bump `iogpu.wired_limit_mb` via sysctl on a flattened OS install.** The
-   macOS default wired-memory ceiling is sized for the system's own GPU
-   needs; on a dedicated inference box we can safely raise it and buy
-   headroom for larger context or a larger model. Skipped today because
-   (a) it requires root, (b) it doesn't persist across reboot without a
-   launchd shim, and (c) the stack fits without it.
+6. ~~**Bump `iogpu.wired_limit_mb` via sysctl.**~~ **Done.** `bootstrap.sh`
+   now sets `iogpu.wired_limit_mb` dynamically to `(total_memory -
+   YABBY_GPU_RESERVE_GB) * 1024` (default reserve: 4 GB, so 20480 MB on
+   24 GB hardware, 28672 MB on 32 GB). The value is applied immediately
+   via `sudo sysctl` and persisted in `/etc/sysctl.conf` (idempotent —
+   updates an existing entry or appends). OrbStack's VM memory is capped
+   at 4096 MB to prevent it competing for the same wired pages. Advanced
+   users can override the reserve via `YABBY_GPU_RESERVE_GB=N` (must be
+   >= 4). See `docs/install-env-vars.md` for the full env var manifest.
 
 ## Historical note — the pre-migration Ollama configuration
 

@@ -93,6 +93,14 @@ write_plist() {
 #
 # HF_HOME is pinned explicitly so the model cache lives where the user expects
 # it (and so the launchd PATH search doesn't end up using /var/root/.cache).
+#
+# GPU wired memory: bootstrap.sh sets iogpu.wired_limit_mb via sysctl
+# (dynamically calculated as total_memory - YABBY_GPU_RESERVE_GB, default
+# reserve 4 GB) and persists it in /etc/sysctl.conf. The value is applied
+# system-wide before this plist is ever loaded. If you need to override it
+# post-install:
+#   sudo sysctl iogpu.wired_limit_mb=VALUE
+#   sudo sed -i '' 's/^iogpu.wired_limit_mb=.*/iogpu.wired_limit_mb=VALUE/' /etc/sysctl.conf
 MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
 write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">

@@ -16,6 +16,7 @@
 #   YABBY_TZ=Australia/Sydney \
 #   YABBY_TS_AUTHKEY=tskey-... \
 #   YABBY_FV=auto \
+#   YABBY_GPU_RESERVE_GB=4 \
 #   bash bootstrap.sh
 #
 # All YABBY_* env vars suppress the corresponding interactive prompt.
@@ -186,6 +187,44 @@ defaults write com.apple.finder DisableAllAnimations -bool true
 launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2>/dev/null || true
 sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdvertisements -bool true 2>/dev/null || true
 ok "Performance: App Nap off, animations off, fast key repeat"
+
+# ── GPU wired memory tuning ──────────────────────────────────────────────────
+# Raise iogpu.wired_limit_mb so mlx-vlm can wire the full model + KV cache
+# without competing with macOS's conservative default GPU memory ceiling.
+# Reserve YABBY_GPU_RESERVE_GB (default 4) for macOS + Docker containers.
+TOTAL_MEM_BYTES=$(sysctl -n hw.memsize)
+TOTAL_MEM_MB=$(( TOTAL_MEM_BYTES / 1048576 ))
+TOTAL_MEM_GB=$(( TOTAL_MEM_MB / 1024 ))
+
+if (( TOTAL_MEM_GB < 16 )); then
+  die "yabby requires at least 16 GB of unified memory. Found: ${TOTAL_MEM_GB} GB."
+fi
+
+GPU_RESERVE_GB="${YABBY_GPU_RESERVE_GB:-4}"
+if ! [[ "$GPU_RESERVE_GB" =~ ^[0-9]+$ ]] || (( GPU_RESERVE_GB < 4 )); then
+  die "YABBY_GPU_RESERVE_GB must be an integer >= 4. Got: ${GPU_RESERVE_GB}"
+fi
+
+WIRED_LIMIT_MB=$(( (TOTAL_MEM_GB - GPU_RESERVE_GB) * 1024 ))
+if (( WIRED_LIMIT_MB < 12288 )); then
+  die "Calculated iogpu.wired_limit_mb (${WIRED_LIMIT_MB} MB) is too low. Need at least 12 GB for the model. Check YABBY_GPU_RESERVE_GB (${GPU_RESERVE_GB})."
+fi
+
+info "Total memory: ${TOTAL_MEM_GB} GB, reserving ${GPU_RESERVE_GB} GB for macOS + containers"
+sudo sysctl iogpu.wired_limit_mb="$WIRED_LIMIT_MB"
+ok "iogpu.wired_limit_mb → ${WIRED_LIMIT_MB} MB (${TOTAL_MEM_GB} GB total − ${GPU_RESERVE_GB} GB reserve)"
+
+# Persist across reboots via /etc/sysctl.conf (idempotent)
+SYSCTL_CONF="/etc/sysctl.conf"
+SYSCTL_LINE="iogpu.wired_limit_mb=${WIRED_LIMIT_MB}"
+if [[ -f "$SYSCTL_CONF" ]] && grep -q '^iogpu\.wired_limit_mb=' "$SYSCTL_CONF"; then
+  # Update existing entry
+  sudo sed -i '' "s/^iogpu\.wired_limit_mb=.*/${SYSCTL_LINE}/" "$SYSCTL_CONF"
+  ok "Updated existing iogpu.wired_limit_mb in ${SYSCTL_CONF}"
+else
+  echo "$SYSCTL_LINE" | sudo tee -a "$SYSCTL_CONF" >/dev/null
+  ok "Appended iogpu.wired_limit_mb to ${SYSCTL_CONF}"
+fi
 
 # FileVault is MANDATORY — it provides the at-rest encryption for
 # ~/.yabby/secrets.env. Without it, a powered-off disk leaks every
@@ -377,7 +416,7 @@ else
   if docker info &>/dev/null; then
     ok "Docker engine ready"
   else
-    warn "Docker engine did not come up within 30s. If a System Settings dialog appeared"
+    warn "Docker engine did not come up within 30 s. If a System Settings dialog appeared"
     warn "asking to allow a privileged helper, click DENY (yabby doesn't need it) and"
     warn "re-run bootstrap.sh. If the OrbStack onboarding window is blocking, close it"
     warn "(your settings auto-save) and re-run."
@@ -390,6 +429,21 @@ else
       die "Docker engine not responding in non-interactive mode."
     fi
   fi
+fi
+
+# Cap OrbStack VM memory so it doesn't compete with mlx-vlm for wired memory.
+# 4 GB is enough for the Docker stack (gateway, Radicale, SearXNG, Blocky, etc.)
+# but won't eat into the GPU wired limit we just set.
+ORBSTACK_MEM_MB=4096
+if command -v orb &>/dev/null; then
+  if orb config set memory_limit_mb "$ORBSTACK_MEM_MB" 2>/dev/null; then
+    ok "OrbStack VM memory cap → ${ORBSTACK_MEM_MB} MB"
+  else
+    warn "orb config set failed — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
+    warn "  (OrbStack → Settings → Resource Limits → Memory, or edit ~/.orbstack/config/config.json)"
+  fi
+else
+  warn "orb CLI not found — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
 fi
 
 # ── SSH (temporary password auth) ────────────────────────────────────────────
@@ -442,6 +496,8 @@ printf "${BOLD}Summary:${RESET}\n"
 printf "  ✓ Hostname:       %s\n" "$NEW_HOST"
 printf "  ✓ Timezone:       %s\n" "$NEW_TZ"
 printf "  ✓ Tailscale:      %s  (%s)\n" "$TS_FQDN" "$TS_IP"
+printf "  ✓ GPU memory:     iogpu.wired_limit_mb=%s (persisted in /etc/sysctl.conf)\n" "$WIRED_LIMIT_MB"
+printf "  ✓ OrbStack VM:    memory capped at %s MB\n" "$ORBSTACK_MEM_MB"
 printf "  ✓ Dependencies:   Homebrew, Tailscale, OrbStack, restic, ...\n"
 printf "  ✓ SSH:            enabled (temporary password auth)\n"
 printf "  ✓ Screen Sharing: vnc://%s\n\n" "$TS_FQDN"
