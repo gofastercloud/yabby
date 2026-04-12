@@ -212,7 +212,7 @@ set +a
 # Sensible defaults for non-secret values that may be absent.
 # LIFE_FIREWALL_ENV is deliberately gone: Stalwart has been replaced by Radicale
 # and Resend, neither of which needs a smarthost relay env file.
-export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Declawed}"
+export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Yabby}"
 export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.yabby/.env}"
 
 # Specialist tokens are now plain env vars in secrets.env (SPECIALIST_*_TOKEN).

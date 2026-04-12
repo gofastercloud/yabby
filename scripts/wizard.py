@@ -46,8 +46,8 @@ def slugify_email(name: str) -> str:
     - Falls back to ``assistant`` if the result would be empty
 
     Examples:
-        Declawed          → declawed
-        Border Squirrel   → border_squirrel
+        Yabby             → yabby
+        Mac Mini          → mac_mini
         C-3PO             → c_3po
         Jean-Luc Picard   → jean_luc_picard
         Bob 2.0           → bob_2_0
@@ -1720,7 +1720,7 @@ def step_domain_email(state: dict) -> None:
 
     # Derive the assistant email local-part from the agent name if the user
     # hasn't already saved a custom value.
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     default_local = slugify_email(agent_name)
     saved_assistant_email = state["data"].get("assistant_email", f"{default_local}@{domain}")
     assistant_email = prompt(
@@ -1760,7 +1760,7 @@ def step_agent_name(state: dict) -> None:
         "'Border Squirrel' → border_squirrel@your-domain.com.\n"
     )
 
-    default_name = state["data"].get("agent_name", "Declawed")
+    default_name = state["data"].get("agent_name", "Yabby")
     # Use the wrapper so non-interactive mode can source this from the seed.
     name = prompt("Agent name", default=default_name).strip()
     if not name:
@@ -2077,7 +2077,7 @@ def step_telegram(state: dict) -> None:
             "\n".join([
                 "1. Open Telegram → [bold]@BotFather[/bold] (browser will open)",
                 "2. Send: [bold]/newbot[/bold]",
-                "3. Choose a display name (e.g. 'Declawed') and a username (e.g. declawed_bot)",
+                "3. Choose a display name (e.g. 'Yabby') and a username (e.g. yabby_bot)",
                 "4. Copy the token BotFather gives you",
             ]),
             title="Create Your Telegram Bot",
@@ -2314,7 +2314,7 @@ def step_generate_configs(state: dict) -> None:
     domain = state["data"]["domain"]
     assistant_email = state["data"]["assistant_email"]
     owner_email = state["data"]["owner_email"]
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     model_tag = state["data"].get("model_tag", "gemma4:26b")
     install_dir = state["data"].get("yabby_dir", str(PROJECT_DIR))
 
@@ -3128,7 +3128,7 @@ def step_blog_setup(state: dict) -> None:
 
     domain = state["data"].get("domain", "")
     blog_domain = f"blog.{domain}"
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     install_dir = state["data"].get("mini_install_dir", "~/yabby")
 
     console.print(
@@ -4098,7 +4098,7 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
         # ── step_mlx_model ───────────────────────────────────────────────
         "MLX model id": lambda: state["data"].get("mlx_model_id") or DEFAULT_MLX_MODEL_ID,
         # ── step_agent_name (via prompt() wrapper after our earlier fix) ─
-        "Agent name": lambda: state["data"].get("agent_name") or "Declawed",
+        "Agent name": lambda: state["data"].get("agent_name") or "Yabby",
         # ── step_domain_email ────────────────────────────────────────────
         "What domain": lambda: state["data"]["domain"],
         "Assistant email address": lambda: state["data"]["assistant_email"],

@@ -25,8 +25,8 @@ class TestSlugifyEmail:
     @pytest.mark.parametrize(
         "name,expected",
         [
-            ("Declawed", "declawed"),
-            ("Border Squirrel", "border_squirrel"),
+            ("Yabby", "yabby"),
+            ("Mac Mini", "mac_mini"),
             ("C-3PO", "c_3po"),
             ("Jean-Luc Picard", "jean_luc_picard"),
             ("Bob 2.0", "bob_2_0"),
@@ -165,7 +165,7 @@ def _minimal_valid_seed() -> dict:
             "DOMAIN":           "example.com",
             "OWNER_EMAIL":      "me@example.com",
             "ASSISTANT_EMAIL":  "bot@example.com",
-            "AGENT_NAME":       "Declawed",
+            "AGENT_NAME":       "Yabby",
         },
         "external_required": {
             "RESEND_API_KEY":          "re_xxx",
