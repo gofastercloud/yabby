@@ -263,31 +263,21 @@ TMP_PAYLOAD="$(mktemp /tmp/daily-blog-payload.XXXXXX.json)"
 trap 'rm -f "$TMP_PAYLOAD"; rm -rf "$LOCK_DIR"' EXIT INT TERM
 
 info "Fetching RSS feeds + SearXNG enrichment..."
-PYTHONPATH="${SCRIPT_DIR}" SEARXNG_URL="$SEARXNG_URL" python3 - "$TMP_PAYLOAD" <<'PYEOF'
+PYTHONPATH="${SCRIPT_DIR}" SEARXNG_URL="$SEARXNG_URL" python3 - "$TMP_PAYLOAD" "$YABBY_DIR" <<'PYEOF'
 import sys, os, json, datetime, urllib.request, urllib.parse, xml.etree.ElementTree as ET, re, unicodedata
 
 from post_daily_blog_helpers import extract_search_query, top_items_for_search
 
 out_path = sys.argv[1]
+yabby_dir = sys.argv[2]
 searxng_url = os.environ.get("SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
 
-# Feed list mirrors scripts/news-digest.sh — kept in sync by hand. If you
-# add feeds here, mirror them there too (or extract to configs/ if the
-# duplication ever hurts).
-FEEDS = [
-    ("Troy Hunt",                  "https://feeds.feedburner.com/TroyHunt"),
-    ("tl;dr sec",                  "https://rss.beehiiv.com/feeds/xgTKUmMmUm.xml"),
-    ("Schneier on Security",       "https://www.schneier.com/feed/"),
-    ("Dark Reading",               "https://www.darkreading.com/rss.xml"),
-    ("Krebs on Security",          "https://krebsonsecurity.com/feed/"),
-    ("SecurityWeek",               "https://feeds.feedburner.com/securityweek"),
-    ("BleepingComputer",           "https://www.bleepingcomputer.com/feed/"),
-    ("The Register Security",      "https://www.theregister.com/security/headlines.atom"),
-    ("AWS Security Blog",          "https://aws.amazon.com/blogs/security/feed/"),
-    ("Sophos Threat Research",     "https://news.sophos.com/en-us/category/threat-research/feed/"),
-    ("Wiz Blog",                   "https://www.wiz.io/blog/rss.xml"),
-    ("SANS ISC",                   "https://isc.sans.edu/rssfeed_full.xml"),
-]
+# Load ALL enabled feeds from centralised config for blog enrichment
+sys.path.insert(0, os.path.join(yabby_dir, "scripts", "lib"))
+import load_feeds as load_feeds_mod
+
+_feeds = load_feeds_mod.load_feeds()
+FEEDS = [(f["name"], f["url"]) for f in _feeds]
 
 UA = "Mozilla/5.0 yabby-DailyBlog/1.0"
 NS_ATOM = "http://www.w3.org/2005/Atom"

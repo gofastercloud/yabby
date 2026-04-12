@@ -94,7 +94,7 @@ trap cleanup EXIT INT TERM
 # ── Fetch feeds + build prompt ────────────────────────────────────────────────
 info "Fetching digest feeds..."
 
-python3 - "$TMP_PROMPT" "$TMP_STATS" "$FEED_CACHE_DIR" <<'PYEOF'
+python3 - "$TMP_PROMPT" "$TMP_STATS" "$FEED_CACHE_DIR" "$YABBY_DIR" <<'PYEOF'
 import sys
 import json
 import re
@@ -102,30 +102,19 @@ import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
 import datetime
+import os
 
 prompt_file     = sys.argv[1]
 stats_file      = sys.argv[2]
 feed_cache_dir  = sys.argv[3]
+yabby_dir       = sys.argv[4]
 
-FEEDS = [
-    # (source_name, url)
-    ("Troy Hunt",                  "https://feeds.feedburner.com/TroyHunt"),
-    ("tl;dr sec",                  "https://rss.beehiiv.com/feeds/xgTKUmMmUm.xml"),
-    ("Schneier on Security",       "https://www.schneier.com/feed/"),
-    ("Dark Reading",               "https://www.darkreading.com/rss.xml"),
-    ("Krebs on Security",          "https://krebsonsecurity.com/feed/"),
-    ("SecurityWeek",               "https://feeds.feedburner.com/securityweek"),
-    ("BleepingComputer",           "https://www.bleepingcomputer.com/feed/"),
-    ("AU Cyber Security Magazine", "https://australiancybersecuritymagazine.com.au/feed/"),
-    ("Risky Business",             "https://risky.biz/feeds/risky-business/"),
-    ("The Register Security",      "https://www.theregister.com/security/headlines.atom"),
-    ("NCSC UK",                    "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml"),
-    ("AWS Security Blog",          "https://aws.amazon.com/blogs/security/feed/"),
-    ("Sophos Threat Research",     "https://news.sophos.com/en-us/category/threat-research/feed/"),
-    ("Wiz Blog",                   "https://www.wiz.io/blog/rss.xml"),
-    ("SANS ISC",                   "https://isc.sans.edu/rssfeed_full.xml"),
-    ("r/netsec",                   "https://reddit.com/r/netsec/hot.rss"),
-]
+# Load feeds from centralised config (digest tier, security+tech categories)
+sys.path.insert(0, os.path.join(yabby_dir, "scripts", "lib"))
+import load_feeds as load_feeds_mod
+
+_feeds = load_feeds_mod.load_feeds(category="security,tech", tier="digest")
+FEEDS = [(f["name"], f["url"]) for f in _feeds]
 
 NS_ATOM = "http://www.w3.org/2005/Atom"
 

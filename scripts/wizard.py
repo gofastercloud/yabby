@@ -2546,6 +2546,17 @@ def step_generate_configs(state: dict) -> None:
         users_file.chmod(0o600)
         console.print(f"[green]  radicale htpasswd written ({len(users_lines)} users)[/green]")
 
+    # Copy feeds.json to ~/.yabby/ if it doesn't already exist
+    # (don't overwrite — user may have customised it via manage-feeds skill)
+    feeds_src = PROJECT_DIR / "configs" / "feeds.json"
+    feeds_dst = CONFIG_DIR / "feeds.json"
+    if feeds_src.exists() and not feeds_dst.exists():
+        feeds_dst.write_text(feeds_src.read_text())
+        feeds_dst.chmod(0o644)
+        console.print("[green]  feeds.json copied to ~/.yabby/feeds.json[/green]")
+    elif feeds_dst.exists():
+        console.print("[dim]  feeds.json already exists at ~/.yabby/ — not overwriting[/dim]")
+
     # Rsync generated configs to Mini
     console.print("[cyan]Syncing configs to Mini...[/cyan]")
     remote_run(f"mkdir -p ~/.yabby")
