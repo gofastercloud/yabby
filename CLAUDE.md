@@ -226,14 +226,15 @@ openclaw ecosystem if we can avoid it". Concretely:
 | `com.yabby.backup` | **launchd** | `restic` to external NVMe. System primitive. |
 | `com.yabby.tailscale` | **launchd** | Mesh VPN. System primitive. |
 | `com.yabby.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
+| `com.yabby.scan-images` | **launchd** | Needs grype/yq/jq/docker (host-only). Writes results to `~/.yabby/tool-results/grype/`. Telegrams directly on delta. |
+| `com.yabby.check-advisories` | **launchd** | Needs python3 (not in slim container). Polls CISA/MS-ISAC/HIBP/ACSC. Telegrams per-advisory. |
+| `com.yabby.daily-blog` | **launchd** | Needs python3 + mlx-vlm. Publishes to Ghost, Telegrams post URL. |
 | `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Qwen3.5 summary → Telegram). |
-| `blog-post` | **openclaw cron** | LLM-invoking (daily blog publish). |
 | `email-prioritize` | **openclaw cron** | LLM-invoking (inbox triage). |
 | `rss-summarize` | **openclaw cron** | LLM-invoking (narrative summary of advisory feeds). |
 | `calendar-summary` | **openclaw cron** | LLM-invoking (daily agenda). |
 | `wiki-compile` | **openclaw cron** | LLM-invoking (weekly knowledge base build). |
-| `Advisory check` | **openclaw cron** | External data fetch (CISA/MS-ISAC/HIBP/ACSC RSS). Agent `exec`s `scripts/check-advisories.sh`; script Telegrams per-item alerts itself; cron delivery channel relays a run summary. Migrated v0.5.0 (task #32). |
-| `Container vuln scan` | **openclaw cron** | Daily grype delta scan. Agent `exec`s `scripts/scan-images.sh`; script Telegrams on NEW/RESOLVED criticals only (PR #26 delta-mode); cron delivery relays a run summary. Migrated v0.5.0 (task #32). |
+| `Container vuln scan` | **openclaw cron** | Agent reads `~/.yabby/tool-results/grype/` (written by launchd), summarises for operator. No exec. |
 
 ### What's still on launchd (deliberate exceptions)
 

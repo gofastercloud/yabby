@@ -501,37 +501,134 @@ write_plist "com.yabby.update" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>"
 
-# ── 6,7 removed ──────────────────────────────────────────────────────────────
-# advisory-check + scan-images migrated to openclaw cron in v0.5.0 (task #32).
-# They run as "Advisory check" (schedule */30 * * * *) and "Container vuln
-# scan" (schedule 30 3 * * *) via `openclaw cron add --session isolated
-# --light-context`, registered by scripts/wizard.py::step_register_cron_jobs.
-# The agent invokes scripts/check-advisories.sh and scripts/scan-images.sh
-# via its `exec` tool — host scripts/ is bind-mounted read-only at
-# /opt/yabby-scripts (docker-compose.yml). Both scripts still Telegram
-# directly for their own domain alerts (per-advisory, per-delta); the cron
-# announce channel relays a one-line run summary for operator observability.
-# See CLAUDE.md § Scheduled work for the "openclaw cron is the default"
-# rule that drove this migration.
+# ── 6. com.yabby.scan-images ──────────────────────────────────────────────
+# Daily grype scan. Moved back from openclaw cron (v0.5.0) to launchd in
+# v0.7.6: the slim gateway container doesn't have grype/yq/jq/docker.
+# The script writes structured results to ~/.yabby/tool-results/grype/
+# which is mounted read-only into the gateway container for agent alerting.
+# The script also Telegrams directly on NEW/RESOLVED criticals (delta mode).
+write_plist "com.yabby.scan-images" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.scan-images</string>
 
-# ── 8,10 removed ─────────────────────────────────────────────────────────────
-# The news-digest, calendar-summary, email-prioritize, rss-summarize, and
-# wiki-compile plists were deleted in the migration from launchd-driven
-# scheduled LLM turns to native OpenClaw cron. The wizard's
-# `step_register_cron_jobs` registers these as `openclaw cron add` entries
-# with `--session isolated --light-context`, which prevents the scheduled
-# turns from polluting the main agent session (the root cause of the 565 KB
-# session JSONL runaway hit during the dogfood install). See
-# `scripts/wizard.py::step_register_cron_jobs` and
-# `tests/skill-bench/RECOMMENDATION-2026-04-10.md` for details.
-# NOTE: post-daily-blog was briefly shipped as a launchd plist here
-# (PR #19, v0.4.4 pre-release) but reverted in favour of an openclaw
-# cron entry (PR #TBD, same release). See CLAUDE.md § Scheduled work
-# for the "no magic outside the openclaw ecosystem" rule. The cron
-# entry lives in scripts/wizard.py::CRON_JOBS as "Daily news roundup"
-# and invokes the existing scripts/post-daily-blog.sh via the agent's
-# exec tool. The script is bind-mounted into the gateway container at
-# /opt/yabby-scripts (see docker-compose.yml).
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/scan-images.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/scan-images-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/scan-images-launchd.log</string>
+</dict>
+</plist>"
+
+# ── 7. com.yabby.check-advisories ────────────────────────────────────────
+# Advisory RSS poller. Moved back from openclaw cron for same reason as
+# scan-images: needs python3 which the slim gateway container lacks.
+# Writes results to ~/.yabby/tool-results/advisories/ for agent consumption.
+write_plist "com.yabby.check-advisories" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.check-advisories</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/check-advisories.sh</string>
+    </array>
+
+    <key>StartInterval</key>
+    <integer>1800</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/advisory-check-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/advisory-check-launchd.log</string>
+</dict>
+</plist>"
+
+# ── 8. com.yabby.daily-blog ──────────────────────────────────────────────
+# Daily blog post generation. Needs python3 + mlx-vlm (both on host).
+# Writes/publishes directly to Ghost, notifies via Telegram.
+write_plist "com.yabby.daily-blog" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.daily-blog</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/post-daily-blog.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/daily-blog-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/daily-blog-launchd.log</string>
+</dict>
+</plist>"
+
+# ── History note ──────────────────────────────────────────────────────────
+# These three jobs were migrated FROM launchd TO openclaw cron in v0.5.0
+# (task #32), then back to launchd in v0.7.6: the slim gateway container
+# (node:24-bookworm-slim) lacks python3/grype/yq/jq, and mounting host
+# binaries into the container was rejected as a security anti-pattern.
+# The "launchd writes, agent reads" model: scripts write structured results
+# to ~/.yabby/tool-results/<tool>/ which is bind-mounted read-only into
+# the gateway. The agent's cron jobs read those results for alerting.
+# Scripts also Telegram directly for time-critical alerts.
 
 # ── 11. com.yabby.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.

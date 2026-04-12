@@ -3549,39 +3549,8 @@ CRON_JOBS: list[dict[str, str]] = [
         "schedule": "0 10 * * *",
         "message": "Run the news-digest workflow: fetch today's security RSS feeds, summarise the top stories, and deliver a concise Telegram summary.",
     },
-    {
-        # Daily news roundup blog post. Published at 15:00 local time
-        # (Australia/Sydney) = 05:00 UTC. The agent invokes the existing
-        # scripts/post-daily-blog.sh via its `exec` tool — the host
-        # scripts/ directory is bind-mounted read-only into the gateway
-        # container at /opt/yabby-scripts (see docker-compose.yml).
-        #
-        # This is deliberately routed through openclaw cron + an agent
-        # turn rather than a standalone launchd plist, per the
-        # "no magic outside the openclaw ecosystem" architectural rule
-        # (CLAUDE.md § Scheduled work). The agent's delivery channel
-        # (--announce --channel telegram) ships the resulting summary
-        # to the operator. The script itself is idempotent by slug
-        # (`daily-YYYY-MM-DD`) so re-runs on the same day are no-ops.
-        "name": "Daily news roundup",
-        "schedule": "0 5 * * *",
-        "message": (
-            "Publish today's daily news roundup blog post. "
-            "Use your `exec` tool to run: "
-            "`bash /opt/yabby-scripts/post-daily-blog.sh`. "
-            "The script is self-contained: it fetches the RSS feeds, "
-            "enriches the top items via SearXNG, calls the local "
-            "mlx-vlm server for the post body, publishes to Ghost, "
-            "and sends its own Telegram with the post URL. "
-            "It is idempotent by date-slug — re-runs on the same day "
-            "exit 0 with 'already exists'. "
-            "When the script finishes, your final response should be a "
-            "one-paragraph summary: whether a new post was created or "
-            "it was a no-op, the post URL if any, and any notable "
-            "warnings from the script's stdout. Keep it under 400 "
-            "characters — the announce channel will Telegram this as-is."
-        ),
-    },
+    # Daily news roundup: moved to launchd (com.yabby.daily-blog) in v0.7.6.
+    # Needs python3 + mlx-vlm which the slim gateway container lacks.
     {
         "name": "Email prioritize",
         "schedule": "*/15 * * * *",
@@ -3602,58 +3571,27 @@ CRON_JOBS: list[dict[str, str]] = [
         "schedule": "0 4 * * 0",
         "message": "Compile the wiki knowledge base from the last week of notes, advisories, and digests. Save the result to the workspace wiki.",
     },
+    # Advisory check: moved to launchd (com.yabby.check-advisories) in v0.7.6.
+    # Needs python3 which the slim gateway container lacks. The launchd job
+    # Telegrams per-advisory alerts directly and writes results to
+    # ~/.yabby/tool-results/advisories/ for agent consumption.
+    # Container vuln scan: moved to launchd (com.yabby.scan-images) in v0.7.6.
+    # Needs grype/yq/jq/docker which aren't in any container. The launchd
+    # job Telegrams delta alerts directly and writes structured results to
+    # ~/.yabby/tool-results/grype/ for agent consumption.
     {
-        # Advisory RSS poller. Migrated from launchd (v0.5.0) per the
-        # "openclaw cron is the default" rule in CLAUDE.md § Scheduled
-        # work. The agent invokes scripts/check-advisories.sh via its
-        # `exec` tool (host scripts/ is bind-mounted at
-        # /opt/yabby-scripts — see docker-compose.yml). The
-        # script sources secrets.env on the host and sends per-item
-        # Telegram alerts itself (same pattern as post-daily-blog);
-        # the cron delivery channel then relays a one-paragraph run
-        # summary so the agent's own transcript + delivery pipeline
-        # owns observability end-to-end. Schedule matches the prior
-        # launchd StartInterval of 1800s.
-        "name": "Advisory check",
-        "schedule": "*/30 * * * *",
-        "message": (
-            "Run the advisory RSS poller. "
-            "Use your `exec` tool to run: "
-            "`bash /opt/yabby-scripts/check-advisories.sh`. "
-            "The script polls CISA / MS-ISAC / HIBP / ACSC advisory "
-            "feeds, diffs against its state file, and Telegrams any "
-            "new items itself. It is idempotent: runs with no new "
-            "items exit 0 silently. "
-            "When the script finishes, your final response should be a "
-            "one-line summary: how many new advisories were detected, "
-            "and any notable warnings from the script's stdout. Keep "
-            "it under 300 characters — the announce channel will "
-            "Telegram this as-is."
-        ),
-    },
-    {
-        # Daily container vuln scan. Migrated from launchd (v0.5.0).
-        # Invokes scripts/scan-images.sh via the agent's `exec` tool.
-        # Schedule matches the prior plist (03:30 local). The script
-        # supports delta-mode (PR #26): it only Telegrams on NEW or
-        # RESOLVED criticals vs the previous baseline, so most runs
-        # are silent. The cron announce channel still relays a short
-        # summary of every run, giving the operator a heartbeat.
+        # Agent-side vuln scan reader. Reads the latest results JSON
+        # written by the host-side launchd job (com.yabby.scan-images)
+        # and summarises for the operator. No exec needed — just read.
         "name": "Container vuln scan",
-        "schedule": "30 3 * * *",
+        "schedule": "0 4 * * *",
         "message": (
-            "Run the daily container image vulnerability scan. "
-            "Use your `exec` tool to run: "
-            "`bash /opt/yabby-scripts/scan-images.sh`. "
-            "The script runs grype against each SHA256-pinned compose "
-            "image, compares against the previous baseline, and "
-            "Telegrams directly only when there are NEW or RESOLVED "
-            "critical findings (delta-mode). A silent exit is the "
-            "normal case. "
-            "When the script finishes, your final response should be a "
-            "one-line summary: total criticals, delta vs previous run "
-            "(new / resolved counts), and whether the baseline was "
-            "reset due to a digest bump. Keep it under 300 characters."
+            "Read the latest container vulnerability scan results from "
+            "~/.yabby/tool-results/grype/. Use your `read` tool to read "
+            "the most recent JSON file. Summarise: total criticals, "
+            "new vs resolved delta, and whether any action is needed. "
+            "If the file says status=skipped, report that grype is not "
+            "installed. Keep response under 300 characters."
         ),
     },
 ]

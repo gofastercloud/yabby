@@ -18,6 +18,47 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.6] — 2026-04-13 — launchd-writes-agent-reads architecture
+
+### Changed
+
+- **Reverted to slim gateway image.** The upstream (non-slim) openclaw
+  image was temporarily used in v0.7.5 to provide python3 inside the
+  container. v0.7.6 keeps the slim image (34→2 critical CVEs, 1.55 GB)
+  and moves Python-dependent jobs to host-side launchd instead.
+- **"Launchd writes, agent reads" pattern for host-only tools.** Jobs
+  that need binaries not available in the slim container (grype, python3,
+  docker) now run on the host via launchd and write structured JSON
+  results to `~/.yabby/tool-results/<tool>/`. The gateway container
+  mounts this directory read-only. Agent cron jobs read the results
+  for alerting — no host binary mounting, no exec-into-container.
+- **Three jobs moved from openclaw cron back to launchd:**
+  - `com.yabby.scan-images` — daily grype delta scan (03:30)
+  - `com.yabby.check-advisories` — advisory RSS poller (every 30m)
+  - `com.yabby.daily-blog` — daily blog post (05:00)
+- **Container vuln scan cron entry** now reads results from
+  `~/.yabby/tool-results/grype/` instead of exec'ing the scan script.
+- **scan-images.sh** writes structured JSON to tool-results dir after
+  every run (including no-alert and grype-missing cases). Log directory
+  detection is now cross-platform (macOS `~/Library/Logs` vs Linux
+  `/tmp`). `stat` flags are cross-platform (BSD `-f%z` with GNU `-c%s`
+  fallback).
+- **SOUL.md** personality tightened: explicit "never use emojis" and
+  "fix problems silently" directives for Qwen3.5 9B.
+- **CLAUDE.md** scheduled work table updated to reflect the new split.
+
+### Fixed
+
+- **Gateway `MLX_MODEL_ID` mismatch.** The installed `~/.yabby/.env`
+  still had the Gemma model ID after the v0.7.5 model swap, causing
+  overnight cron runs to use the wrong chat template (garbage output,
+  thinking token leaks). Fixed by updating `.env` and recreating the
+  container.
+- **`~/.yabby/inbox/` missing.** Maildir directories (`new/`, `cur/`,
+  `tmp/`) weren't created, causing the email-prioritize cron to fail.
+- **`YABBY_DIR` in `.env`** pointed to wrong path (`~/yabby` vs the
+  actual repo checkout), breaking `load_feeds` import in blog script.
+
 ## [0.7.5] — 2026-04-13 — model swap: Gemma 4 26B-A4B → Qwen3.5 9B
 
 ### Changed
