@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/start.sh — Idempotent startup for the yabby stack.
-# Starts OrbStack, Ollama, and all Docker sidecar containers.
-# Designed to run headlessly (launchd, SSH, or manual).
+# Starts OrbStack, mlx-vlm.server (via launchd), and all Docker sidecar
+# containers. Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
 # Bash 5+ required. macOS system bash 3.2 has a known parser bug with
@@ -212,7 +212,7 @@ set +a
 # Sensible defaults for non-secret values that may be absent.
 # LIFE_FIREWALL_ENV is deliberately gone: Stalwart has been replaced by Radicale
 # and Resend, neither of which needs a smarthost relay env file.
-export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Declawed}"
+export OPENCLAW_AGENT_NAME="${OPENCLAW_AGENT_NAME:-Yabby}"
 export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.yabby/.env}"
 
 # Specialist tokens are now plain env vars in secrets.env (SPECIALIST_*_TOKEN).

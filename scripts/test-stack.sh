@@ -194,11 +194,12 @@ else
   fail "Dozzle: not responding at 127.0.0.1:9999"
 fi
 
-# Ollama (not in compose but stack depends on it)
-if curl -sf --max-time 5 "http://127.0.0.1:11434/api/version" &>/dev/null; then
-  pass "Ollama: API responding at 127.0.0.1:11434"
+# mlx-vlm.server (not in compose — runs on the host via launchd, but the
+# stack depends on it. Migrated from Ollama in v0.4.0.)
+if curl -sf --max-time 5 "http://127.0.0.1:11435/v1/models" &>/dev/null; then
+  pass "mlx-vlm.server: responding at 127.0.0.1:11435"
 else
-  fail "Ollama: not responding at 127.0.0.1:11434"
+  fail "mlx-vlm.server: not responding at 127.0.0.1:11435 (check launchctl print gui/\$(id -u)/com.yabby.mlx-vlm)"
 fi
 
 # ── health-check.sh ───────────────────────────────────────────────────────────

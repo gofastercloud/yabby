@@ -4,7 +4,7 @@
 
 ## The lever
 
-Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Measured cost on an M4 Pro 24 GB with `mlx-vlm.server` serving `gemma4:26b-a4b-4bit`: **~95 s prefill per turn**, which dominates end-to-end latency and makes the gateway feel sluggish even when decode is ~51 tok/s.
+Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Measured cost on an M4 Pro 24 GB with `mlx-vlm.server` serving `mlx-community/gemma-4-26b-a4b-it-4bit`: **~95 s prefill per turn**, which dominates end-to-end latency and makes the gateway feel sluggish even when decode is ~51 tok/s.
 
 If the server keeps the KV-cache state for the system-prompt prefix and reuses it on the next request with the same routing key, the second turn's prefill drops from ~95 s to ~0 s. That is the *single biggest* win available on this box — see `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
 

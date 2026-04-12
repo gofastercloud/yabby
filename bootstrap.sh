@@ -441,7 +441,7 @@ printf "${BOLD}Summary:${RESET}\n"
 printf "  ✓ Hostname:       %s\n" "$NEW_HOST"
 printf "  ✓ Timezone:       %s\n" "$NEW_TZ"
 printf "  ✓ Tailscale:      %s  (%s)\n" "$TS_FQDN" "$TS_IP"
-printf "  ✓ Dependencies:   Homebrew, Tailscale, OrbStack, Ollama, restic, ...\n"
+printf "  ✓ Dependencies:   Homebrew, Tailscale, OrbStack, restic, ...\n"
 printf "  ✓ SSH:            enabled (temporary password auth)\n"
 printf "  ✓ Screen Sharing: vnc://%s\n\n" "$TS_FQDN"
 

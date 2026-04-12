@@ -20,8 +20,8 @@ On every heartbeat invocation:
    - Back-to-back events with no buffer
 
 3. **Check system health** — verify:
-   - Ollama is responding at `http://host.docker.internal:11434` (quick /api/tags check)
-   - Docker services are healthy (check via Docker socket if available, or infer from tool availability)
+   - The fact that you successfully composed *this* response is itself proof that the mlx-vlm.server → Prompt Shield → openclaw-gateway chain is working end-to-end. You do NOT need to (and cannot — the egress firewall blocks you) probe `host.docker.internal:11435` directly.
+   - Docker services are healthy (check via tool availability — if your skills are returning results, the relevant containers are up)
    - Any services that were previously unhealthy have recovered
 
 4. **Compose response:**

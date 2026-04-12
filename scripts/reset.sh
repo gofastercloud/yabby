@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/reset.sh — Reset yabby state for iterative testing.
 #
-# Does NOT factory-reset the Mac or uninstall Ollama/OrbStack/Homebrew.
+# Does NOT factory-reset the Mac or uninstall mlx-vlm/OrbStack/Homebrew.
 # Scoped to undo what the wizard and start.sh do, so you can re-run the
 # full install cycle without a full OS reinstall.
 #
@@ -72,7 +72,7 @@ printf "  • Remove ~/.yabby/config and wiki state\n"
 printf "  • Delete ~/.yabby/secrets.env\n"
 printf "  • Stop and remove all Docker containers + volumes\n"
 printf "  • Unload all yabby launchd agents\n"
-printf "\n${YELLOW}Ollama models, Homebrew packages, and OrbStack are NOT touched.${RESET}\n"
+printf "\n${YELLOW}mlx-vlm install, Homebrew packages, and OrbStack are NOT touched.${RESET}\n"
 printf "\nType 'yes' to continue: "
 read -r CONFIRM
 [[ "$CONFIRM" == "yes" ]] || { info "Aborted."; exit 0; }

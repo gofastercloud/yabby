@@ -2,7 +2,7 @@
 """yabby setup wizard.
 
 Interactive Rich TUI that guides the user through the full yabby
-setup: system checks, Ollama + model, domain/email, DNS, SMTP, Telegram,
+setup: system checks, mlx-vlm + model, domain/email, DNS, SMTP, Telegram,
 calendars, config generation, Tailscale, image digest pinning, macOS
 defaults, dotfiles, stack start, and backup.
 
@@ -46,8 +46,8 @@ def slugify_email(name: str) -> str:
     - Falls back to ``assistant`` if the result would be empty
 
     Examples:
-        Declawed          → declawed
-        Border Squirrel   → border_squirrel
+        Yabby             → yabby
+        Mac Mini          → mac_mini
         C-3PO             → c_3po
         Jean-Luc Picard   → jean_luc_picard
         Bob 2.0           → bob_2_0
@@ -818,10 +818,27 @@ def tmux_run_job(window: str, cmd: str) -> int:
 # ---------------------------------------------------------------------------
 
 def verify_cloudflare_token(token: str) -> bool:
+    """Probe a Cloudflare API token by trying the cheapest call any
+    DNS-scoped token can serve: GET /zones?per_page=1.
+
+    The previous implementation used GET /user/tokens/verify, which
+    requires the token to have `User > User Details > Read` scope. yabby's
+    deep-link create-token flow only requests `Zone > Zone > Read` and
+    `Zone > DNS > Edit` (the minimum needed for the wizard's actual job),
+    so /user/tokens/verify returns 'Invalid API Token' on every freshly-
+    minted token even though the token works perfectly for the wizard's
+    real DNS work. Discovered during the v0.7.2 dress rehearsal.
+
+    GET /zones?per_page=1 succeeds for any token with Zone:Read scope
+    (which we already require) and returns a list (possibly empty) of
+    zones the token can see. We treat HTTP 200 + success=true as a
+    valid token, regardless of whether the result list is empty.
+    """
     try:
         resp = httpx.get(
-            "https://api.cloudflare.com/client/v4/user/tokens/verify",
+            "https://api.cloudflare.com/client/v4/zones",
             headers={"Authorization": f"Bearer {token}"},
+            params={"per_page": 1},
             timeout=10,
         )
         data = resp.json()
@@ -1153,37 +1170,10 @@ def is_apple_silicon() -> bool:
     return platform.machine() == "arm64"
 
 
-# ---------------------------------------------------------------------------
-# Ollama helpers
-# ---------------------------------------------------------------------------
-
-MODEL_TABLE = [
-    (0,  16,  "gemma4:e4b",    "4.5B dense",      "~3.5 GB"),
-    (17, 24,  "gemma4:26b",    "25.8B MoE",        "~18 GB"),
-    (25, 32,  "gemma4:31b",    "30.7B dense",      "~20 GB"),
-    (33, 48,  "gemma4:31b",    "30.7B dense Q8",   "~24 GB"),
-    (49, 64,  "qwen3.5:72b",   "72B",              "~40 GB"),
-    (65, 96,  "qwen3.5:72b",   "72B",              "~40 GB"),
-    (97, 128, "qwen3.5:122b",  "122B",             "~70 GB"),
-    (129, 9999, "qwen3.5:235b", "235B",            "~130 GB"),
-]
-
-
-def detect_model(ram_gib: int) -> str:
-    script = PROJECT_DIR / "scripts" / "detect-model.sh"
-    if script.exists():
-        result = subprocess.run(
-            ["bash", str(script)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()
-    # Fallback: inline logic
-    for lo, hi, tag, _, _ in MODEL_TABLE:
-        if lo <= ram_gib <= hi:
-            return tag
-    return "gemma4:26b"
+# Legacy MODEL_TABLE / detect_model() helpers (Ollama-era, pre-v0.4.0)
+# were removed in v0.7.2. They were dead code — defined but never called
+# from the wizard step graph. Current model selection is in
+# step_mlx_model() (line ~1580) and DEFAULT_MLX_MODEL_ID (line ~349).
 
 
 def mlx_server_running(port: int = 11435) -> bool:
@@ -1485,14 +1475,16 @@ def step_welcome(state: dict) -> None:
                 "This wizard will configure your local AI agent from scratch.",
                 "",
                 "[bold]What gets installed:[/bold]",
-                "  • Ollama + your chosen LLM model (from Gemma 4 to Qwen 3.5 based on your RAM)",
-                "  • 6-container Docker sidecar stack (agent, mail, DNS, search, firewall, logs)",
+                "  • mlx-vlm.server + Gemma 4 26B-A4B (TurboQuant 3-bit KV cache)",
+                "  • 8-container Docker stack (gateway, prompt-shield, blocky, ",
+                "    cloudflared, dozzle, egress-firewall, radicale, searxng;",
+                "    plus ghost on the optional blog tunnel)",
                 "  • Tailscale mesh VPN (optional exit node)",
-                "  • Restic encrypted backups to external drive",
-                "  • macOS server defaults, dotfiles, launchd agents",
+                "  • restic encrypted backups to external drive",
+                "  • macOS server defaults, launchd agents",
                 "",
                 "[bold]Estimated time:[/bold] ~15 minutes + model download",
-                "(Model download: ~4 GB for gemma4:e4b up to ~130 GB for qwen3.5:235b)",
+                "(Model download: ~14.6 GB for mlx-community/gemma-4-26b-a4b-it-4bit)",
                 "",
                 "[dim]State is saved after each step — you can resume after interruption.[/dim]",
             ]),
@@ -1728,7 +1720,7 @@ def step_domain_email(state: dict) -> None:
 
     # Derive the assistant email local-part from the agent name if the user
     # hasn't already saved a custom value.
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     default_local = slugify_email(agent_name)
     saved_assistant_email = state["data"].get("assistant_email", f"{default_local}@{domain}")
     assistant_email = prompt(
@@ -1768,7 +1760,7 @@ def step_agent_name(state: dict) -> None:
         "'Border Squirrel' → border_squirrel@your-domain.com.\n"
     )
 
-    default_name = state["data"].get("agent_name", "Declawed")
+    default_name = state["data"].get("agent_name", "Yabby")
     # Use the wrapper so non-interactive mode can source this from the seed.
     name = prompt("Agent name", default=default_name).strip()
     if not name:
@@ -2085,7 +2077,7 @@ def step_telegram(state: dict) -> None:
             "\n".join([
                 "1. Open Telegram → [bold]@BotFather[/bold] (browser will open)",
                 "2. Send: [bold]/newbot[/bold]",
-                "3. Choose a display name (e.g. 'Declawed') and a username (e.g. declawed_bot)",
+                "3. Choose a display name (e.g. 'Yabby') and a username (e.g. yabby_bot)",
                 "4. Copy the token BotFather gives you",
             ]),
             title="Create Your Telegram Bot",
@@ -2322,7 +2314,7 @@ def step_generate_configs(state: dict) -> None:
     domain = state["data"]["domain"]
     assistant_email = state["data"]["assistant_email"]
     owner_email = state["data"]["owner_email"]
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     model_tag = state["data"].get("model_tag", "gemma4:26b")
     install_dir = state["data"].get("yabby_dir", str(PROJECT_DIR))
 
@@ -3136,7 +3128,7 @@ def step_blog_setup(state: dict) -> None:
 
     domain = state["data"].get("domain", "")
     blog_domain = f"blog.{domain}"
-    agent_name = state["data"].get("agent_name", "Declawed")
+    agent_name = state["data"].get("agent_name", "Yabby")
     install_dir = state["data"].get("mini_install_dir", "~/yabby")
 
     console.print(
@@ -3703,13 +3695,13 @@ def step_done(state: dict) -> None:
         lines.append(f"  Dozzle (Tailscale): https://{ts_hostname}:9999")
     lines += [
         f"  Agent chat:        Telegram @{bot_username}",
-        f"  Ollama API:        http://127.0.0.1:11434",
+        f"  mlx-vlm.server:    http://127.0.0.1:11435 (loopback only)",
         f"  SearXNG:           http://127.0.0.1:8888",
         "",
         "[bold]Useful commands:[/bold]",
-        "  od-health    →  scripts/health-check.sh",
-        "  od-logs      →  http://127.0.0.1:9999",
-        "  od-backup    →  scripts/backup.sh",
+        "  yabby-health    →  scripts/health-check.sh",
+        "  yabby-logs      →  docker compose logs -f (or Dozzle at :9999)",
+        "  yabby-backup    →  scripts/backup.sh",
         "",
         "[bold]Next steps:[/bold]",
         f"  • Set up email forwarding to {state['data'].get('assistant_email', 'assistant@' + domain)} if not done",
@@ -4106,7 +4098,7 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
         # ── step_mlx_model ───────────────────────────────────────────────
         "MLX model id": lambda: state["data"].get("mlx_model_id") or DEFAULT_MLX_MODEL_ID,
         # ── step_agent_name (via prompt() wrapper after our earlier fix) ─
-        "Agent name": lambda: state["data"].get("agent_name") or "Declawed",
+        "Agent name": lambda: state["data"].get("agent_name") or "Yabby",
         # ── step_domain_email ────────────────────────────────────────────
         "What domain": lambda: state["data"]["domain"],
         "Assistant email address": lambda: state["data"]["assistant_email"],

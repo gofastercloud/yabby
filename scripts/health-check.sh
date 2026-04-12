@@ -288,7 +288,7 @@ else:
     fi
   fi
 else
-  warn "Restic check skipped (repo not mounted, restic not installed, or no password in Keychain)"
+  warn "Restic check skipped (repo not mounted, restic not installed, or RESTIC_PASSWORD not set in secrets.env)"
 fi
 
 # ── 10. Wiki knowledge base ──────────────────────────────────────────────────

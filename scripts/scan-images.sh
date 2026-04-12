@@ -205,9 +205,21 @@ for ref in "${IMAGES[@]}"; do
 
   # We do NOT use --fail-on here: we want the full JSON for aggregation,
   # and we compute the overall exit code ourselves at the end.
-  if ! grype "$ref" -o json --quiet > "$out" 2> "${out}.err"; then
+  #
+  # We also do NOT pass --quiet. grype's --quiet flag suppresses progress
+  # output AND error output, so on a failed scan the .err file ends up
+  # empty and the operator gets a useless "scan failed" with no
+  # diagnostics. Verified during the v0.7.2 dress rehearsal: stdout is
+  # already redirected to $out (the JSON output file), so grype's
+  # progress bars don't render anyway (they're TTY-aware). We just need
+  # stderr captured to surface real errors when something goes wrong.
+  if ! grype "$ref" -o json > "$out" 2> "${out}.err"; then
     warn "grype failed on ${ref}:"
-    tail -c 1000 "${out}.err" || true
+    if [[ -s "${out}.err" ]]; then
+      sed 's/^/    /' "${out}.err" | tail -20
+    else
+      printf "    (grype produced no error output — re-run 'grype %s' manually)\n" "$ref"
+    fi
     SUMMARY_LINES+=("${ref}  [scan failed]")
     continue
   fi

@@ -5,7 +5,7 @@
     "DOMAIN": "example.com",
     "OWNER_EMAIL": "you@example.com",
     "ASSISTANT_EMAIL": "assistant@example.com",
-    "AGENT_NAME": "Declawed",
+    "AGENT_NAME": "Yabby",
     "MLX_MODEL_ID": "mlx-community/gemma-4-26b-a4b-it-4bit",
     "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/yabby"
   },

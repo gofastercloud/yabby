@@ -67,11 +67,12 @@ fi
 # ── Backup targets ────────────────────────────────────────────────────────────
 info "Starting backup..."
 
-# 1. OpenClaw config and memory
+# 1. yabby user config dir — secrets.env, radicale data, openclaw.json,
+#    cron jobs, agent state, inbox/, workspace/, identity/, ...
+#    (everything that lives under ~/.yabby on the host. The container-side
+#    bind mount exposes this same dir at /home/node/.openclaw/ inside the
+#    gateway container — that's an inside-container path, not a host path.)
 TARGETS=()
-[[ -d "${HOME}/.openclaw" ]] && TARGETS+=("${HOME}/.openclaw")
-
-# 2. yabby user config dir — secrets.env, radicale data + config + users
 [[ -d "${HOME}/.yabby" ]] && TARGETS+=("${HOME}/.yabby")
 
 # 3. Project directory (skip .git and any large model/cache blobs)

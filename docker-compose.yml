@@ -1,5 +1,7 @@
-# yabby sidecar stack — 6 containers, 2 networks.
-# Requires Ollama running on the host with the yabby model loaded.
+# yabby sidecar stack — 8 containers, 2 networks.
+# Requires mlx-vlm.server running on the host (127.0.0.1:11435) with
+# the model from MLX_MODEL_ID loaded. The launchd job
+# `com.yabby.mlx-vlm` supervises this on the Mini.
 #
 # IMAGE DIGESTS: placeholders below (sha256:abc123...).
 # Replace with real pinned digests via `scripts/pin-images.sh` before first run.
@@ -56,7 +58,7 @@ services:
       HOME: /home/node
       TERM: xterm-256color
       TZ: ${TZ:-UTC}
-      OPENCLAW_AGENT_NAME: ${OPENCLAW_AGENT_NAME:-Declawed}
+      OPENCLAW_AGENT_NAME: ${OPENCLAW_AGENT_NAME:-Yabby}
       # SearXNG internal address — must match the ipv4_address below.
       SEARXNG_BASE_URL: http://172.27.0.30:8080
       # Node.js V8 doesn't automatically pick up cgroup memory limits in
