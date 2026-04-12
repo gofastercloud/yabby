@@ -38,8 +38,13 @@ does not exist and never will.**
 
 ## Your Services
 
-- **Ollama** on the host at `http://host.docker.internal:11434` —
-  serves `gemma4:26b` (your model, no custom Modelfile).
+- **mlx-vlm.server** on the host at `http://host.docker.internal:11435` —
+  serves `mlx-community/gemma-4-26b-a4b-it-4bit` (your model). You don't
+  call this directly; the openclaw gateway routes your turns through it
+  via the Prompt Shield container, which transparently screens for
+  prompt injection. The egress firewall enforces that only the Prompt
+  Shield can reach `host.docker.internal:11435` — the gateway physically
+  cannot bypass it.
 - **SearXNG** at `http://searxng:8080` — private meta-search, wired into
   OpenClaw via the native `searxng` plugin and exposed as `web_search`.
 - **Radicale** at `http://radicale:5232/assistant/` — CalDAV server;

@@ -212,11 +212,11 @@ alias dce='docker compose exec'
 # Override YABBY_DIR in ~/.zshrc.local if installed elsewhere.
 export YABBY_DIR="${YABBY_DIR:-$HOME/yabby}"
 
-alias od-start='bash "$YABBY_DIR/scripts/start.sh"'
-alias od-stop='bash "$YABBY_DIR/scripts/stop.sh"'
-alias od-health='bash "$YABBY_DIR/scripts/health-check.sh"'
-alias od-logs='docker compose --project-directory "$YABBY_DIR" logs -f'
-alias od-backup='bash "$YABBY_DIR/scripts/backup.sh"'
+alias yabby-start='bash "$YABBY_DIR/scripts/start.sh"'
+alias yabby-stop='bash "$YABBY_DIR/scripts/stop.sh"'
+alias yabby-health='bash "$YABBY_DIR/scripts/health-check.sh"'
+alias yabby-logs='docker compose --project-directory "$YABBY_DIR" logs -f'
+alias yabby-backup='bash "$YABBY_DIR/scripts/backup.sh"'
 
 
 ############################

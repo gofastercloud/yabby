@@ -3678,13 +3678,13 @@ def step_done(state: dict) -> None:
         lines.append(f"  Dozzle (Tailscale): https://{ts_hostname}:9999")
     lines += [
         f"  Agent chat:        Telegram @{bot_username}",
-        f"  Ollama API:        http://127.0.0.1:11434",
+        f"  mlx-vlm.server:    http://127.0.0.1:11435 (loopback only)",
         f"  SearXNG:           http://127.0.0.1:8888",
         "",
         "[bold]Useful commands:[/bold]",
-        "  od-health    →  scripts/health-check.sh",
-        "  od-logs      →  http://127.0.0.1:9999",
-        "  od-backup    →  scripts/backup.sh",
+        "  yabby-health    →  scripts/health-check.sh",
+        "  yabby-logs      →  docker compose logs -f (or Dozzle at :9999)",
+        "  yabby-backup    →  scripts/backup.sh",
         "",
         "[bold]Next steps:[/bold]",
         f"  • Set up email forwarding to {state['data'].get('assistant_email', 'assistant@' + domain)} if not done",

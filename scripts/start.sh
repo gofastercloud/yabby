@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/start.sh — Idempotent startup for the yabby stack.
-# Starts OrbStack, Ollama, and all Docker sidecar containers.
-# Designed to run headlessly (launchd, SSH, or manual).
+# Starts OrbStack, mlx-vlm.server (via launchd), and all Docker sidecar
+# containers. Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
 # Bash 5+ required. macOS system bash 3.2 has a known parser bug with

@@ -228,7 +228,7 @@ if [[ "$NEW_ARTICLE_COUNT" -eq 0 ]]; then
   fi
 fi
 
-# ── Build Ollama prompt ────────────────────────────────────────────────────────
+# ── Build the librarian prompt for mlx-vlm ────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/wiki-prompt.XXXXXX.txt)"
 TODAY_ISO="$(date +%Y-%m-%d)"
 
