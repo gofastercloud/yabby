@@ -97,7 +97,7 @@ this section.
 
 ## Caveats
 
-- Gemma 4 26B is good but not infallible — flag uncertainty in the output
+- Qwen3.5 9B is good but not infallible — flag uncertainty in the output
   ("according to one source", "as of April 2026") instead of asserting
   things you only saw once.
 - If `web_search` returns <3 hits, say so and ask the user whether to

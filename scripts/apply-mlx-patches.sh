@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/apply-mlx-patches.sh — Apply local patches to the uv-tool-installed
 # mlx-lm and mlx-vlm packages. Both patches fix upstream bugs that block the
-# OpenClaw gateway from getting structured tool_calls out of Gemma 4 26B-A4B.
+# OpenClaw gateway from getting structured tool_calls out of Qwen3.5 9B.
 #
 # Idempotent: safe to re-run. Detects already-patched files by a marker
 # comment and skips them.

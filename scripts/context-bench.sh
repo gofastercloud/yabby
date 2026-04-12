@@ -25,7 +25,7 @@ mkdir -p "$RESULTS_DIR"
 
 # Models to test
 CANDIDATES=(
-  "mlx-community/gemma-4-26b-a4b-it-4bit"
+  "mlx-community/Qwen3.5-9B-4bit"
   "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"
   "mlx-community/Qwen3.5-35B-A3B-4bit"
 )

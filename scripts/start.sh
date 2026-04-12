@@ -221,15 +221,15 @@ export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.yabby/.env}"
 
 ok "Secrets loaded from ${SECRETS_FILE}"
 
-# ── 3. mlx-vlm.server (Gemma 4 26B-A4B) ──────────────────────────────────────
+# ── 3. mlx-vlm.server (Qwen3.5 9B) ───────────────────────────────────────────
 # Migrated from Ollama to mlx_vlm.server in v0.4.0 (2026-04-10). mlx-vlm's
 # server exposes --kv-bits / --kv-quant-scheme flags that the text-only
 # mlx-lm server is missing in v0.31.2. We use TurboQuant 3-bit KV cache
-# compression because without it Gemma 4 26B-A4B's fp16 KV blows past the
+# compression because without it Qwen3.5 9B's fp16 KV blows past the
 # 24 GB wired-memory ceiling at our ~20k token agent prompts.
 # See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
 
-MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
 MLX_PORT="${MLX_PORT:-11435}"
 MLX_KV_BITS="${MLX_KV_BITS:-3}"

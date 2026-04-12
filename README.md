@@ -10,7 +10,7 @@
 
 yabby turns an Apple Silicon Mac into a hardened, fully local AI agent
 stack. LLM inference runs natively on-device
-([mlx-vlm](https://github.com/Blaizzy/mlx-vlm) + a 26B-parameter model
+([mlx-vlm](https://github.com/Blaizzy/mlx-vlm) + a 9B-parameter model
 with TurboQuant 3-bit KV compression — ~76 tokens/sec decode on an
 M4 Pro). Email, calendar, search, DNS, backups, and remote access all
 run on your hardware. No cloud LLM providers. No hardcoded domain, IP,
@@ -39,7 +39,7 @@ and the hardware you already own.
 
 You have an Apple Silicon Mac gathering dust — or one you can buy used
 for about the price of two years of a chat-product subscription — and
-it can run a 26B-parameter model with a 3.8B active MoE path at roughly
+it can run a 9B-parameter MoE model at roughly
 the same speed as the hosted alternatives. The model, the inference
 runtime, the container stack, the DNS layer, the backup tool, and the
 mesh VPN are all already open source. The missing piece is the
@@ -57,7 +57,7 @@ throttle, deprecate, or turn off.
 | Component | What it does |
 |-----------|-------------|
 | **OpenClaw** (local agent) | AI assistant accessible via Telegram; reads email, checks calendar, searches the web, runs scheduled jobs, posts to your blog |
-| **mlx-vlm + Gemma 4 26B-A4B** | Native Apple Silicon inference. TurboQuant 3-bit KV cache keeps a 26B MoE under the 24 GB wired-memory ceiling. No API keys, no cloud, ~76 tok/s decode warm |
+| **mlx-vlm + Qwen3.5 9B** | Native Apple Silicon inference. TurboQuant 3-bit KV cache, 5.6 GB weights = generous KV headroom for 65k+ context. No API keys, no cloud, ~76 tok/s decode warm |
 | **Resend** (email API) | Outbound + inbound mail via HTTPS. No local MTA, no port 25 exposed, no Spamhaus PBL nightmare |
 | **Radicale** (CalDAV) | Local CalDAV server; plain `.ics` files on disk that restic can trivially back up |
 | **Blocky** (DNS firewall) | Threat/ad/crypto denylists, strict per-container egress allowlist |
@@ -80,7 +80,7 @@ re-verified on every `scripts/update.sh`.
 
 ### Hardware
 
-- **Apple Silicon Mac** (M2 Pro or later recommended, **24 GB+ unified memory** for the 26B model — the 16 GB tier runs smaller models fine but can't hold Gemma 4 26B-A4B's KV cache at our prompt sizes)
+- **Apple Silicon Mac** (M2 Pro or later recommended, **24 GB+ unified memory** — the 16 GB tier can't hold the KV cache at our prompt sizes even with the smaller Qwen3.5 9B weights)
 - **macOS 14 (Sonoma) or later**
 - **FileVault enabled** (the installer hard-requires it — all secrets at rest rely on it)
 - **External drive** for backups (optional but strongly recommended)
@@ -162,8 +162,8 @@ curl -fsSL https://getyabby.com/install.sh | bash
 This clones the repo, installs dependencies, deposits an SSH key on the
 Mini, and launches the interactive wizard. The wizard runs locally on
 your MacBook but executes all the heavy lifting remotely over SSH.
-Total wizard time: ~15 minutes plus the model download (~18 GB from
-Hugging Face — pace yourself on a slow connection).
+Total wizard time: ~15 minutes plus the model download (~5.6 GB from
+Hugging Face).
 
 The wizard handles:
 
@@ -188,8 +188,8 @@ the commands to check health or tail logs.
 
 ```text
 Host (macOS, Apple Silicon)
-├── mlx_vlm.server (native) ── LLM inference on 127.0.0.1:11435, Gemma 4
-│                               26B-A4B via TurboQuant 3-bit KV cache.
+├── mlx_vlm.server (native) ── LLM inference on 127.0.0.1:11435, Qwen3.5
+│                               9B via TurboQuant 3-bit KV cache.
 │                               Supervised by launchd.
 ├── Tailscale ───────────────── WireGuard mesh VPN, optional exit node
 ├── restic ──────────────────── Hourly encrypted backups → external drive
@@ -420,16 +420,14 @@ wizard.
 
 ## Models and licensing
 
-The default model — Gemma 4 26B-A4B from Google — is **not** open source
-and **not** maintained by yabby. Loading it implies accepting
-Google's [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and
-[Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
+The default model — Qwen3.5 9B from the Qwen team (Alibaba) — is
+released under Apache-2.0. Loading it does not require a click-through
+licence acceptance.
 
 [**`docs/MODELS.md`**](docs/MODELS.md) documents the licensing,
 hardware requirements, and step-by-step instructions for swapping in a
-different model (we have benchmark notes for the Qwen3 family as
-Apache-2.0 alternatives, with caveats). If you don't want to run
-Gemma, read MODELS.md before running the wizard.
+different model. If you want to run a different model, read MODELS.md
+before running the wizard.
 
 ---
 

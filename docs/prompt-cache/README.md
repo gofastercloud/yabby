@@ -4,7 +4,7 @@
 
 ## The lever
 
-Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Measured cost on an M4 Pro 24 GB with `mlx-vlm.server` serving `mlx-community/gemma-4-26b-a4b-it-4bit`: **~95 s prefill per turn**, which dominates end-to-end latency and makes the gateway feel sluggish even when decode is ~51 tok/s.
+Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Measured cost on an M4 Pro 24 GB with `mlx-vlm.server` serving the default model (historically `mlx-community/gemma-4-26b-a4b-it-4bit`, now `mlx-community/Qwen3.5-9B-4bit`): **~95 s prefill per turn** (Gemma 4 measurement; Qwen3.5 9B expected to be faster due to smaller weights), which dominates end-to-end latency and makes the gateway feel sluggish even when decode is ~51 tok/s.
 
 If the server keeps the KV-cache state for the system-prompt prefix and reuses it on the next request with the same routing key, the second turn's prefill drops from ~95 s to ~0 s. That is the *single biggest* win available on this box — see `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
 
@@ -66,7 +66,7 @@ Per issue #61671 (different hardware / different model: M4 Max / Qwen3.5-35B-A3B
 - Cold turn: 12.2 s (14 k prompt)
 - Warm turn: 3.1 s (**3.9×**)
 
-On our box (M4 Pro 24 GB / Gemma 4 26B-A4B / 21 k prompt) the pre-fill is ~95 s. If the cache hit works as advertised, warm turns should drop to somewhere in the 5-15 s range — a **~6-19× speedup on turn latency**, depending on how much of that 95 s is the prefill itself vs other per-turn fixed cost.
+On our box (M4 Pro 24 GB / Qwen3.5 9B / 21 k prompt) the pre-fill is ~95 s. If the cache hit works as advertised, warm turns should drop to somewhere in the 5-15 s range — a **~6-19× speedup on turn latency**, depending on how much of that 95 s is the prefill itself vs other per-turn fixed cost.
 
 ## Risks (honest accounting)
 

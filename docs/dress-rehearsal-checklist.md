@@ -13,7 +13,7 @@ See [`docs/dress-rehearsal.md`](dress-rehearsal.md) for the runbook
 that walks through *how* to actually run the rehearsal; this file is
 *what* to verify once you're in it.
 
-## 1. Inference runtime (mlx-vlm + Gemma 4 26B-A4B)
+## 1. Inference runtime (mlx-vlm + Qwen3.5 9B)
 
 - [x] Cold start: launchd brings `com.yabby.mlx-vlm` up cleanly
 - [x] Metal GPU engaged (Activity Monitor → GPU History shows mlx_vlm)

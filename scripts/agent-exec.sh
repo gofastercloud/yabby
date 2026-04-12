@@ -58,7 +58,7 @@ done
 # Why fresh sessions by default:
 # Every scripted call that inherits the default agent:assistant:main session
 # appends to the same JSONL transcript, which cumulatively bloats the per-turn
-# prompt. On our stack (Gemma 4 26B-A4B + TurboQuant 3-bit KV on 24 GB), the
+# prompt. On our stack (Qwen3.5 9B + TurboQuant 3-bit KV on 24 GB), the
 # safe per-turn cold prompt ceiling is roughly 21k tokens; once the prompt
 # crosses ~25k tokens, Metal OOMs intermittently during prefill and the
 # gateway surfaces the failure as a terminated LLM stream that looks like

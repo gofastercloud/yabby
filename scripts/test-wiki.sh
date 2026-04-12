@@ -6,7 +6,7 @@
 # Cleans up after itself (uses a temp wiki dir, not ~/.yabby/wiki/).
 #
 # Prerequisites: mlx-vlm.server running on 127.0.0.1:11435 with the
-# Gemma 4 26B-A4B model (or whatever MLX_MODEL_ID points at) loaded.
+# Qwen3.5 9B model (or whatever MLX_MODEL_ID points at) loaded.
 # wiki-compile.sh calls mlx-vlm directly via its OpenAI-compatible
 # /v1/chat/completions endpoint — see scripts/wiki-compile.sh and
 # docs/prompt-shield-architecture.md for the rationale.
@@ -151,7 +151,7 @@ pass "Synthetic feed cache created (7 articles)"
 # writes to our temp dir instead of ~/.yabby/
 section "Running wiki-compile.sh"
 
-info "This will call mlx-vlm with the loaded 26B model — expect 30-120s..."
+info "This will call mlx-vlm with the loaded 9B model — expect 30-120s..."
 
 # Override paths via env vars that wiki-compile.sh reads
 WIKI_DIR="$TEST_WIKI_DIR" \

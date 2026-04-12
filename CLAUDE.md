@@ -8,7 +8,7 @@ Claude needs to know that isn't already documented for humans.
 ## What this is (one line)
 
 A one-command installer that stands up a hardened local AI agent
-stack on Apple Silicon: mlx-vlm + Gemma 4 26B-A4B, Resend mail,
+stack on Apple Silicon: mlx-vlm + Qwen3.5 9B, Resend mail,
 Radicale CalDAV, SearXNG, Blocky DNS, Tailscale, restic.
 **Target hardware: Apple Silicon, 24 GB+ unified memory, macOS 14+.**
 (The 24 GB floor is real — the KV cache for our ~20k-token agent
@@ -82,7 +82,7 @@ suggesting refactors, read these first.
 We migrated off Ollama in v0.4.0. mlx-vlm is specifically chosen
 because it's the only mlx `.server` binary that exposes `--kv-bits`
 and `--kv-quant-scheme` flags. Without TurboQuant compression,
-Gemma 4 26B-A4B's fp16 KV cache OOMs Metal during prefill on our
+the default model's fp16 KV cache OOMs Metal during prefill on our
 ~20k-token agent prompts. The production flags
 (`--kv-bits 3 --kv-quant-scheme turboquant`) are baked into the
 `com.yabby.mlx-vlm` launchd plist ProgramArguments — they
@@ -226,7 +226,7 @@ openclaw ecosystem if we can avoid it". Concretely:
 | `com.yabby.backup` | **launchd** | `restic` to external NVMe. System primitive. |
 | `com.yabby.tailscale` | **launchd** | Mesh VPN. System primitive. |
 | `com.yabby.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
-| `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Gemma 4 summary → Telegram). |
+| `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Qwen3.5 summary → Telegram). |
 | `blog-post` | **openclaw cron** | LLM-invoking (daily blog publish). |
 | `email-prioritize` | **openclaw cron** | LLM-invoking (inbox triage). |
 | `rss-summarize` | **openclaw cron** | LLM-invoking (narrative summary of advisory feeds). |

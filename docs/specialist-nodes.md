@@ -8,7 +8,7 @@ A *specialist node* is a secondary OpenClaw instance running on a
 Raspberry Pi (Pi5 8GB or Pi4 4-8GB). Specialist nodes are the **only**
 place yabby uses Ollama — the primary Mac Mini moved to mlx-vlm in
 v0.4.0 because mlx-vlm exposes the TurboQuant KV-cache flags that the
-Gemma 4 26B-A4B model needs to fit in 24 GB of unified memory. The Pis
+default model needs TurboQuant KV compression to fit in 24 GB of unified memory. The Pis
 don't have enough RAM for that model anyway, so they run smaller
 Llama-family models via Ollama and escalate hard tasks back to the
 primary over the OpenClaw sessions API.
@@ -21,7 +21,7 @@ over Tailscale.
 The primary acts as orchestrator. The specialist is local-first — it only calls home when the task genuinely exceeds local model capability.
 
 ```
-User → Telegram → Primary agent (Mac Mini, Gemma 4 26B)
+User → Telegram → Primary agent (Mac Mini, Qwen3.5 9B)
                        │
                        └── sessions API over Tailscale → Specialist (RPi)
                                                               │

@@ -11,7 +11,7 @@
 # PRESERVES by default:
 #   - Tailscale state (losing it means losing SSH to the machine)
 #   - Homebrew installs and the uv binary itself
-#   - HuggingFace cache for gemma-4-26b-a4b-it-4bit (~15 GB; use --nuke-hf-cache
+#   - HuggingFace cache for Qwen3.5-9B-4bit (~5.6 GB; use --nuke-hf-cache
 #     for a true-fresh run)
 #
 # NUKES by default:
@@ -80,7 +80,7 @@ Options:
   --execute              Actually delete. Requires --i-know-what-im-doing.
   --i-know-what-im-doing Belt-and-braces safety gate for --execute.
   --preserve-secrets     Keep ~/.yabby/{secrets.env,.env,config,seed.json}.
-  --nuke-hf-cache        Also nuke the HuggingFace cache for gemma-4-26b-a4b-it-4bit.
+  --nuke-hf-cache        Also nuke the HuggingFace cache for Qwen3.5-9B-4bit.
                          (~15 GB. Adds ~8 min to next install.)
   -h, --help             Show this help.
 
@@ -532,10 +532,10 @@ fi
 # =============================================================================
 # Category: HuggingFace model cache (opt-in)
 # =============================================================================
-heading "Category: HuggingFace gemma-4 cache"
+heading "Category: HuggingFace Qwen3.5 cache"
 bump_category
 
-HF_MODEL="${HOME}/.cache/huggingface/hub/models--mlx-community--gemma-4-26b-a4b-it-4bit"
+HF_MODEL="${HOME}/.cache/huggingface/hub/models--mlx-community--Qwen3.5-9B-4bit"
 if [[ -d "$HF_MODEL" ]]; then
   hf_size="$(path_bytes "$HF_MODEL")"
   if (( NUKE_HF_CACHE == 1 )); then
@@ -557,7 +557,7 @@ log_line "  - Tailscale state (~/Library/Application Support/Tailscale, /Library
 log_line "  - Homebrew installs and the uv binary"
 log_line "  - restic repo on external NVMe (not mounted, irrelevant)"
 if (( NUKE_HF_CACHE == 0 )); then
-  log_line "  - HuggingFace cache for gemma-4-26b-a4b-it-4bit"
+  log_line "  - HuggingFace cache for Qwen3.5-9B-4bit"
 fi
 if (( PRESERVE_SECRETS == 1 )); then
   log_line "  - ~/.yabby/{secrets.env,.env,config,seed.json}"

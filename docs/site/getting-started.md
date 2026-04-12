@@ -24,7 +24,7 @@ page is the thing to read **before** you run the installer.
 **Hardware**
 
 - Apple Silicon Mac (M2 Pro or later recommended)
-- **24 GB+ unified memory** for the default 26B-parameter model
+- **24 GB+ unified memory** for the default 9B-parameter model (KV cache needs the headroom)
 - macOS 14 (Sonoma) or later
 - FileVault enabled (the installer hard-requires it — all secrets at rest rely on it)
 - An external drive for backups (optional but strongly recommended)
@@ -50,18 +50,11 @@ to pre-register everything.
 
 ## Before you start: read MODELS.md
 
-The default model is **Gemma 4 26B-A4B** from Google. It is **not**
-open source. Loading it means accepting Google's
-[Gemma Terms of Use](https://ai.google.dev/gemma/terms) and
-[Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
+The default model is **Qwen3.5 9B** from the Qwen team (Alibaba),
+released under **Apache-2.0** — a genuine open-source license with no
+click-through acceptance or use restrictions.
 
-**You**, the operator running yabby on your own hardware, are
-the licensee. yabby does not redistribute weights, does not
-mediate the licensing relationship, and does not warrant the model's
-behaviour. If that's not OK with you, there are Apache-2.0 fallbacks
-documented with their caveats.
-
-This is non-negotiable reading before you run the wizard:
+For licensing details, alternative models, and swap instructions, see
 [**docs/MODELS.md**](https://github.com/gofastercloud/yabby/blob/main/docs/MODELS.md).
 
 ---
@@ -92,7 +85,7 @@ curl -fsSL https://getyabby.com/install.sh | bash
 This clones the repo, installs dependencies, deposits an SSH key on
 the Mini, and launches the wizard. The wizard runs locally but drives
 the Mini remotely. Total time: ~15 minutes plus the model download
-(~18 GB from Hugging Face — pace yourself on a slow connection).
+(~5.6 GB from Hugging Face).
 
 Full flow with every prompt and what it means is in the
 [README's Quick Start section](https://github.com/gofastercloud/yabby#quick-start).

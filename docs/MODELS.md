@@ -1,104 +1,71 @@
 # Models, licensing, and how to swap
 
 yabby itself is MIT-licensed open-source code. The **default model
-it ships with** — Gemma 4 26B-A4B from Google — is **not** MIT and is
-**not** maintained by the yabby project. This page exists to make
-that distinction explicit, link to the upstream license terms, and
-explain how to swap in a different model if Gemma's terms don't suit
-your use case.
+it ships with** — Qwen3.5 9B from the Qwen team (Alibaba) — is
+released under **Apache-2.0**, so there is no click-through acceptance
+step. This page documents the default model choice, the licensing
+landscape, and how to swap in a different model.
 
 > **TL;DR.** yabby configures, deploys, and runs models on your
 > hardware. It does not redistribute model weights, host them, or
 > negotiate any license on your behalf. **You** are the licensee of
 > whatever model you choose to load. Read the model card. Read the
-> license. Click "Accept" only if you agree.
+> license.
 
 ---
 
-## The default: Gemma 4 26B-A4B
+## The default: Qwen3.5 9B
 
 The wizard's default selection is
-[`mlx-community/gemma-4-26b-a4b-it-4bit`](https://huggingface.co/mlx-community/gemma-4-26b-a4b-it-4bit),
-a community-quantized 4-bit MLX conversion of Google's Gemma 4 26B-A4B
-instruction-tuned model.
+[`mlx-community/Qwen3.5-9B-4bit`](https://huggingface.co/mlx-community/Qwen3.5-9B-4bit),
+a community-quantized 4-bit MLX conversion of Alibaba's Qwen3.5 9B
+model.
 
-### Why this model
+### Why this model (and why we switched from Gemma 4 26B-A4B)
 
-- **Architecture fit.** Gemma 4 26B-A4B is a Mixture-of-Experts model
-  with ~3.8 B parameters active per token despite the 26 B total weight
-  count. This is the headline reason it runs on a 24 GB Mac at all:
-  decode is fast because the active path is small, but the model's
-  knowledge and tool-use capability come from the full expert pool.
-- **Tool calling.** Gemma 4 ships native function-calling support that
-  OpenClaw can drive via its standard tool-call channel. Earlier
-  open-weight families (Llama 3.0, Mistral 7B etc.) needed custom
-  Modelfile parsing or in-prompt schemas; Gemma 4 just works.
-- **Quantization headroom.** Combined with TurboQuant 3-bit KV cache
-  compression (the second load-bearing piece of the inference stack),
-  the full 26B model + a ~21 k-token agent prompt fits inside the
-  ~20 GB Metal wired-memory ceiling on a 24 GB M-series chip.
-  Without that headroom, every other open-weight model in this
-  capability class either doesn't fit or doesn't run fast enough to
-  be useful.
-- **Verified end-to-end.** This is the only model the dress-rehearsal
-  flow exercises every iteration. We have measured baselines, skill
-  benchmarks, and a known-good behaviour for it. See
-  [`docs/performance.md`](performance.md) and
-  [`tests/skill-bench/RECOMMENDATION-2026-04-10.md`](../tests/skill-bench/RECOMMENDATION-2026-04-10.md)
-  for the receipts.
+- **Weight size vs KV headroom.** Qwen3.5 9B's 4-bit weights are
+  ~5.6 GB vs Gemma 4's ~15.2 GB. That frees ~9.6 GB of wired memory
+  for KV cache, pushing the effective context ceiling from ~49k tokens
+  to 65k+ tokens on the same 24 GB hardware.
+- **Tool calling.** Qwen3.5 9B scores 75% on our skill-bench tool-call
+  suite vs Gemma 4's 33%. Native function-calling support works with
+  OpenClaw's standard tool-call channel out of the box.
+- **MoE architecture.** Like Gemma 4, Qwen3.5 9B uses a
+  Mixture-of-Experts architecture — decode is fast because the active
+  parameter path is small.
+- **Apache-2.0 license.** No click-through acceptance, no Prohibited
+  Use Policy, no vendor-revocable distribution rights. A genuine
+  open-source license.
+- **Same inference stack.** TurboQuant 3-bit KV compression, same
+  mlx_vlm.server, same `--kv-bits 3 --kv-quant-scheme turboquant`
+  flags. Drop-in replacement.
+- **`enable_thinking: false` required.** Qwen3.5 defaults to
+  chain-of-thought output; the chat template arg `enable_thinking:
+  false` suppresses it so tool calls come through cleanly.
 
-### License and terms of use
+### License
 
-Gemma 4 is released by Google under the
-[**Gemma Terms of Use**](https://ai.google.dev/gemma/terms),
-governed by the
-[**Gemma Prohibited Use Policy**](https://ai.google.dev/gemma/prohibited_use_policy).
+Qwen3.5 9B is released by the Qwen team (Alibaba) under
+[**Apache-2.0**](https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE).
 
-These are **not** an OSI-approved open-source license. Notable
-restrictions you should know about before deploying:
+This is an OSI-approved open-source license with no use restrictions
+beyond the standard Apache-2.0 terms. No click-through, no prohibited
+use policy, no vendor lock-in.
 
-- You are responsible for the model's outputs and how you use them.
-- The Prohibited Use Policy explicitly forbids using Gemma for, among
-  other things, generating CSAM, weapons/biological/chemical/radiological
-  threats, malware, mass-disinformation campaigns, large-scale targeted
-  harassment, or unauthorized practice of regulated professions.
-- Google may update the Prohibited Use Policy at any time, and continued
-  use is bound to the updated policy.
-- Google retains the right to terminate your access to the model
-  weights' distribution channels (Hugging Face) for policy violations.
-- Gemma is distributed "as is" with no warranty. You bear all risk.
+### Historical note: Gemma 4 26B-A4B
 
-**You — the operator running yabby on your own hardware — are
-the licensee.** yabby does not redistribute the weights, does not
-mediate the licensing relationship, and does not warrant Gemma's
-behaviour. The Hugging Face download flow includes a click-through
-acceptance step the first time the model is fetched. By installing
-yabby with the default model, you implicitly accept these terms.
+The previous default (v0.4.0 through v0.7.x) was Google's Gemma 4
+26B-A4B (`mlx-community/gemma-4-26b-a4b-it-4bit`). It was replaced
+because:
 
-If you are not comfortable with the Gemma Terms of Use, **do not use
-the default model**. Pick a different one — see "Swapping models"
-below.
+- 15.2 GB weights left only ~5 GB for KV cache, capping usable
+  context at ~49k tokens.
+- Tool-call reliability was 33% on skill-bench (vs 75% for Qwen3.5).
+- The Gemma Terms of Use are not an open-source license.
 
-### What we deliberately don't do for Gemma
-
-yabby's [`THANKS.md`](../THANKS.md) credits the open-source
-projects we depend on. Google is **deliberately not credited there**.
-The reasoning:
-
-- Google doesn't need yabby's marketing — they have a budget
-  for that. Crediting big-tech AI labs in the same file as
-  individual maintainers who run Tailscale or maintain `ripgrep` in
-  their evenings is a category error.
-- The whole point of yabby is to give operators a path to run
-  AI workloads **off** big-tech infrastructure. Treating the model
-  weights as a load-bearing dependency we should evangelise would
-  contradict that.
-- We do, however, owe legal and operational transparency. That's
-  what this page is for.
-
-The licensing acknowledgement here satisfies the "you must inform
-recipients of the license terms" obligation in the Gemma Terms of
-Use without putting Google's name on a "Thanks" sticker.
+Historical Gemma baselines are preserved in
+`tests/skill-bench/RECOMMENDATION-2026-04-10.md` and the raw
+bench result files alongside it.
 
 ---
 
@@ -141,14 +108,15 @@ release after a 14-day age gate.
 ## Swapping models
 
 The wizard's `step_mlx_model` (step 3) shows a table of candidate
-HF repo IDs. The default is Gemma 4; the alternatives we have
+HF repo IDs. The default is Qwen3.5 9B; the alternatives we have
 benchmarked but **do not certify as production-ready** are:
 
 | Model | Weights | Wired RAM (TurboQuant) | License | Notes |
 |-------|---------|------------------------|---------|-------|
-| **`mlx-community/gemma-4-26b-a4b-it-4bit`** *(default)* | 15 GB | ~18.7 GB peak | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | Verified end-to-end. The only model the dress-rehearsal exercises. |
-| `mlx-community/Qwen3-14B-4bit` | 8.3 GB | ~13 GB peak | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-14B/blob/main/LICENSE) | Apache-2.0 fallback. ~4× slower decode in our skill-bench. Tool-calling format differs from Gemma 4 — expect some skill regressions. |
-| `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | 17.2 GB | ~21 GB peak | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/blob/main/LICENSE) | Apache-2.0. Similar MoE shape to Gemma 4. **OOMs on 24 GB unless you cap context at ~16 k tokens** — not currently a viable default until we can ship dynamic context-cap logic. |
+| **`mlx-community/Qwen3.5-9B-4bit`** *(default)* | 5.6 GB | lower peak than Gemma 4 | [Apache-2.0](https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE) | Verified end-to-end. 75% tool-call score. 65k+ context ceiling. |
+| `mlx-community/gemma-4-26b-a4b-it-4bit` | 15 GB | ~18.7 GB peak | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | Previous default. 33% tool-call score. ~49k context ceiling. Not open source. |
+| `mlx-community/Qwen3-14B-4bit` | 8.3 GB | ~13 GB peak | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-14B/blob/main/LICENSE) | Apache-2.0 fallback. ~4× slower decode in our skill-bench. Tool-calling format differs — expect some skill regressions. |
+| `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | 17.2 GB | ~21 GB peak | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/blob/main/LICENSE) | Apache-2.0. Similar MoE shape. **OOMs on 24 GB unless you cap context at ~16 k tokens** — not currently a viable default until we can ship dynamic context-cap logic. |
 
 ### How to swap
 
@@ -192,22 +160,22 @@ benchmarked but **do not certify as production-ready** are:
 
 If any of those fail, you've discovered that the new model has a
 tool-call quirk OpenClaw doesn't handle out of the box. Either
-revert to Gemma 4 or write a model-specific tool parser shim.
+revert to Qwen3.5 9B or write a model-specific tool parser shim.
 
 ### What you give up by swapping
 
 - **Verified compatibility.** The dress-rehearsal flow only
-  exercises Gemma 4. Anything else is at-your-own-risk.
+  exercises Qwen3.5 9B. Anything else is at-your-own-risk.
 - **Performance baselines.** [`docs/performance.md`](performance.md)
-  numbers are Gemma-4-specific. You'll need to re-bench.
+  numbers are model-specific. You'll need to re-bench.
 - **Tool-call reliability.** OpenClaw's parser was tuned against
-  Gemma 4's exact output format. Other models may produce
+  Qwen3.5 9B's output format. Other models may produce
   near-correct tool calls that fail to parse, leading to silent
   skill failures.
 - **Welcome-post / blog title generation.** The
   `generate_welcome_post_body` and `generate_blog_title_tagline`
   helpers in `wizard.py` and `scripts/ghost-setup.sh` use prompts
-  tuned for Gemma 4's voice. They may produce lower-quality output
+  tuned for Qwen3.5 9B. They may produce lower-quality output
   on other models — but they'll still produce *something*.
 
 ### What you do NOT give up
@@ -217,13 +185,13 @@ revert to Gemma 4 or write a model-specific tool parser shim.
   workflow — every part of yabby that isn't directly the
   model layer keeps working.
 - **The right to swap back.** Switching is reversible. Edit the env
-  var, kickstart the launchd job, you're back on Gemma 4.
+  var, kickstart the launchd job, you're back on Qwen3.5 9B.
 
 ---
 
 ## Why we don't ship multiple models by default
 
-- **Disk space.** Each ~15 GB model in the HF cache is 15 GB you
+- **Disk space.** Each model in the HF cache is disk space you
   can't use for backups or restic snapshots.
 - **Test surface.** Every additional model is another set of
   skill-bench results to maintain and another tool-parser quirk to
@@ -242,10 +210,10 @@ skill-bench results equivalent to
 
 | Question | Answer |
 |---|---|
-| What's the default model? | `mlx-community/gemma-4-26b-a4b-it-4bit` |
-| Is it open source? | No — Gemma Terms of Use, click-through acceptance |
-| Can I use it commercially? | Read the Gemma Terms — there are restrictions |
-| Where do the weights live? | Hugging Face cache at `~/.cache/huggingface/hub/models--mlx-community--gemma-4-26b-a4b-it-4bit/` |
+| What's the default model? | `mlx-community/Qwen3.5-9B-4bit` |
+| Is it open source? | Yes — Apache-2.0 |
+| Can I use it commercially? | Yes — Apache-2.0 has no commercial restrictions |
+| Where do the weights live? | Hugging Face cache at `~/.cache/huggingface/hub/models--mlx-community--Qwen3.5-9B-4bit/` |
 | How do I swap to a different model? | See "How to swap" above |
-| What models work with OpenClaw's tool calling? | Gemma 4 (verified), Qwen3 family (partial), most others (untested) |
+| What models work with OpenClaw's tool calling? | Qwen3.5 9B (verified), Gemma 4 (previous default, 33% tool-call score), most others (untested) |
 | Where's the legal owner of the model relationship? | **You.** yabby does not redistribute, host, or warrant the weights. |

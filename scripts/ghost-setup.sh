@@ -615,11 +615,11 @@ NODE
 # as "skip the welcome-post replacement, leave the Ghost default in place").
 #
 # Reads BLOG_TITLE, AGENT_NAME, MLX_MODEL_ID from env. The model id can
-# be overridden by setting MLX_MODEL_ID; defaults to the gemma-4 26b-a4b
+# be overridden by setting MLX_MODEL_ID; defaults to the Qwen3.5-9B
 # checkpoint that ships with the project.
 generate_welcome_post_body() {
   local mlx_url="http://127.0.0.1:${MLX_PORT:-11435}/v1/chat/completions"
-  local model="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+  local model="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
   # Probe with a generous timeout — mlx-vlm's /v1/models endpoint serializes
   # behind any in-flight chat-completion request, so a 5-second probe was
   # racing back-to-back generation calls during dress-rehearsal Pass 3 and

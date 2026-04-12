@@ -77,7 +77,7 @@ if [[ -f "$SECRETS_FILE" ]]; then
   fi
 fi
 
-MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
 MLX_PORT="${MLX_PORT:-11435}"
 MLX_BASE="http://${MLX_HOST}:${MLX_PORT}"

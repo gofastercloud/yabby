@@ -10,7 +10,7 @@ or a future agent task driving a fresh-install verification.
 **Prereqs:**
 - Stack up (`scripts/start.sh` completed successfully, `docker compose ps`
   shows 9 healthy containers, `curl http://127.0.0.1:11435/v1/models` returns
-  `mlx-community/gemma-4-26b-a4b-it-4bit`, `curl http://127.0.0.1:18789/healthz`
+  `mlx-community/Qwen3.5-9B-4bit`, `curl http://127.0.0.1:18789/healthz`
   returns 200)
 - Secrets loaded: `set -a; source ~/.yabby/secrets.env; source ~/.yabby/.env; set +a`
 - OWNER_EMAIL, TELEGRAM_BOT_TOKEN, TELEGRAM_USER_ID, RESEND_API_KEY,
@@ -57,7 +57,7 @@ nothing else will work.
 curl -sf http://127.0.0.1:11435/v1/models | uv run python -m json.tool
 ```
 
-**Pass:** JSON with `data[0].id == "mlx-community/gemma-4-26b-a4b-it-4bit"`.
+**Pass:** JSON with `data[0].id == "mlx-community/Qwen3.5-9B-4bit"`.
 **Fail triage:** `ps aux | grep mlx_vlm`, `tail -50 ~/Library/Logs/yabby/mlx-vlm.err.log`,
 `launchctl list | grep mlx-vlm` (should show PID + exit code 0).
 
