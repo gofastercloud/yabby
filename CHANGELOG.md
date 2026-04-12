@@ -1,11 +1,11 @@
 # Changelog
 
-All notable changes to OpenDeclawed are documented in this file.
+All notable changes to yabby are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-OpenDeclawed is in early beta — pre-1.0. We follow the SemVer 0.y.z convention
+yabby is in beta — pre-1.0. We follow the SemVer 0.y.z convention
 where `0.MINOR.PATCH` bumps indicate:
 
 - **MINOR** bump (0.1.0 → 0.2.0): new features, architectural changes, or
@@ -17,6 +17,154 @@ where `0.MINOR.PATCH` bumps indicate:
 ## [Unreleased]
 
 _No changes yet._
+
+## [0.7.2] — 2026-04-12 — getyabby.com cutover + post-rename fix-forward
+
+**Domain cutover, repo hygiene, wizard fixes, and headless-install
+improvements.** The first feature-pack release after the v0.7.0
+rename, driven by a fully autonomous dress rehearsal that surfaced
+30+ bugs across agent prompts, wizard helpers, Docker Compose
+configuration, dotfile aliases, and documentation. Three consecutive
+clean rehearsals (22/22 wizard steps, 9/9 containers healthy, all
+integration tests green, zero manual intervention) confirmed before
+cutting this release.
+
+### Live infrastructure
+
+- **`getyabby.com` cutover complete.** Resend domain registered
+  (`ap-northeast-1`, verified, sending+receiving). Cloudflare DNS:
+  14 records (GitHub Pages A/AAAA, www CNAME, MX/SPF/DKIM/DMARC
+  for Resend, blog CNAME → `yabby-blog` Cloudflare tunnel).
+  GitHub Pages with HTTPS enforced.
+- **`bordersquirrel.io` retired.** All DNS records deleted, Resend
+  domain removed. No 301 redirect — salted the earth.
+- **Installer scripts served from `https://getyabby.com/`.**
+  `bootstrap.sh`, `install.sh`, and `Brewfile` are staged into the
+  Jekyll build by the Pages workflow and served at
+  `getyabby.com/{bootstrap.sh,install.sh,Brewfile}`. All `REPO_URL`
+  constants and curl examples updated.
+- **Cloudflare tunnels:** stale `opendeclawed` tunnel deleted;
+  `opendeclawed-blog` renamed to `yabby-blog` (UUID unchanged).
+
+### Repository hygiene
+
+- **Git history scrub:** `dave@one40db.com` removed via
+  `git filter-repo --replace-text`; 163 commits rewritten; all tags
+  `v0.5.0`–`v0.7.1` re-targeted; 25 CHANGELOG short-SHA refs
+  translated via the commit-map.
+- **All `bordersquirrel.io` references killed** from the working
+  tree (`example.com` placeholder in historical CHANGELOG entries).
+  Deleted `docs/yabby-rename-plan.md` and
+  `scripts/migrate-from-opendeclawed.sh` (completed one-shot artifacts).
+- **All `Declawed` persona defaults renamed to `Yabby`** across
+  wizard.py (6 locations), tests, `configs/seed.example.json`,
+  `scripts/start.sh`, and `docker-compose.yml`.
+- **`docs/v0.6.0-test-plan.md` renamed** to
+  `docs/dress-rehearsal-checklist.md` (it's a living checklist,
+  not version-specific).
+
+### Wizard fixes
+
+- **`secrets.env` format: bash single-quoting → double-quoting.**
+  The old `_shell_escape` used POSIX `'val'\''ue'` which Docker
+  Compose's `env_file` parser rejects. Switched to double-quoting
+  with `\\` `\"` `\$` `` \` `` escaping. The LLM-generated blog
+  title "Yabby's Ghost in the Machine" (with apostrophe) was the
+  trigger. `_read_secrets_file` now handles both legacy single-quote
+  and new double-quote formats.
+- **`verify_cloudflare_token` used the wrong endpoint.**
+  `/user/tokens/verify` requires `User:Read` scope which yabby's
+  deep-link doesn't request. Switched to `GET /zones?per_page=1`
+  (any `Zone:Read` token can serve it).
+- **`step_cloudflare_dns` published stale self-hosted-mail records.**
+  Removed; `step_resend` is the source of truth for mail DNS.
+- **`step_resend` never published DNS records** (used
+  `dnsProvider.records` which doesn't exist in current API responses).
+  Fixed by calling `GET /domains/{id}` for the records array.
+- **`step_resend` never created the Resend domain** — just printed
+  "add it in the dashboard". Fixed by `POST /domains`.
+- **`apply-mlx-patches.sh`** didn't recognise the legacy
+  `LOCAL PATCH (OpenDeclawed, ...)` marker after the rename.
+- **Dead Ollama-era code purged:** `MODEL_TABLE`, `detect_model()`,
+  `scripts/detect-model.sh` (dead), `scripts/test-ollama.sh`
+  (replaced by migrated `test-wiki.sh`).
+- **Welcome panel** updated from "Ollama + Qwen 3.5" to the actual
+  current architecture (mlx-vlm + Gemma 4 26B-A4B + 8-container stack).
+
+### Agent prompts
+
+- **`openclaw/workspace/SOUL.md`** was telling the agent it ran on
+  Ollama in every system prompt. Updated to mlx-vlm.server with
+  Prompt Shield. Default `OPENCLAW_AGENT_NAME` → `Yabby`.
+- **`openclaw/workspace/TOOLS.md`** and **`HEARTBEAT.md`** updated
+  to match the current architecture (mlx-vlm port, Prompt Shield
+  transparent intercept, egress firewall enforcement).
+
+### Headless install improvements
+
+- **`YABBY_*` env var manifest.** Every interactive prompt in
+  `bootstrap.sh` and `install.sh` now has an optional env var
+  fallthrough. `YABBY_NONINTERACTIVE=1` makes missing values a
+  hard error. New doc: `docs/install-env-vars.md`.
+- **OrbStack headless boot.** `bootstrap.sh` uses `orb start`
+  instead of `open -a OrbStack`. The admin-prompt click is optional
+  (yabby uses the canonical socket at `~/.orbstack/run/docker.sock`).
+
+### Docker Compose fixes
+
+- **Blocky `start_period`** increased from 30s to 60s with retries
+  from 5 to 10 — prevents cascading startup timeout when blocky is
+  downloading blocklists on cold start.
+- **Container count** in header: 6 → 8.
+- **Header** updated from "Requires Ollama" to "Requires
+  mlx-vlm.server".
+
+### Bootstrap + install hardening
+
+- `install.sh` mlx-patches step: `PROJECT_DIR` auto-detection via
+  `BASH_SOURCE` (was silently skipping patches in `curl | bash`
+  mode).
+- `bootstrap.sh` OrbStack-not-found: `die` instead of warn.
+- `bootstrap.sh` FileVault encryption: explicit background-encryption
+  warning + acknowledgement pause.
+
+### Docs
+
+- **README.md**: "one command" → honest two-phase framing; version
+  bumped; Prompt Shield row updated.
+- **SECURITY.md**: 3 stale Ollama threat-model references → mlx-vlm.
+  Hardening checklist probes port 11435.
+- **`docs/site/index.md`**: same "one command" fix.
+- **`docs/specialist-nodes.md`**: explicit lede that specialist nodes
+  are the only place yabby still uses Ollama.
+- **`docs/prompt-shield-architecture.md`**: overhead target reconciled
+  (170–330ms band); broken internal Claude memory link removed.
+
+### Ops scripts
+
+- `scripts/test-wiki.sh` migrated from Ollama to mlx-vlm.
+- `scripts/test-stack.sh` Ollama probe → mlx-vlm.
+- `scripts/scan-images.sh` `--quiet` dropped (was swallowing errors).
+- `scripts/health-check.sh` Keychain text → secrets.env.
+- `scripts/backup.sh` + `scripts/restore.sh` stale `~/.openclaw`
+  host paths → `~/.yabby`.
+- `scripts/start.sh` + `scripts/reset.sh` Ollama refs removed.
+- `dotfiles/.zshrc` `od-*` aliases → `yabby-*`.
+- `scripts/test-ollama.sh` deleted.
+- `scripts/detect-model.sh` deleted.
+
+### Validated
+
+Three consecutive clean dress rehearsals (reset → wizard → full
+test suite, zero manual intervention):
+- 22/22 wizard steps
+- 9/9 containers healthy
+- Health check: exit 0 (18/18)
+- Prompt Shield integration: 9/9 pass (avg 320ms warm)
+- Agent canary: STACK_OK through full pipeline
+- 8/8 cron jobs registered
+- 104 unit tests + 28 prompt-shield tests pass
+- Shellcheck + TruffleHog + pre-commit clean
 
 ## [0.7.1] — 2026-04-12 — post-rename test-script auto-detect
 
