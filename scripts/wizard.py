@@ -2,7 +2,7 @@
 """yabby setup wizard.
 
 Interactive Rich TUI that guides the user through the full yabby
-setup: system checks, Ollama + model, domain/email, DNS, SMTP, Telegram,
+setup: system checks, mlx-vlm + model, domain/email, DNS, SMTP, Telegram,
 calendars, config generation, Tailscale, image digest pinning, macOS
 defaults, dotfiles, stack start, and backup.
 
@@ -1153,37 +1153,10 @@ def is_apple_silicon() -> bool:
     return platform.machine() == "arm64"
 
 
-# ---------------------------------------------------------------------------
-# Ollama helpers
-# ---------------------------------------------------------------------------
-
-MODEL_TABLE = [
-    (0,  16,  "gemma4:e4b",    "4.5B dense",      "~3.5 GB"),
-    (17, 24,  "gemma4:26b",    "25.8B MoE",        "~18 GB"),
-    (25, 32,  "gemma4:31b",    "30.7B dense",      "~20 GB"),
-    (33, 48,  "gemma4:31b",    "30.7B dense Q8",   "~24 GB"),
-    (49, 64,  "qwen3.5:72b",   "72B",              "~40 GB"),
-    (65, 96,  "qwen3.5:72b",   "72B",              "~40 GB"),
-    (97, 128, "qwen3.5:122b",  "122B",             "~70 GB"),
-    (129, 9999, "qwen3.5:235b", "235B",            "~130 GB"),
-]
-
-
-def detect_model(ram_gib: int) -> str:
-    script = PROJECT_DIR / "scripts" / "detect-model.sh"
-    if script.exists():
-        result = subprocess.run(
-            ["bash", str(script)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()
-    # Fallback: inline logic
-    for lo, hi, tag, _, _ in MODEL_TABLE:
-        if lo <= ram_gib <= hi:
-            return tag
-    return "gemma4:26b"
+# Legacy MODEL_TABLE / detect_model() helpers (Ollama-era, pre-v0.4.0)
+# were removed in v0.7.2. They were dead code — defined but never called
+# from the wizard step graph. Current model selection is in
+# step_mlx_model() (line ~1580) and DEFAULT_MLX_MODEL_ID (line ~349).
 
 
 def mlx_server_running(port: int = 11435) -> bool:
@@ -1485,14 +1458,16 @@ def step_welcome(state: dict) -> None:
                 "This wizard will configure your local AI agent from scratch.",
                 "",
                 "[bold]What gets installed:[/bold]",
-                "  • Ollama + your chosen LLM model (from Gemma 4 to Qwen 3.5 based on your RAM)",
-                "  • 6-container Docker sidecar stack (agent, mail, DNS, search, firewall, logs)",
+                "  • mlx-vlm.server + Gemma 4 26B-A4B (TurboQuant 3-bit KV cache)",
+                "  • 8-container Docker stack (gateway, prompt-shield, blocky, ",
+                "    cloudflared, dozzle, egress-firewall, radicale, searxng;",
+                "    plus ghost on the optional blog tunnel)",
                 "  • Tailscale mesh VPN (optional exit node)",
-                "  • Restic encrypted backups to external drive",
-                "  • macOS server defaults, dotfiles, launchd agents",
+                "  • restic encrypted backups to external drive",
+                "  • macOS server defaults, launchd agents",
                 "",
                 "[bold]Estimated time:[/bold] ~15 minutes + model download",
-                "(Model download: ~4 GB for gemma4:e4b up to ~130 GB for qwen3.5:235b)",
+                "(Model download: ~14.6 GB for mlx-community/gemma-4-26b-a4b-it-4bit)",
                 "",
                 "[dim]State is saved after each step — you can resume after interruption.[/dim]",
             ]),
