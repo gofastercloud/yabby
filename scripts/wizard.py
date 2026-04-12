@@ -818,10 +818,27 @@ def tmux_run_job(window: str, cmd: str) -> int:
 # ---------------------------------------------------------------------------
 
 def verify_cloudflare_token(token: str) -> bool:
+    """Probe a Cloudflare API token by trying the cheapest call any
+    DNS-scoped token can serve: GET /zones?per_page=1.
+
+    The previous implementation used GET /user/tokens/verify, which
+    requires the token to have `User > User Details > Read` scope. yabby's
+    deep-link create-token flow only requests `Zone > Zone > Read` and
+    `Zone > DNS > Edit` (the minimum needed for the wizard's actual job),
+    so /user/tokens/verify returns 'Invalid API Token' on every freshly-
+    minted token even though the token works perfectly for the wizard's
+    real DNS work. Discovered during the v0.7.2 dress rehearsal.
+
+    GET /zones?per_page=1 succeeds for any token with Zone:Read scope
+    (which we already require) and returns a list (possibly empty) of
+    zones the token can see. We treat HTTP 200 + success=true as a
+    valid token, regardless of whether the result list is empty.
+    """
     try:
         resp = httpx.get(
-            "https://api.cloudflare.com/client/v4/user/tokens/verify",
+            "https://api.cloudflare.com/client/v4/zones",
             headers={"Authorization": f"Bearer {token}"},
+            params={"per_page": 1},
             timeout=10,
         )
         data = resp.json()
