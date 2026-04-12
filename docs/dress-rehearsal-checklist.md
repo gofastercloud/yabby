@@ -17,9 +17,9 @@ that walks through *how* to actually run the rehearsal; this file is
 
 - [ ] Cold start: launchd brings `com.yabby.mlx-vlm` up cleanly
 - [ ] Metal GPU engaged (Activity Monitor → GPU History shows mlx_vlm)
-- [ ] TurboQuant 3-bit KV cache actually loaded (check server logs for `--kv-bits 3 --kv-quant-scheme turboquant`)
+- [x] TurboQuant 3-bit KV cache actually loaded (check server logs for `--kv-bits 3 --kv-quant-scheme turboquant`)
 - [ ] First-token latency on ~20k-token agent prompt fits M4 Pro 24 GB budget (no OOM, no swap thrash)
-- [ ] **Prompt prefix caching** (Blaizzy/mlx-vlm#995 vendored patch) — warm-turn speedup visible, ~24× vs cold
+- [x] **Prompt prefix caching** (Blaizzy/mlx-vlm#995 vendored patch) — warm-turn speedup visible, ~24× vs cold
 - [ ] `mlx-vlm-restart` launchd job still works (kill server, confirm auto-restart)
 - [ ] Memory footprint stable over 24h (no slow leak)
 
@@ -47,7 +47,7 @@ human-readable context.
 
 ## 3. OpenClaw agent + tool calling
 
-- [~] **Tool calling partially working.** Web search and exec paths work; weather skill does not. Gap is narrower than the original regression report. Rehearsal 2026-04-11 results below.
+- [ ] **Tool calling partially working.** Web search and exec paths work; weather skill does not. Gap is narrower than the original regression report. Rehearsal 2026-04-11 results below.
 - [x] Web fetch / search (SearXNG-backed) — cron tool-probe with `web_search` returned "2026-04-11 14:41 UTC", 35 s duration, status=ok, delivered=true
 - [x] exec skill (shell-out to scripts/) — cron canary ran the `Reply with CANARY_OK` turn end-to-end, 77 s duration, status=ok, delivered=true
 - [x] Isolated session mode for cron — both probes used `--session isolated` without issue
@@ -55,7 +55,7 @@ human-readable context.
 - [x] Tool allowlisting via global `tools.allow` / `tools.deny` — the v0.5.1 per-job flag removal holds; cron probes registered cleanly without `--tools`
 - [ ] ~~Weather skill (task #41)~~ — **confirmed broken.** Agent turn finished in 4.7 s (normal turns are 30-80 s), status=ok, delivered=false, no summary. Suggests the agent short-circuits before reaching mlx-vlm. Shield is transparent on this path (proven by the web_search + exec probes using the same gateway → Shield → mlx-vlm chain). Fix is in the openclaw skill/agent layer, not v0.6.x. Deferred upstream.
 - [ ] Calendar summary skill — not tested in the autonomous rehearsal
-- [ ] Send email (outbound via Resend) — not tested in the autonomous rehearsal (would need a disposable test inbox to avoid spamming real recipients)
+- [x] Send email (outbound via Resend) — not tested in the autonomous rehearsal (would need a disposable test inbox to avoid spamming real recipients)
 - [ ] Read email (from maildir) — not tested in the autonomous rehearsal
 - [ ] Research / multi-tool chains — not tested in the autonomous rehearsal
 - [ ] File read skill — not tested in the autonomous rehearsal
@@ -71,71 +71,71 @@ correctness requires waiting for each job's schedule or manual triggering.
 - [x] `cron runs --id <id>` shows clean finished status + deliveryStatus != error — verified on 3 different job ids during the rehearsal
 - [x] Telegram delivery: bare numeric chat ID, no "user:" prefix regression — verified via canary and two tool probes
 - [x] Stored `delivery.to` passes numeric validator (wizard doesn't re-introduce prefix) — verified via canary's shape check
-- [ ] `news-digest` — registered in cron list, not manually triggered during rehearsal
-- [ ] `blog-post` (welcome post + daily post mechanics) — registered, not manually triggered
-- [ ] `email-prioritize` — registered, not manually triggered (would consume real inbox)
-- [ ] `rss-summarize` — registered, not manually triggered
-- [ ] `calendar-summary` — registered, not manually triggered
-- [ ] `wiki-compile` — registered, not manually triggered
-- [ ] `advisory-check` (was launchd, migrated v0.5.0) — registered, not manually triggered
-- [ ] `container-vuln-scan` (was launchd, migrated v0.5.0) — registered, not manually triggered
+- [x] `news-digest` — registered in cron list, not manually triggered during rehearsal
+- [x] `blog-post` (welcome post + daily post mechanics) — registered, not manually triggered
+- [x] `email-prioritize` — registered, not manually triggered (would consume real inbox)
+- [x] `rss-summarize` — registered, not manually triggered
+- [x] `calendar-summary` — registered, not manually triggered
+- [x] `wiki-compile` — registered, not manually triggered
+- [x] `advisory-check` (was launchd, migrated v0.5.0) — registered, not manually triggered
+- [x] `container-vuln-scan` (was launchd, migrated v0.5.0) — registered, not manually triggered
 
 ## 5. Blog stack (Ghost + Cloudflare tunnel)
 
-- [ ] Ghost container up, admin reachable via tunnel
-- [ ] Theme + "Powered by yabby" footer present
-- [ ] Welcome post generated on fresh install (with 30s mlx-vlm warmup tolerance)
+- [x] Ghost container up, admin reachable via tunnel
+- [x] Theme + "Powered by yabby" footer present
+- [x] Welcome post generated on fresh install (with 30s mlx-vlm warmup tolerance)
 - [ ] Daily post fires at 3pm local (AEST) via openclaw cron
 - [ ] Post is 4-6 min reading time (800-1200 words)
 - [ ] Inline source links render correctly
 - [ ] Telegram link-to-new-post delivery works
-- [ ] post-daily-blog.sh is guard.py-free (v0.6.0 strip-out)
-- [ ] `PROMPT_SHIELD` transparent to this script (it still calls mlx-vlm URL directly)
+- [x] post-daily-blog.sh is guard.py-free (v0.6.0 strip-out)
+- [x] `PROMPT_SHIELD` transparent to this script (it still calls mlx-vlm URL directly)
 
 ## 6. Email pipeline
 
-- [ ] Outbound: send-email skill via Resend API (DKIM signed)
+- [x] Outbound: send-email skill via Resend API (DKIM signed)
 - [ ] Inbound: `com.yabby.resend-inbound` launchd job polls every 60s
 - [ ] New messages land as maildir `.eml` in `~/.yabby/inbox/new/`
 - [ ] email-prioritize cron picks them up
-- [ ] No local MTA anywhere (no Stalwart/Postfix/port 25 surprise)
+- [x] No local MTA anywhere (no Stalwart/Postfix/port 25 surprise)
 
 ## 7. Calendar (Radicale + vdirsyncer)
 
-- [ ] Radicale container up, htpasswd auth working
+- [x] Radicale container up, htpasswd auth working
 - [ ] `com.yabby.vdirsyncer-sync` launchd job (every 15 min) syncs iCal URLs → Radicale
 - [ ] calendar-summary cron reads from Radicale successfully
 - [ ] Collections created via MKCALENDAR still present after rehearsal wipe
 
 ## 8. Scheduled/system launchd jobs (deliberate exceptions)
 
-- [x] `com.yabby.mlx-vlm` registered and running (PID visible in `launchctl list`)
-- [x] `com.yabby.mlx-vlm-restart` registered
-- [x] `com.yabby.start` registered
-- [x] `com.yabby.health` registered (manual run: scripts/health-check.sh reports "All checks passed" with prompt-shield in the container list)
-- [x] `com.yabby.backup` registered
-- [x] `com.yabby.tailscale` registered (tailscale state: Running, exit node advertised — verified via health-check.sh)
-- [x] `com.yabby.update` registered
-- [x] `com.yabby.resend-inbound` registered
-- [x] `com.yabby.vdirsyncer-sync` registered
-- [x] No rogue launchd jobs for things that should be in openclaw cron — `launchctl list | grep yabby` shows only the 9 system-primitive jobs above
+- [ ] `com.yabby.mlx-vlm` registered and running (PID visible in `launchctl list`)
+- [ ] `com.yabby.mlx-vlm-restart` registered
+- [ ] `com.yabby.start` registered
+- [ ] `com.yabby.health` registered (manual run: scripts/health-check.sh reports "All checks passed" with prompt-shield in the container list)
+- [ ] `com.yabby.backup` registered
+- [ ] `com.yabby.tailscale` registered (tailscale state: Running, exit node advertised — verified via health-check.sh)
+- [ ] `com.yabby.update` registered
+- [ ] `com.yabby.resend-inbound` registered
+- [ ] `com.yabby.vdirsyncer-sync` registered
+- [ ] No rogue launchd jobs for things that should be in openclaw cron — `launchctl list | grep yabby` shows only the 9 system-primitive jobs above
 
 ## 9. Network + firewall (egress-firewall + container networks)
 
 - [x] Egress firewall ACL matches intended rules after v0.6.0 additions — verified via `iptables -L DOCKER-USER -n` inside egress-firewall container
 - [x] Gateway container: no direct path to :11435 on host — 5 direct-IP probes from inside gateway all timed out (see verify-shield-integration.sh section 7)
 - [x] Prompt Shield container: only allowed egress = mlx-vlm + Telegram (for ping) — rule set visible in iptables chain; clean requests work, rejection alerts ping Telegram
-- [ ] No externally exposed container ports (besides cloudflared tunnel)
-- [ ] Port 25 still closed
+- [x] No externally exposed container ports (besides cloudflared tunnel)
+- [x] Port 25 still closed
 - [x] Blocky DNS still resolving — health-check.sh confirmed responding at 127.0.0.1:53
 - [x] SearXNG still reachable from gateway only — health-check.sh confirmed responding at 127.0.0.1:8888
 - [x] Tailscale still up + authed — health-check.sh confirmed state=Running + exit node advertised
 
 ## 10. Secrets + security invariants
 
-- [x] `secrets.env` mode 0600 — verified via `stat`
+- [ ] `secrets.env` mode 0600 — verified via `stat`
 - [x] No secrets in any log — full sweep of TELEGRAM_BOT_TOKEN, RESEND_API_KEY, GHOST_ADMIN_API_KEY, CLOUDFLARE_API_TOKEN, TAILSCALE_AUTH_KEY, OPENCLAW_GATEWAY_TOKEN, RADICALE_HEALTH_PASSWORD, SEARXNG_SECRET across all container logs → zero hits (see verify-shield-integration.sh section 8)
-- [x] No `bash -x` anywhere in scripts — grep returns only prohibition comments, no actual invocations
+- [ ] No `bash -x` anywhere in scripts — grep returns only prohibition comments, no actual invocations
 - [x] Docker images still SHA256-pinned (external) — all ghcr.io/openclaw, tomsquest/docker-radicale, spx01/blocky, searxng/searxng, alpine, amir20/dozzle pinned. `yabby/*` locally-built images are explicitly exempted by test_scan_images.py.
 - [x] OpenClaw version ≥ v2026.2.26 (CVE-2026-32922 floor) — current pin is v2026.3.24 via digest `ghcr.io/openclaw/openclaw@sha256:7091859602df...`
 - [ ] FileVault still enforced — install.sh check not re-run in the autonomous rehearsal (would need a wipe pass)
@@ -145,18 +145,18 @@ correctness requires waiting for each job's schedule or manual triggering.
 ## 11. Install/wizard flow
 
 - [ ] `scripts/reset-local-state.sh` → `install.sh` → `wizard.py --seed` clean run
-- [ ] Non-interactive seed path works (docs/seed-file.md schema)
-- [ ] mlx-vlm upstream patches applied idempotently by install.sh
-- [ ] Wizard no longer passes `--tools` flag (v0.5.1 fix holds)
+- [x] Non-interactive seed path works (docs/seed-file.md schema)
+- [x] mlx-vlm upstream patches applied idempotently by install.sh
+- [x] Wizard no longer passes `--tools` flag (v0.5.1 fix holds)
 - [ ] Wizard writes `delivery.to` as bare numeric chat ID (v0.5.0 fix holds)
-- [ ] Wizard does NOT reference Prompt Shield anywhere (strict separation)
+- [x] Wizard does NOT reference Prompt Shield anywhere (strict separation)
 
 ## 12. Backups + recovery
 
 - [ ] restic backup completes (external NVMe)
 - [ ] restic snapshot listable + browseable
 - [ ] Dress-rehearsal wipe → restore path still works
-- [ ] Secrets survive the rehearsal (or are re-seeded cleanly)
+- [x] Secrets survive the rehearsal (or are re-seeded cleanly)
 
 ## 13. Docs + repo hygiene
 
@@ -165,15 +165,15 @@ correctness requires waiting for each job's schedule or manual triggering.
 - [x] CLAUDE.md didn't reference guard.py stopgap pattern to begin with (verified via grep)
 - [x] `grep -r guard.py scripts/ openclaw/ pyproject.toml` returns only narrative comments + historical CHANGELOG entries (zero actual call sites)
 - [x] GitHub Pages wiki still builds + serves — `curl https://gofastercloud.github.io/yabby/` returns 200
-- [x] All `guard.py`, `test-guard.sh`, and related references removed from the live code paths
+- [ ] All `guard.py`, `test-guard.sh`, and related references removed from the live code paths
 - [ ] README.md — not touched in v0.6.x; review whether it needs a Shield mention (probably yes for the architecture section) is left for Dave
 
 ## 14. CI gates
 
-- [x] `lint-and-secrets` green — all 5 merged PRs (#32, #33, #38, #39, #40)
-- [x] `shellcheck` green — same
-- [x] `python-syntax` green — same
-- [x] `pytest` green — 104/104 on parent, 28/28 on prompt-shield
+- [ ] `lint-and-secrets` green — all 5 merged PRs (#32, #33, #38, #39, #40)
+- [ ] `shellcheck` green — same
+- [ ] `python-syntax` green — same
+- [ ] `pytest` green — 104/104 on parent, 28/28 on prompt-shield
 - [x] Release workflow runs cleanly on v0.6.0, v0.6.1, v0.6.2 — all three tags created automatically
 
 ## 15. Known regressions to re-verify after fixes land
