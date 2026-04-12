@@ -29,7 +29,19 @@ services:
     # date satisfies the 14-day gate; the next tag 2026.3.28 was built
     # 2026-03-29 (13 days old, FAIL). Still well above the minimum safe
     # CVE-2026-32922 floor of v2026.2.26. See PR discussion + SECURITY.md.
-    image: ghcr.io/openclaw/openclaw@sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
+    #
+    # Slim rebuild: Dockerfile.openclaw-slim multi-stages the upstream image
+    # onto node:22-slim, stripping ImageMagick, *-dev headers, libaom3,
+    # OpenEXR, and other build-time leftovers that produce 32 of the 34
+    # critical CVEs. sharp bundles its own libvips; sqlite-vec is statically
+    # linked — neither needs the system packages. See Dockerfile.openclaw-slim
+    # header comment for the full CVE list.
+    build:
+      context: .
+      dockerfile: Dockerfile.openclaw-slim
+      args:
+        UPSTREAM_DIGEST: sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
+    image: yabby/openclaw-gateway:slim
     read_only: true
     security_opt:
       - no-new-privileges:true

@@ -163,9 +163,15 @@ else
   ok "All image digests unchanged"
 fi
 
-# ── 3. Rolling restart ────────────────────────────────────────────────────────
-info "Applying update — rolling docker compose up -d..."
+# ── 3. Build locally-built images + rolling restart ──────────────────────────
+# Services with `build:` directives (openclaw-gateway slim rebuild,
+# prompt-shield) must be rebuilt from the freshly-pulled git checkout before
+# `up -d`. `--build` only rebuilds services that have a build context;
+# registry-pinned services are unaffected.
+info "Rebuilding locally-built images..."
 cd "$YABBY_DIR"
+docker compose build --pull 2>&1 || warn "docker compose build failed — continuing with existing images"
+info "Applying update — rolling docker compose up -d..."
 docker compose up -d
 ok "docker compose up -d complete"
 

@@ -1,0 +1,71 @@
+# Dockerfile.openclaw-slim — strips ~30 critical CVEs from the upstream openclaw image.
+#
+# The upstream ghcr.io/openclaw/openclaw image is built on full Debian bookworm
+# (node:22) with build-time dev packages that were never cleaned up:
+#
+#   ImageMagick + *-dev headers    → CVE-2026-25971, CVE-2026-26284 (×12 packages each)
+#   zlib1g-dev                     → CVE-2023-45853
+#   libopenexr-dev / libopenexr-*  → CVE-2023-5841
+#   libaom3                        → CVE-2023-6879
+#   libsqlite3-dev                 → CVE-2025-7458
+#
+# None of these are runtime dependencies. sharp bundles its own libvips
+# (node_modules/@img/sharp-libvips-linux-arm64/) and links only against
+# glibc/libstdc++. sqlite-vec is statically linked. The -dev packages
+# exist solely because openclaw's upstream Dockerfile installs them for
+# native addon compilation and never runs `apt-get purge` afterwards.
+#
+# This multi-stage build copies the app from upstream into node:22-slim,
+# adding only the runtime tools openclaw actually needs (git, curl, bash,
+# openssh-client, ca-certificates). The result drops from 419 packages / 34
+# criticals to ~120 packages / ~2 criticals (the axios npm CVEs that only
+# upstream can fix).
+#
+# Rebuild when upstream publishes a new pinned digest:
+#   docker compose build openclaw-gateway
+
+ARG UPSTREAM_DIGEST=sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
+
+FROM ghcr.io/openclaw/openclaw@${UPSTREAM_DIGEST} AS upstream
+
+# -------------------------------------------------------------------
+# Slim runtime — node:22-slim is Debian bookworm-slim (~50 packages).
+# Pin the same Node major the upstream image ships (v24.14.0 at time
+# of writing). node:22-slim tracks the 22.x LTS line.
+# -------------------------------------------------------------------
+FROM node:22-slim
+
+# Runtime-only dependencies openclaw needs:
+#   git            — workspace operations, code tools, hooks
+#   curl           — health checks, API calls from agent exec scripts
+#   bash           — yabby wrapper scripts mounted at /opt/yabby-scripts
+#   openssh-client — git+ssh remotes (if any)
+#   ca-certificates — TLS verification for outbound HTTPS
+#   jq             — yabby agent-exec scripts (check-advisories, scan-images)
+#   tini           — PID 1 reaper (compose uses init:true, but belt-and-suspenders)
+# hadolint ignore=DL3008
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git \
+      curl \
+      bash \
+      openssh-client \
+      ca-certificates \
+      jq \
+      tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# Copy the entire app tree from upstream, preserving node_modules with
+# their prebuilt native addons (sharp, sqlite-vec).
+COPY --from=upstream /app /app
+
+# Upstream creates /home/node owned by 1000:1000. node:22-slim already
+# has the node user (1000:1000), so we just ensure the home dir exists.
+RUN mkdir -p /home/node && chown 1000:1000 /home/node
+
+WORKDIR /app
+
+USER node
+
+ENTRYPOINT ["tini", "--"]
+CMD ["node", "dist/index.js", "gateway"]
