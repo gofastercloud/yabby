@@ -184,10 +184,13 @@
   //   group:web      → web_search, web_fetch, x_search
   //   group:memory   → memory_search, memory_get
   //
-  // `tools.allow` is an absolute override of the profile-derived defaults
-  // (the schema description is explicit about this). Groups and bare tool
-  // names can be mixed — the `deny` list below already uses bare names
-  // (browser, canvas, skill_install), which confirms the syntax.
+  // `tools.alsoAllow` merges entries on top of the profile-derived
+  // defaults. Groups and bare tool names can be mixed — the `deny` list
+  // below uses bare names (browser, canvas, skill_install).
+  // NOTE: `tools.allow` (without "also") was used here from v0.5.1
+  // through v0.7.2, but it creates a separate pipeline step that runs
+  // AFTER the profile filter and cannot add back tools the profile
+  // already removed. See the IMPORTANT comment below for details.
   //
   // ── Wired-memory budget (Gemma 4 26B-A4B + mlx-vlm + TurboQuant 3-bit KV)
   //
@@ -247,8 +250,8 @@
   //   - fs_write/edit/apply_patch → post-blog drafts, config edits,
   //                rss-summarize writes its narrative output
   //   - web_search → news-digest, research skill, check-advisories
-  //                  (routed to local SearXNG via the MCP bridge below,
-  //                  but the agent-facing tool name is web_search)
+  //                  (backed by the SearXNG plugin below; agent-facing
+  //                  tool name is web_search)
   //   - web_fetch → research skill fetches article bodies
   //
   // Capability knowingly given up:
@@ -259,9 +262,21 @@
   // If future instrumentation shows a gateway prompt above ~28k tokens
   // in normal operation, first drop group:fs write tools (enumerate
   // `read` only) — that saves ~1-2k and keeps the research skill alive.
+  //
+  // IMPORTANT: `alsoAllow` (not `allow`) is required here. The tool
+  // policy pipeline applies profile filtering BEFORE config overrides.
+  // `allow` creates a separate pipeline step that runs AFTER the profile
+  // filter — but by then, tools not in the profile are already gone.
+  // `alsoAllow` merges entries INTO the profile's allowlist, so they
+  // survive the profile filter step. `allow` was used incorrectly from
+  // v0.5.1 through v0.7.2: the only tools that worked were `exec` and
+  // `process` because `tools.exec` triggers an implicit profileAlsoAllow
+  // for those two (resolveImplicitProfileAlsoAllow in deliver.js).
+  // group:fs, web_search, and web_fetch were silently filtered out at
+  // the profile step, making the `allow` list a no-op for them.
   "tools": {
     "profile": "minimal",
-    "allow": [
+    "alsoAllow": [
       "group:runtime",
       "group:fs",
       "web_search",
