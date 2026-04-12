@@ -23,6 +23,14 @@ die()  { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 MARKER='LOCAL PATCH (yabby, 2026-04-10)'
 MARKER_2026_04_11='LOCAL PATCH (yabby, 2026-04-11): TurboQuant'
 
+# Pre-rename markers from before the v0.7.0 OpenDeclawed → yabby rename.
+# A site-packages copy that survived the rename (e.g. the standalone
+# mlx-lm tool, which `uv tool install mlx-vlm` does NOT reinstall) still
+# carries the old marker text. Recognise both so the idempotency check
+# doesn't try to re-apply on a file that's already correctly patched.
+LEGACY_MARKER='LOCAL PATCH (OpenDeclawed, 2026-04-10)'
+LEGACY_MARKER_2026_04_11='LOCAL PATCH (OpenDeclawed, 2026-04-11): TurboQuant'
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 PR995_DIFF="${PROJECT_DIR}/docs/upstream-prs/03-mlx-vlm-prompt-cache-turboquant/pr995.diff"
@@ -36,8 +44,12 @@ patch_mlx_lm_gemma4() {
     warn "mlx-lm gemma4.py not found at $target — skipping"
     return 0
   fi
-  if grep -q "$MARKER" "$target"; then
+  if grep -qF "$MARKER" "$target"; then
     info "mlx-lm gemma4.py already patched: $target"
+    return 0
+  fi
+  if grep -qF "$LEGACY_MARKER" "$target"; then
+    info "mlx-lm gemma4.py already patched (legacy marker): $target"
     return 0
   fi
   info "patching mlx-lm gemma4.py: $target"
@@ -86,8 +98,12 @@ patch_mlx_vlm_server() {
     warn "mlx-vlm server.py not found at $target — skipping"
     return 0
   fi
-  if grep -q "$MARKER" "$target"; then
+  if grep -qF "$MARKER" "$target"; then
     info "mlx-vlm server.py already patched: $target"
+    return 0
+  fi
+  if grep -qF "$LEGACY_MARKER" "$target"; then
+    info "mlx-vlm server.py already patched (legacy marker): $target"
     return 0
   fi
   info "patching mlx-vlm server.py: $target"
@@ -195,8 +211,12 @@ patch_mlx_vlm_prompt_cache() {
     ok "applied PR #995"
   fi
 
-  if grep -q "$MARKER_2026_04_11" "$target_gen"; then
+  if grep -qF "$MARKER_2026_04_11" "$target_gen"; then
     info "mlx-vlm generate.py TurboQuant shape-fix already applied: $target_gen"
+    return 0
+  fi
+  if grep -qF "$LEGACY_MARKER_2026_04_11" "$target_gen"; then
+    info "mlx-vlm generate.py TurboQuant shape-fix already applied (legacy marker): $target_gen"
     return 0
   fi
   info "applying TurboQuant shape-check fix: $target_gen"
