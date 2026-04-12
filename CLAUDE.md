@@ -235,6 +235,8 @@ openclaw ecosystem if we can avoid it". Concretely:
 | `calendar-summary` | **openclaw cron** | LLM-invoking (daily agenda). |
 | `wiki-compile` | **openclaw cron** | LLM-invoking (weekly knowledge base build). |
 | `Container vuln scan` | **openclaw cron** | Agent reads `~/.yabby/tool-results/grype/` (written by launchd), summarises for operator. No exec. |
+| `com.yabby.check-image-updates` | **launchd** | `docker manifest inspect` against upstream registries. Writes to `~/.yabby/tool-results/image-updates/`. Telegrams on updates found. |
+| `Image update check` | **openclaw cron** | Agent reads image-updates + grype results, cross-references to recommend which updates resolve known CVEs. |
 
 ### What's still on launchd (deliberate exceptions)
 
@@ -301,12 +303,13 @@ Pushback on these is expected, not optional:
   the upstream registry to never get compromised, and (c) deploy
   unreviewed image combinations to production. The supported update
   path is `scripts/update.sh`, which is already wired as a launchd
-  job (`com.yabby.update`): it runs `git pull` to fetch
-  reviewed pin updates, re-runs `scripts/install-launchd.sh` to
-  re-pin, and does a rolling restart. A human (or at least a
-  reviewed PR) sits between every upstream image push and the
-  running stack. Combined with the 14-day age gate on dependencies,
-  this is the project's standing answer to "how do we stay current
-  without auto-merging supply-chain attacks." If a contributor
-  proposes adding watchtower or `restart: unless-stopped` with
-  floating tags, push back hard and link to this section.
+  job (`com.yabby.update`): it runs `git pull` to fetch reviewed pin
+  updates, re-runs `scripts/install-launchd.sh` to re-pin, and does
+  a rolling restart. A human (or at least a reviewed PR) sits between
+  every upstream image push and the running stack. Combined with the
+  14-day age gate on dependencies, this is the project's standing
+  answer to "how do we stay current without auto-merging supply-chain
+  attacks." **Image staleness monitoring** is handled by the host-side
+  `scripts/check-image-updates.sh` (launchd, daily 04:00) which uses
+  `docker manifest inspect` to compare pinned digests against upstream
+  — no watchtower, no Docker socket mounts, no container needed.

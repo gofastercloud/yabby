@@ -18,6 +18,30 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.7] — 2026-04-13 — image update monitoring + cron schedule tuning
+
+### Added
+
+- **`scripts/check-image-updates.sh`** — host-side image staleness
+  monitor. Uses `docker manifest inspect` to compare SHA256-pinned
+  digests against upstream registries. Writes results to
+  `~/.yabby/tool-results/image-updates/`. Telegrams when updates found.
+  No watchtower, no Docker socket mount in containers needed.
+- **`com.yabby.check-image-updates` launchd plist** — runs daily at
+  04:00. Agent cron "Image update check" reads results at 05:00 and
+  cross-references with grype scan data to recommend which updates
+  resolve known critical CVEs.
+
+### Changed
+
+- **Email prioritize schedule:** `*/15` → `*/5` (every 5 minutes).
+- **Wiki compile schedule:** `0 4 * * 0` (weekly Sun) → `0 4 * * 1,3,5`
+  (Mon/Wed/Fri at 04:00).
+- **Removed watchtower container** from docker-compose.yml. The
+  host-side `check-image-updates.sh` replaces it with a simpler,
+  more secure approach that doesn't require Docker socket access
+  inside a container.
+
 ## [0.7.6] — 2026-04-13 — launchd-writes-agent-reads architecture
 
 ### Changed

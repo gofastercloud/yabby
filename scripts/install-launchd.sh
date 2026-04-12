@@ -620,15 +620,54 @@ write_plist "com.yabby.daily-blog" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>"
 
+# ── 9. com.yabby.check-image-updates ─────────────────────────────────────
+# Daily image update checker. Compares SHA256-pinned digests against
+# upstream registries. Writes results to ~/.yabby/tool-results/image-updates/.
+# The agent reads these results and cross-references with grype scan data
+# to recommend which updates to apply.
+write_plist "com.yabby.check-image-updates" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.check-image-updates</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/check-image-updates.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/check-image-updates-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/check-image-updates-launchd.log</string>
+</dict>
+</plist>"
+
 # ── History note ──────────────────────────────────────────────────────────
-# These three jobs were migrated FROM launchd TO openclaw cron in v0.5.0
-# (task #32), then back to launchd in v0.7.6: the slim gateway container
-# (node:24-bookworm-slim) lacks python3/grype/yq/jq, and mounting host
-# binaries into the container was rejected as a security anti-pattern.
-# The "launchd writes, agent reads" model: scripts write structured results
-# to ~/.yabby/tool-results/<tool>/ which is bind-mounted read-only into
-# the gateway. The agent's cron jobs read those results for alerting.
-# Scripts also Telegram directly for time-critical alerts.
+# scan-images, check-advisories, daily-blog migrated FROM openclaw cron
+# TO launchd in v0.7.6: the slim gateway container lacks python3/grype/yq.
+# check-image-updates added in v0.7.7 as a pure host-side script (uses
+# docker manifest inspect). All four write structured results to
+# ~/.yabby/tool-results/ which is mounted read-only into the gateway.
 
 # ── 11. com.yabby.vdirsyncer-sync ─────────────────────────────────────
 # Every 15 minutes: sync iCal feeds into Radicale via vdirsyncer.
