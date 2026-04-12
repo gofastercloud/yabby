@@ -3547,29 +3547,62 @@ CRON_JOBS: list[dict[str, str]] = [
     {
         "name": "News digest",
         "schedule": "0 10 * * *",
-        "message": "Run the news-digest workflow: fetch today's security RSS feeds, summarise the top stories, and deliver a concise Telegram summary.",
+        "message": (
+            "Create a daily news digest. Use exec to run: "
+            "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
+            "then read that file. Pick the 5 most important stories. "
+            "Format as a Telegram-friendly summary with headlines and "
+            "one-line descriptions. Keep under 800 characters."
+        ),
     },
     # Daily news roundup: moved to launchd (com.yabby.daily-blog) in v0.7.6.
     # Needs python3 + mlx-vlm which the slim gateway container lacks.
     {
+        # All paths use /home/node/.openclaw/ — that's where ~/.yabby/ is
+        # bind-mounted inside the gateway container. Using ~ or ~/.yabby/
+        # will fail because $HOME=/home/node inside the container.
         "name": "Email prioritize",
         "schedule": "*/5 * * * *",
-        "message": "Scan ~/.yabby/inbox/new/ for unread email and classify each by urgency. Send a Telegram summary. Move processed messages to cur/ with a Seen flag.",
+        "message": (
+            "Scan /home/node/.openclaw/inbox/new/ for unread .eml files. "
+            "For each file, read it, classify by urgency "
+            "(action-required / FYI / noise). Send a Telegram summary "
+            "of action-required items. Move processed files to "
+            "/home/node/.openclaw/inbox/cur/. If the directory is empty "
+            "or has no files, respond: No new emails."
+        ),
     },
     {
         "name": "RSS summarize",
         "schedule": "45 7 * * *",
-        "message": "Generate an LLM narrative summary of the last 24h of advisory RSS feeds and email it via the send-email skill.",
+        "message": (
+            "Generate a narrative summary of the last 24h of security "
+            "news. Use exec to run: "
+            "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
+            "then read that file. Summarise the top 5-8 stories in "
+            "2-3 paragraphs. Focus on actionable security items. "
+            "Keep response under 1000 characters."
+        ),
     },
     {
         "name": "Calendar summary",
         "schedule": "55 7 * * *",
-        "message": "Read today's and tomorrow's calendar events from Radicale via the calendar skill and send a Telegram summary. Flag back-to-back conflicts and anything starting within 2 hours.",
+        "message": (
+            "Read today's calendar events. Use exec to check Radicale "
+            "at http://radicale:5232/. If not reachable or no events, "
+            "say: No calendar events today. Otherwise summarise and "
+            "flag anything starting within 2 hours."
+        ),
     },
     {
         "name": "Wiki compile",
         "schedule": "0 4 * * 1,3,5",
-        "message": "Compile the wiki knowledge base from the last week of notes, advisories, and digests. Save the result to the workspace wiki.",
+        "message": (
+            "Compile the wiki knowledge base. Use exec to list files "
+            "in /home/node/.openclaw/feed-cache/ from the last 7 days, "
+            "then read them. Write wiki pages to "
+            "/home/node/.openclaw/wiki/ and update INDEX.md."
+        ),
     },
     # Advisory check: moved to launchd (com.yabby.check-advisories) in v0.7.6.
     # Needs python3 which the slim gateway container lacks. The launchd job
