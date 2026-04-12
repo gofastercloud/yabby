@@ -29,7 +29,7 @@ services:
     # date satisfies the 14-day gate; the next tag 2026.3.28 was built
     # 2026-03-29 (13 days old, FAIL). Still well above the minimum safe
     # CVE-2026-32922 floor of v2026.2.26. See PR discussion + SECURITY.md.
-    image: ghcr.io/openclaw/openclaw@sha256:7091859602df6b8cdd59b38adbaed723a6d94806fdd4274d488400dd2fcf0fb6
+    image: ghcr.io/openclaw/openclaw@sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -321,7 +321,7 @@ services:
     # Pinned by digest per the project's "all images SHA256-pinned" rule.
     # Refresh: docker pull tomsquest/docker-radicale:latest && \
     #   docker inspect tomsquest/docker-radicale:latest --format '{{.RepoDigests}}'
-    image: tomsquest/docker-radicale@sha256:56cb1ccf67380f5182429b3f2c5cb41e233c73e94af76aacd2d90ad6786a02f4
+    image: tomsquest/docker-radicale@sha256:4976bca1256dbb1bcd389d5d8a0eac8f51508fda7697ebb37dd7c9f0d7d028ba
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -416,8 +416,15 @@ services:
       test: ["CMD", "/app/blocky", "healthcheck"]
       interval: 10s
       timeout: 3s
-      retries: 5
-      start_period: 30s
+      retries: 10
+      # start_period raised from 30s to 60s — on a cold start after reset,
+      # blocky downloads blocklists from the internet (hagezi, oisd,
+      # cryptomining lists), and on a slow or latent connection this can
+      # take longer than 30s. During the v0.7.2 dress rehearsal the 30s
+      # period caused compose's depends_on to give up before blocky passed
+      # its first healthcheck, cascading into all downstream containers
+      # (searxng, radicale, prompt-shield, gateway) failing to start.
+      start_period: 60s
     deploy:
       resources:
         limits:
@@ -429,7 +436,7 @@ services:
   # web_search tool. UWSGI_WORKERS=1 conserves RAM; four threads handle
   # concurrent engine queries within that single worker.
   searxng:
-    image: searxng/searxng@sha256:3f5b549ebdcf17305f34f4f708cb44d96cfda7208c7ad0dba356db488ca505e7
+    image: searxng/searxng@sha256:e86a5bd7537b6eb01176a8bfd53f9b535fe14bcf193d04648b6c0892d7b59d2f
     read_only: true
     security_opt:
       - no-new-privileges:true
