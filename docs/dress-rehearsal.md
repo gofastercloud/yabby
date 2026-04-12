@@ -33,7 +33,7 @@ end-to-end.
 - Resend domain verification (DNS stays as-is)
 - Homebrew installs
 - The `uv` binary
-- The ~15 GB Gemma 4 HuggingFace model cache at `~/.cache/huggingface/hub/models--mlx-community--gemma-4-26b-a4b-it-4bit` (preserving saves ~8 min of re-download per run and tests nothing new; pass `--nuke-hf-cache` to the reset script for a truly-fresh simulation)
+- The ~5.6 GB Qwen3.5 HuggingFace model cache at `~/.cache/huggingface/hub/models--mlx-community--Qwen3.5-9B-4bit` (preserving saves ~1 min of re-download per run and tests nothing new; pass `--nuke-hf-cache` to the reset script for a truly-fresh simulation)
 
 If you want a **full** clean-machine test, reinstall macOS from scratch
 on a spare Mini — that's the only way to test `install.sh`'s Homebrew /
@@ -102,7 +102,7 @@ seed = {
         'OWNER_EMAIL':     env.get('OWNER_EMAIL')     or se.get('OWNER_EMAIL', ''),
         'ASSISTANT_EMAIL': env.get('ASSISTANT_EMAIL') or se.get('ASSISTANT_EMAIL', ''),
         'AGENT_NAME':      env.get('AGENT_NAME')      or se.get('AGENT_NAME', 'assistant'),
-        'MLX_MODEL_ID':    env.get('MLX_MODEL_ID')    or 'mlx-community/gemma-4-26b-a4b-it-4bit',
+        'MLX_MODEL_ID':    env.get('MLX_MODEL_ID')    or 'mlx-community/Qwen3.5-9B-4bit',
         'BACKUP_DEST':     cfg.get('BACKUP_DEST')     or env.get('BACKUP_DEST') or None,
     },
     'external_required': {k: se.get(k, '') for k in (
@@ -435,7 +435,7 @@ rehearsal does not.
 
 | Gap | Why it matters |
 |-----|---------------|
-| **First-time HF model download** | The HF cache (~15 GB) is preserved across rehearsals. A truly fresh install pulls it from Hugging Face — slow connection = 30+ min, and any HF outage during install = stuck mid-wizard. |
+| **First-time HF model download** | The HF cache (~5.6 GB) is preserved across rehearsals. A truly fresh install pulls it from Hugging Face — any HF outage during install = stuck mid-wizard. |
 | **First-time mlx-vlm wheel download** | uv pulls Python wheels for the exact Python version on the Mini. We test on Python 3.13; a fresh macOS 14 install may have a different default. |
 | **Cloudflare tunnel CREATE path** | Our wizard creates the tunnel via REST API on first run. Every rehearsal preserves the tunnel id, so we test the **idempotent reuse** path on every pass — we have not exercised the create-from-scratch path since v0.4.0. |
 | **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `getyabby.com`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
@@ -451,7 +451,7 @@ rehearsal does not.
 | **External backup drive** | We use `/tmp/yabby/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
 | **`scripts/restore.sh`** | Backups happen, restore has never been exercised. |
 | **`scripts/update.sh`** (the canonical update path) | Wired as a launchd job but the manual run + diff review hasn't been part of the rehearsal flow. |
-| **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail at the Gemma 4 model size — `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen model. |
+| **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail at KV cache sizes for our agent prompts — `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen model. |
 | **Different macOS versions** | Testing on macOS 14+; version differences may matter for `defaults write` semantics, launchd behaviour, and shell defaults. |
 
 ### Low-risk (well-tested)

@@ -18,6 +18,33 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.5] — 2026-04-13 — model swap: Gemma 4 26B-A4B → Qwen3.5 9B
+
+### Changed
+
+- **Default model switched from Gemma 4 26B-A4B to Qwen3.5 9B
+  (`mlx-community/Qwen3.5-9B-4bit`).** Comprehensive benchmark across
+  8 candidate models (Gemma 4, Qwen3.5 9B/35B, Phi-4 14B, GLM-4.7,
+  Ministral-3 14B, Hermes-4 14B, Llama 3.2 11B) evaluated tool-calling
+  adherence, context ceiling, blog generation quality, and memory fit on
+  24 GB Apple Silicon. Qwen3.5 9B wins on every axis: 65k+ context
+  (vs Gemma's 49k), 75% tool-call score (vs 33%), 5.6 GB weights
+  (vs 15.2 GB) leaving 14 GB headroom for KV cache. Still uses
+  mlx_vlm.server with TurboQuant 3-bit KV compression.
+- **`uv tool install mlx-vlm --with torchvision`** — Qwen3.5 is a VLM
+  architecture (`Qwen3_5ForConditionalGeneration`) and mlx_vlm requires
+  torchvision for the Qwen3VLVideoProcessor even for text-only inference.
+- Updated 29 files across configs, scripts, documentation, and tests to
+  reference the new model. Historical Gemma 4 benchmark data preserved
+  in `tests/skill-bench/` and `docs/performance.md`.
+
+### Added
+
+- `scripts/tool-bench.sh` — 15-test tool-calling adherence harness
+  using yabby's real system prompt and tool definitions.
+- `scripts/context-bench.sh` — context window stress test harness
+  (4k → 64k tokens, reports prefill speed and peak memory).
+
 ## [0.7.4] — 2026-04-12 — hardened openclaw gateway + prefill OOM fix
 
 ### Security

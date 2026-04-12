@@ -101,7 +101,7 @@ write_plist() {
 # post-install:
 #   sudo sysctl iogpu.wired_limit_mb=VALUE
 #   sudo sed -i '' 's/^iogpu.wired_limit_mb=.*/iogpu.wired_limit_mb=VALUE/' /etc/sysctl.conf
-MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">

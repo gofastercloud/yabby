@@ -65,7 +65,7 @@ MLX_HOST="${MLX_HOST:-127.0.0.1}"
 MLX_PORT="${MLX_PORT:-$(config_get MLX_PORT)}"
 MLX_PORT="${MLX_PORT:-11435}"
 MLX_MODEL_ID="${MLX_MODEL_ID:-$(config_get MLX_MODEL_ID)}"
-MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/gemma-4-26b-a4b-it-4bit}"
+MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 
 # Optional config overrides — all have safe defaults if not set.
 TAILSCALE_EXIT_NODE="$(config_get TAILSCALE_EXIT_NODE)"

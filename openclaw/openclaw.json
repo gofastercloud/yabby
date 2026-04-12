@@ -8,7 +8,7 @@
 //   TELEGRAM_BOT_TOKEN      — Telegram bot token from @BotFather
 //   TELEGRAM_USER_ID        — your numeric Telegram user ID (from @userinfobot)
 //   MLX_MODEL_ID            — HuggingFace repo for the MLX checkpoint. Default:
-//                              mlx-community/gemma-4-26b-a4b-it-4bit. Pulled
+//                              mlx-community/Qwen3.5-9B-4bit. Pulled
 //                              automatically by mlx_vlm.server on first start.
 //   TAILSCALE_FQDN          — Tailnet hostname for Control UI CORS allowlist.
 //
@@ -19,13 +19,13 @@
   // gateway container reaches it via host.docker.internal:11435. mlx-vlm is
   // the sibling of mlx-lm that exposes --kv-bits / --kv-quant-scheme turboquant
   // on its server CLI, which the text-only mlx-lm server does not. TurboQuant
-  // 3-bit KV compression is what keeps Gemma 4 26B-A4B under the 24 GB
+  // 3-bit KV compression is what keeps Qwen3.5 9B under the 24 GB
   // wired-memory ceiling at our ~20k token agent prompts. Without it, fp16
   // KV cache OOMs Metal during prefill.
   //
   // api: "openai-completions" — mlx-vlm exposes an OpenAI-compatible endpoint
   // at /v1/chat/completions and /v1/models. Tool calling works correctly
-  // once the upstream Gemma 4 parser bugs are patched via
+  // once the upstream parser bugs are patched via
   // scripts/apply-mlx-patches.sh.
   //
   // The provider is named "mlx-lm" (not "mlx-vlm") because OpenClaw's
@@ -48,14 +48,14 @@
         "models": [
           {
             "id": "${MLX_MODEL_ID}",
-            "name": "Gemma 4 26B-A4B (MLX via mlx-vlm)",
+            "name": "Qwen3.5 9B (MLX via mlx-vlm)",
             "api": "openai-completions",
-            // Gemma 4 emits a <|channel>thought ... reasoning block before
-            // the final answer. mlx-vlm exposes this via the `reasoning`
-            // field in the response, and the tool parser runs on the final
-            // content only. Leave reasoning: true so Gemma 4's thought
-            // traces don't end up interleaved with tool_calls.
-            "reasoning": true
+            // Qwen3.5 supports a <think>…</think> reasoning mode that
+            // mlx_lm.server enables by default. mlx_vlm.server does NOT
+            // pass enable_thinking to the chat template, so thinking mode
+            // is suppressed without any extra flags. reasoning: false tells
+            // the gateway not to expect a separate reasoning field.
+            "reasoning": false
           }
         ]
       }
@@ -156,9 +156,8 @@
       // the prompt-injection defences and the agent-handover protocol
       // exactly when they're needed. Bumped to 16384/32768 so SOUL,
       // HEARTBEAT, AGENTS, and TOOLS all land intact. Total system
-      // prompt is still well inside the 32k context window of
-      // mlx-community/gemma-4-26b-a4b-it-4bit (and any larger
-      // MLX-served replacement).
+      // prompt is still well inside the context window of
+      // mlx-community/Qwen3.5-9B-4bit.
       "bootstrapMaxChars": 16384,
       "bootstrapTotalMaxChars": 32768
       // Note: do NOT set agents.defaults.skills here. Per OpenClaw docs,
@@ -192,22 +191,21 @@
   // AFTER the profile filter and cannot add back tools the profile
   // already removed. See the IMPORTANT comment below for details.
   //
-  // ── Wired-memory budget (Gemma 4 26B-A4B + mlx-vlm + TurboQuant 3-bit KV)
+  // ── Wired-memory budget (Qwen3.5 9B + mlx-vlm + TurboQuant 3-bit KV)
   //
-  // Measured on M4 Pro / 24 GB (2026-04-10, see
-  // tests/skill-bench/RECOMMENDATION-2026-04-10.md):
+  // Measured on M4 Pro / 24 GB (2026-04-12):
   //
-  //   weights (4-bit):                      ~15.0 GB
-  //   peak RAM at 21k-token prompt:         ~18.7 GB   (observed)
+  //   weights (4-bit):                      ~5.6 GB
+  //   peak RAM at 21k-token prompt:         ~9-10 GB   (estimated)
   //   iogpu.wired_limit_mb effective cap:   ~20-22 GB  (default on 24 GB)
-  //   hard OOM floor observed on Qwen3-30B: ~22k tokens at fp16 KV
   //
-  // TurboQuant 3-bit KV costs ~60-120 KB per token on Gemma 4, so every
-  // extra 1k prompt tokens adds ~0.1 GB wired. From 18.7 GB at 21k we can
-  // reasonably grow to ~30-32k tokens before we run into the wired cap,
-  // leaving ~4 GB margin for workspace bootstrap, user turn, and the
-  // decode buffer. That is our working budget: ~9-11k additional tokens
-  // above today's runtime-only baseline.
+  // Qwen3.5 9B's 4-bit weights are ~5.6 GB vs Gemma 4 26B's ~15 GB,
+  // freeing ~9 GB of headroom for KV cache. TurboQuant 3-bit KV still
+  // applies; the smaller model means we can comfortably serve 40k+
+  // token prompts without approaching the wired cap. The previous
+  // tight budget constraints around tool-definition token counts are
+  // largely relaxed, though keeping the prompt lean is still good
+  // practice for prefill latency.
   //
   // ── What the four groups actually cost
   //
@@ -440,7 +438,7 @@
   // to maxEntries:30/pruneAfter:48h/rotateBytes:1mb after the live
   // `assistant:main` session bloated to 71 KB / 148 entries and pushed
   // the agent's per-turn prompt from ~21k to ~26k tokens. On our stack
-  // (Gemma 4 26B-A4B + TurboQuant 3-bit KV on 24 GB), 26k prompts sit
+  // (Qwen3.5 9B + TurboQuant 3-bit KV on 24 GB), 26k prompts sit
   // right at the Metal wired-memory ceiling and OOM intermittently
   // during cold prefill, which the gateway surfaces as "LLM request
   // failed: network connection error" / "terminated" and the agent

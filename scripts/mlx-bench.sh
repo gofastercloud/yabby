@@ -18,7 +18,7 @@
 #
 # Flags:
 #   --model REPO     HuggingFace repo for the MLX checkpoint, e.g.
-#                    mlx-community/gemma-4-26b-a4b-it-4bit. Required.
+#                    mlx-community/Qwen3.5-9B-4bit. Required.
 #   --port N         Port mlx-lm.server is listening on (default 11435).
 #                    If --start-server is also passed, this is the port
 #                    we'll start it on.

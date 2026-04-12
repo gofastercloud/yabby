@@ -1,12 +1,19 @@
 # Performance — inference backend and measured baselines
 
 Production inference for yabby runs on **`mlx_vlm.server` 0.4.4** serving
-**`mlx-community/gemma-4-26b-a4b-it-4bit`** (Gemma 4 26B-A4B, 4-bit weights,
-3.8B active params on each forward pass) with **TurboQuant 3-bit KV cache
-compression**. Target hardware: Apple Silicon Mac Mini, M4 Pro, 24 GB unified
-memory. This doc captures the measured numbers, the memory math that justifies
-the configuration, the migration story from the previous Ollama + Metal stack,
-and how to reproduce every number from scratch. All figures dated 2026-04-10.
+**`mlx-community/Qwen3.5-9B-4bit`** (Qwen3.5 9B, 4-bit weights, MoE
+architecture) with **TurboQuant 3-bit KV cache compression**. Target
+hardware: Apple Silicon Mac Mini, M4 Pro, 24 GB unified memory. This doc
+captures measured numbers, memory math, the migration story from the
+previous Ollama + Metal stack, and how to reproduce every number from
+scratch.
+
+> **Note:** The benchmark data below was collected with the previous
+> default model (Gemma 4 26B-A4B). Historical Gemma baselines are
+> preserved in `tests/skill-bench/RECOMMENDATION-2026-04-10.md` and the
+> raw bench result files alongside it. Qwen3.5 9B baselines will be
+> added once the model switch is validated end-to-end. The memory math
+> section has been updated for Qwen3.5 9B.
 
 ## Measured baseline
 
@@ -112,6 +119,28 @@ inference backend.
 
 ## TurboQuant sizing — memory math
 
+### Qwen3.5 9B (current default)
+
+Qwen3.5 9B 4-bit weights are ~5.6 GB on disk (~5.6 GB in memory after MLX
+unpacking). With only 5.6 GB consumed by weights vs Gemma 4's 15.2 GB,
+there is ~9.6 GB more headroom for the KV cache, pushing the effective
+context ceiling from ~49k tokens to **65k+ tokens** on the same 24 GB
+hardware.
+
+Total wired memory demand with Qwen3.5 9B 4-bit weights at 21k-token prefill
+(estimated):
+
+    weights                  ~5.6 GB
+    KV cache (3-bit TQ)      ~0.9 GB  (model-dependent; will be updated with measured values)
+    activations + scratch    ~2.0 GB  (estimated; smaller model = less scratch)
+    ─────────────────────────────────
+    total                    ~8.5 GB  (estimated)
+
+The 24 GB box has **~15 GB headroom** for KV growth, kernel, Docker, OpenClaw
+gateway, and desktop services — enough to push context well past 65k tokens.
+
+### Gemma 4 26B-A4B (historical, previous default)
+
 Gemma 4 26B-A4B (per `config.json` in
 `~/.cache/huggingface/hub/models--mlx-community--gemma-4-26b-a4b-it-4bit`):
 
@@ -156,9 +185,8 @@ Total wired memory demand with Gemma 4 26B-A4B 4-bit weights (~15 GB on disk,
     ─────────────────────────────────
     total                   ~18.1–18.7 GB
 
-Measured peak: **18.68 GB**. The model fits inside the 24 GB box with ~5 GB
-headroom for the kernel, Docker, OpenClaw gateway, and desktop services —
-exactly the margin we need on an M4 Pro 24 GB.
+Measured peak: **18.68 GB**. The model fit inside the 24 GB box with ~5 GB
+headroom for the kernel, Docker, OpenClaw gateway, and desktop services.
 
 ### Why 3 bits specifically
 
@@ -178,7 +206,7 @@ grammars") applies to the **KV cache**. Sub-3-bit KV compression causes
 activation error to compound across long-context positions, and the first
 thing that breaks is structured output — exactly the failure mode that would
 turn a working tool-calling agent into an unreliable one. We didn't measure
-this on Gemma 4 directly because the savings (0.3 GB) are not worth the risk
+this on the default model directly because the savings (0.3 GB) are not worth the risk
 of silent regression on tool-call correctness. If we ever need the extra
 headroom for a 32k+ context, the cheaper move is shortening the system prompt
 or restoring per-turn history compaction, not dropping KV bits further.
@@ -195,10 +223,11 @@ or restoring per-turn history compaction, not dropping KV bits further.
 At 65k tokens with fp16 KV, the KV cache alone would consume **15 GB**, i.e.
 more than the model weights — and would exceed the wired-memory ceiling for
 this hardware once the ~15 GB of weights and ~2 GB of scratch are added in.
-TurboQuant 3-bit keeps 65k reachable in principle (~20 GB total), but in
-practice we're bounded well before then by the `max_position_embeddings` the
-Gemma 4 weights were actually trained with and by the OpenClaw compaction
-policy (`maxHistoryShare: 0.3`, `keepRecentTokens: 4000`).
+TurboQuant 3-bit keeps 65k reachable in principle (~20 GB total with Gemma 4),
+but in practice was bounded well before then by the `max_position_embeddings`
+the Gemma 4 weights were trained with and by the OpenClaw compaction policy
+(`maxHistoryShare: 0.3`, `keepRecentTokens: 4000`). With Qwen3.5 9B's much
+smaller weights (~5.6 GB), 65k+ context is now practically reachable.
 
 ## The migration story
 
@@ -270,7 +299,7 @@ and skips them, so it's safe to re-run.
 ### 3. Start `mlx_vlm.server` with TurboQuant KV
 
     uv tool run --from mlx-vlm python -m mlx_vlm.server \
-      --model mlx-community/gemma-4-26b-a4b-it-4bit \
+      --model mlx-community/Qwen3.5-9B-4bit \
       --host 127.0.0.1 --port 11435 \
       --kv-bits 3 --kv-quant-scheme turboquant
 
@@ -281,11 +310,11 @@ Wait ~8 s for cold load, then verify:
 ### 4. Run the direct-to-mlx bench (bypasses the gateway)
 
     scripts/mlx-bench.sh \
-      --model mlx-community/gemma-4-26b-a4b-it-4bit \
-      --label gemma4-26b-a4b
+      --model mlx-community/Qwen3.5-9B-4bit \
+      --label qwen35-9b
 
 Results land in
-`tests/skill-bench/mlx-results-gemma4-26b-a4b-<TIMESTAMP>.json`. Each task
+`tests/skill-bench/mlx-results-qwen35-9b-<TIMESTAMP>.json`. Each task
 object contains `elapsed_ms`, `prompt_tokens`, `completion_tokens`,
 `total_tokens`, `tool_calls`, `finish_reason`, and a truncated `reply`. Decode
 tok/s on a given task is `completion_tokens / (elapsed_ms / 1000 −
@@ -297,8 +326,8 @@ warmup prompt gives the 76 tok/s headline).
 ### 5. Run the gateway-routed bench (through OpenClaw)
 
     scripts/skill-bench.sh \
-      --model "mlx-lm/mlx-community/gemma-4-26b-a4b-it-4bit" \
-      --label gemma4-gateway-mlxvlm
+      --model "mlx-lm/mlx-community/Qwen3.5-9B-4bit" \
+      --label qwen35-9b-gateway
 
 This snapshots the live `~/.yabby/openclaw.json`, patches
 `agents.defaults.model` to the requested tag, bounces the gateway container,
@@ -343,11 +372,13 @@ Things we didn't do but could, roughly in order of effort-to-payoff:
    `--max-kv-size`, `--prefill-step-size`, nothing activation-side). Gated
    upstream.
 5. **Revisit Qwen3-30B-A3B-Instruct-2507 when `mlx_lm.server` ships
-   `--kv-bits`.** Qwen3-30B-A3B's GQA ratio is 4× better than Gemma 4's,
-   which means ~4× smaller KV per token for the same context — it would fit
-   comfortably where Gemma 4 is at ~19 GB. It was rejected this round
-   because `mlx_lm.server` doesn't expose KV quantisation flags today and
-   mlx-vlm's parser support for Qwen3 wasn't battle-tested. Direct-bench
+   `--kv-bits`.** Qwen3-30B-A3B's GQA ratio is 4× better than the previous
+   Gemma 4 default's, which means ~4× smaller KV per token for the same
+   context. It was rejected in the original round because `mlx_lm.server`
+   doesn't expose KV quantisation flags today and mlx-vlm's parser support
+   for Qwen3 wasn't battle-tested. Now that the default is Qwen3.5 9B,
+   this is less urgent (the 9B model already gives 65k+ context), but
+   Qwen3-30B-A3B remains interesting for capability reasons. Direct-bench
    results are already captured in
    `tests/skill-bench/mlx-results-qwen3-30b-a3b-2507-20260410-180100.json`
    (8/8 pass, ~600 ms per task on small prompts). Re-evaluate when the

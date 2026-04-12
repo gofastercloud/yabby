@@ -141,14 +141,14 @@ run_test() {
   # Build request
   local payload
   payload=$(uv run python -c "
-import json, sys
+import json, sys, os
 d = {
-    'model': MODEL,
+    'model': os.environ['MODEL'],
     'messages': [
-        {'role': 'system', 'content': SYSTEM},
+        {'role': 'system', 'content': os.environ['SYSTEM']},
         {'role': 'user', 'content': sys.argv[1]}
     ],
-    'tools': json.loads(TOOLS),
+    'tools': json.loads(os.environ['TOOLS']),
     'tool_choice': sys.argv[2],
     'max_tokens': 256,
     'temperature': 0

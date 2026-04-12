@@ -20,7 +20,7 @@ Every one of them is doing heavy lifting that we don't have to.
 
 | Project | What it does here | License | Thanks to |
 |---|---|---|---|
-| **[mlx-vlm](https://github.com/Blaizzy/mlx-vlm)** | Native Apple Silicon LLM inference server. Exposes `--kv-bits` / `--kv-quant-scheme` on the server CLI (mlx-lm's server doesn't), which is the entire reason the 26B model fits in 24 GB of wired memory. We vendor two local patches against it and carry PRs upstream. | MIT | [@Blaizzy](https://github.com/Blaizzy) and contributors |
+| **[mlx-vlm](https://github.com/Blaizzy/mlx-vlm)** | Native Apple Silicon LLM inference server. Exposes `--kv-bits` / `--kv-quant-scheme` on the server CLI (mlx-lm's server doesn't), which is the entire reason the default model's KV cache fits in 24 GB of wired memory. We vendor two local patches against it and carry PRs upstream. | MIT | [@Blaizzy](https://github.com/Blaizzy) and contributors |
 | **[mlx-lm](https://github.com/ml-explore/mlx-lm)** | The underlying Apple MLX language-model library. We carry one local fix for an empty-match edge case in the Gemma 4 tool-call parser, tracked upstream as [#1142](https://github.com/ml-explore/mlx-lm/pull/1142). | MIT | [Apple ML Research](https://github.com/ml-explore) — distinct from the model vendor, thank you for the framework |
 | **[MLX](https://github.com/ml-explore/mlx)** | The core array framework on which mlx-lm and mlx-vlm stand. Metal-backed tensor ops, unified-memory aware, MoE-friendly. | MIT | [Apple ML Research](https://github.com/ml-explore) |
 
@@ -111,7 +111,7 @@ case is worth calling out:
   tooling that finally feels fast.
 - **[Apple ML Research](https://github.com/ml-explore)** — MLX and
   mlx-lm. The framework, not the model. Explicitly not crediting
-  the Gemma weights here per the project's stance on big-tech AI
+  model weights here per the project's stance on big-tech AI
   attribution; MLX itself is a genuine gift.
 
 ---
@@ -153,9 +153,9 @@ around them. If you're reading this to figure out whose inference
 weights we load, the wizard prints them. That's enough.
 
 That said: **legal and operational transparency is not optional**.
-The default model (Gemma 4 from Google) ships with its own Terms of
-Use and a Prohibited Use Policy that you, the operator running
-yabby on your own hardware, must accept. The agent runtime
+The default model (Qwen3.5 9B from Alibaba) is Apache-2.0 licensed.
+Previous versions shipped Gemma 4 from Google under its own Terms of
+Use. The agent runtime
 (OpenClaw) has its own license. yabby does not redistribute
 either of these — we configure them, and you load them at runtime
 from upstream registries.

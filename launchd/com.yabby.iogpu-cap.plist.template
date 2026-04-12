@@ -46,8 +46,8 @@ get very unhappy.
     <false/>
 
     <!-- Set iogpu.wired_limit_mb to 20 GB (default is ~18 GB on 24 GB Minis).
-         This gives Metal/Ollama (and any future mlx-lm.server) enough
-         wired-GPU headroom for Gemma 4 26B + quantised KV cache +
+         This gives Metal/mlx-vlm.server enough
+         wired-GPU headroom for Qwen3.5 9B + quantised KV cache +
          activation peaks at long-prompt prefill without OOMing Metal.
          Safe on a dedicated inference box with no GUI session. Do NOT
          push this above 22 GB on a 24 GB Mini — the kernel + Docker VM

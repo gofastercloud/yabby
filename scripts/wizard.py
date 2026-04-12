@@ -421,7 +421,7 @@ SEED_FIELDS_INTERNAL_GENERATED = (
 
 # Default MLX model — matches step_mlx_model's hardcoded default. If the
 # seed omits MLX_MODEL_ID this is what lands in state["data"]["mlx_model_id"].
-DEFAULT_MLX_MODEL_ID = "mlx-community/gemma-4-26b-a4b-it-4bit"
+DEFAULT_MLX_MODEL_ID = "mlx-community/Qwen3.5-9B-4bit"
 
 
 class SeedError(Exception):
@@ -1123,7 +1123,7 @@ def _seed_blog_mode_to_picker() -> str:
     """Translate the seed's optional GHOST_BLOG_MODE field into the
     `step_blog_setup` 3-way picker answer.
 
-      "auto"     → "2"  (auto-generate via local Gemma 4)
+      "auto"     → "2"  (auto-generate via local Qwen3.5)
       "manual"   → "1"  (type them yourself; seed should also supply
                           GHOST_BLOG_TITLE / GHOST_BLOG_DESCRIPTION)
       "default"  → "3"  (use defaults — title=AGENT_NAME, no tagline)
@@ -1322,7 +1322,7 @@ def generate_blog_title_tagline(
     *,
     model: str,
 ) -> tuple[str, str]:
-    """Ask the local Gemma 4 model for a blog title + tagline, with an
+    """Ask the local Qwen3.5 model for a blog title + tagline, with an
     accept/regenerate/edit loop. Falls back to manual entry after 3 bad
     JSON responses or 5 regenerate rounds."""
     system = (
@@ -1555,7 +1555,7 @@ def step_welcome(state: dict) -> None:
                 "This wizard will configure your local AI agent from scratch.",
                 "",
                 "[bold]What gets installed:[/bold]",
-                "  • mlx-vlm.server + Gemma 4 26B-A4B (TurboQuant 3-bit KV cache)",
+                "  • mlx-vlm.server + Qwen3.5 9B (TurboQuant 3-bit KV cache)",
                 "  • 8-container Docker stack (gateway, prompt-shield, blocky, ",
                 "    cloudflared, dozzle, egress-firewall, radicale, searxng;",
                 "    plus ghost on the optional blog tunnel)",
@@ -1564,7 +1564,7 @@ def step_welcome(state: dict) -> None:
                 "  • macOS server defaults, launchd agents",
                 "",
                 "[bold]Estimated time:[/bold] ~15 minutes + model download",
-                "(Model download: ~14.6 GB for mlx-community/gemma-4-26b-a4b-it-4bit)",
+                "(Model download: ~5.6 GB for mlx-community/Qwen3.5-9B-4bit)",
                 "",
                 "[dim]State is saved after each step — you can resume after interruption.[/dim]",
             ]),
@@ -1682,7 +1682,7 @@ def step_mlx_model(state: dict) -> None:
     Migrated from Ollama in v0.4.0 (2026-04-10). mlx_vlm.server 0.4.4+
     exposes --kv-bits / --kv-quant-scheme turboquant which the text-only
     mlx_lm.server in v0.31.2 does not — and TurboQuant KV compression is
-    what keeps Gemma 4 26B-A4B under the 24 GB wired-memory ceiling at
+    what keeps Qwen3.5 9B under the 24 GB wired-memory ceiling at
     our ~20k token agent prompts. See
     tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
     """
@@ -1696,11 +1696,11 @@ def step_mlx_model(state: dict) -> None:
         sys.exit(1)
     console.print("[green]mlx_vlm.server found on Mini[/green]")
 
-    # The model is a HuggingFace repo id, not an Ollama tag. We pin Gemma 4
-    # 26B-A4B as the default — it's the model that was benchmarked and
+    # The model is a HuggingFace repo id, not an Ollama tag. We pin Qwen3.5
+    # 9B as the default — it's the model that was benchmarked and
     # validated end-to-end. Offer an escape hatch for users who want to try
     # something else, but mark the alternatives as "untested on this stack".
-    default_model_id = "mlx-community/gemma-4-26b-a4b-it-4bit"
+    default_model_id = "mlx-community/Qwen3.5-9B-4bit"
     ram_gib = state["data"].get("ram_gib", 0)
 
     table = Table(title="Model Selection (MLX)")
@@ -1709,8 +1709,8 @@ def step_mlx_model(state: dict) -> None:
     table.add_column("RAM (with TurboQuant)")
     table.add_column("Notes")
     table.add_row(
-        "mlx-community/gemma-4-26b-a4b-it-4bit",
-        "15 GB",
+        "mlx-community/Qwen3.5-9B-4bit",
+        "5.6 GB",
         "~18.7 GB peak",
         "◄ default, benched end-to-end",
         style="bold green",
@@ -3257,7 +3257,7 @@ def step_blog_setup(state: dict) -> None:
     console.print()
     console.print("[bold]Blog title and tagline[/bold]")
     console.print("  [cyan]1[/cyan]) Type them yourself")
-    console.print("  [cyan]2[/cyan]) Auto-generate with the local LLM (Gemma 4)")
+    console.print("  [cyan]2[/cyan]) Auto-generate with the local LLM (Qwen3.5)")
     console.print(f"  [cyan]3[/cyan]) Use defaults (title = {default_title!r}, no tagline)")
     choice = prompt("Choose 1/2/3", default="1").strip()
 
@@ -4215,7 +4215,7 @@ def _ni_prime_answers(state: dict[str, Any]) -> None:
         #
         # Override via the seed file's `external_optional.GHOST_BLOG_MODE`
         # field, which can be:
-        #   "auto"     — pick option 2 (auto-generate via local Gemma 4)
+        #   "auto"     — pick option 2 (auto-generate via local Qwen3.5)
         #                NOTE: this only works if mlx-vlm.server is already
         #                running on 127.0.0.1:11435 by the time step_blog_setup
         #                runs. In a fresh install that's true (mlx-vlm is

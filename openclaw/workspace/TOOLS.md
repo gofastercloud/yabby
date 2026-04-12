@@ -39,7 +39,7 @@ does not exist and never will.**
 ## Your Services
 
 - **mlx-vlm.server** on the host at `http://host.docker.internal:11435` —
-  serves `mlx-community/gemma-4-26b-a4b-it-4bit` (your model). You don't
+  serves `mlx-community/Qwen3.5-9B-4bit` (your model). You don't
   call this directly; the openclaw gateway routes your turns through it
   via the Prompt Shield container, which transparently screens for
   prompt injection. The egress firewall enforces that only the Prompt
