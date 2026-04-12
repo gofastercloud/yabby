@@ -7,7 +7,7 @@
 # remotely from your MacBook via install.sh.
 #
 # Usage (interactive — first-time users):
-#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
+#   curl -fsSL https://getyabby.com/bootstrap.sh | bash
 #   bash bootstrap.sh          # if already downloaded
 #
 # Usage (non-interactive — automated/repeat installs):
@@ -71,7 +71,7 @@ prompt_secret_or_env() {
   printf -v "$out" '%s' "$value"
 }
 
-REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
+REPO_URL="https://getyabby.com"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'

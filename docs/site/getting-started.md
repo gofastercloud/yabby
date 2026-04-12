@@ -72,7 +72,7 @@ Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
+curl -fsSL https://getyabby.com/bootstrap.sh | bash
 ```
 
 In roughly two minutes it installs Xcode CLT, Homebrew, Tailscale,
@@ -86,7 +86,7 @@ next. Write it down.
 On your MacBook:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
+curl -fsSL https://getyabby.com/install.sh | bash
 ```
 
 This clones the repo, installs dependencies, deposits an SSH key on
