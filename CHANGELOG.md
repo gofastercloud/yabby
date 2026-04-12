@@ -18,6 +18,38 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.3] — 2026-04-12 — bugfix: web_search, security hardening, RSS/wiki
+
+**Post-release bugfix.** Findings from four parallel Opus-led agent
+swarms that each did a deep code review of a different subsystem
+against the v0.7.2 codebase.
+
+### Fixed
+
+- **Agent `web_search` tool now works.** The SearXNG plugin in
+  openclaw 2026.3.24 defaults to disabled; `tools.web.search.provider:
+  "searxng"` was set but the plugin itself was never enabled so the
+  tool silently failed to register. Added
+  `plugins.entries.searxng.enabled: true` with the correct `baseUrl`
+  pointing at the SearXNG container.
+- **`wiki-compile.sh` feed cache format mismatch.** Article iteration
+  assumed bare-list format but `news-digest.sh` writes
+  `{"date","articles"}` wrappers. Iterating a dict yields its keys
+  not articles — all content was silently skipped. Fixed by detecting
+  both formats.
+- **`check-advisories.sh` race condition.** State file update was
+  non-atomic (append then sort-in-place). Overlapping cron runs could
+  corrupt the file or produce duplicate alerts. Fixed with
+  temp-file + `mv` (POSIX atomic rename).
+- **`wizard.py` shell quoting.** Unquoted `log_file` / `exit_file`
+  paths in the SSH-path tmux template. Fixed with `shlex.quote()`.
+- **`bootstrap.sh` sudo credential persistence.** Added `sudo -k` to
+  the cleanup trap so cached credentials are revoked when the script
+  exits, closing a privilege-persistence window.
+- **`.gitignore`** stale `~/.opendeclawed/` → `~/.yabby/`.
+- **`prompt-shield/pyproject.toml`** version synced to match main.
+- **Dozzle image digest** re-pinned from dress rehearsal.
+
 ## [0.7.2] — 2026-04-12 — getyabby.com cutover + post-rename fix-forward
 
 **Domain cutover, repo hygiene, wizard fixes, and headless-install
