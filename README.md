@@ -115,7 +115,11 @@ do it all in advance, you'll forget which is which.
 
 Setup is two phases: **bootstrap** (two minutes, keyboard at the Mini)
 and **install** (fifteen minutes plus model download, driven remotely
-from your MacBook — or locally if you prefer).
+from your MacBook — or locally if you prefer). Both scripts support a
+fully **non-interactive mode** driven by `YABBY_*` environment
+variables for automated / CI installs — see
+[`docs/install-env-vars.md`](docs/install-env-vars.md) for the
+manifest. The walkthrough below uses the friendlier interactive path.
 
 ### Phase 1 — Bootstrap the Mac Mini
 
@@ -123,7 +127,11 @@ from your MacBook — or locally if you prefer).
 > keyboard and monitor attached — it sets up SSH, joins Tailscale, and
 > enables FileVault, none of which can be done remotely on a fresh
 > macOS install. Phase 2 (the install proper) runs over SSH from your
-> MacBook.
+> MacBook. If you'd rather minimise keyboard time on the Mini, see
+> the "fully automated install on a fresh Mini" worked example in
+> [`docs/install-env-vars.md`](docs/install-env-vars.md) — it cuts
+> the on-Mini interaction down to a single `sudo systemsetup
+> -setremotelogin on` and drives everything else over SSH.
 
 Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
