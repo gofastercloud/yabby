@@ -19,6 +19,9 @@ on:
     branches: [main]
     paths:
       - "docs/site/**"
+      - "bootstrap.sh"
+      - "install.sh"
+      - "Brewfile"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -44,6 +47,20 @@ jobs:
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
+
+      # Stage the installer scripts + Brewfile inside the Jekyll source
+      # so they're published at https://getyabby.com/{bootstrap.sh,install.sh,Brewfile}.
+      # Pure copy step (not committed) — the canonical files stay in
+      # repo root. Anything that updates either the canonical files or
+      # this workflow re-triggers a Pages build via the paths filter
+      # above so the served copies stay in sync with main.
+      - name: Stage installer scripts for publication
+        run: |
+          set -euo pipefail
+          cp bootstrap.sh docs/site/bootstrap.sh
+          cp install.sh   docs/site/install.sh
+          cp Brewfile     docs/site/Brewfile
+          ls -l docs/site/{bootstrap.sh,install.sh,Brewfile}
 
       - name: Build with Jekyll
         uses: actions/jekyll-build-pages@v1

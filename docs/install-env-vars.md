@@ -107,7 +107,7 @@ ssh dave@claw.tailnet.ts.net 'bash -s' <<'BOOTSTRAP'
   export YABBY_TZ=Australia/Sydney
   export YABBY_FV=auto
   export YABBY_TS_AUTHKEY=tskey-auth-REPLACE_ME_REPLACE_ME
-  curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/bootstrap.sh | bash
+  curl -fsSL https://getyabby.com/bootstrap.sh | bash
 BOOTSTRAP
 
 # 3. Drive install.sh on the MacBook, fully non-interactive.
@@ -116,7 +116,7 @@ export YABBY_MINI_HOST=claw
 export YABBY_MINI_USER=dave
 export YABBY_REPO_DIR=$HOME/Code/yabby
 export YABBY_SSH_PASSPHRASE='your-strong-passphrase'
-curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
+curl -fsSL https://getyabby.com/install.sh | bash
 
 # 4. install.sh launches the wizard, which is driven by ~/.yabby/seed.json.
 # See docs/seed-file.md for the seed file schema.

@@ -10,7 +10,7 @@
 #   - curl
 #
 # Usage (interactive — first-time users):
-#   curl -fsSL https://raw.githubusercontent.com/gofastercloud/yabby/main/install.sh | bash
+#   curl -fsSL https://getyabby.com/install.sh | bash
 #   bash install.sh          # if already downloaded / in a clone
 #
 # Usage (non-interactive — automated/repeat installs):
@@ -59,7 +59,7 @@ prompt_or_env() {
   printf -v "$out" '%s' "${value:-$default}"
 }
 
-REPO_URL="https://raw.githubusercontent.com/gofastercloud/yabby/main"
+REPO_URL="https://getyabby.com"
 REPO_HTTPS="https://github.com/gofastercloud/yabby.git"
 SSH_KEY="$HOME/.ssh/yabby"
 SSH_CONFIG="$HOME/.ssh/config"
