@@ -1750,14 +1750,14 @@ def step_agent_name(state: dict) -> None:
 
     Runs BEFORE step_domain_email (despite its high ID, which is historical).
     The name chosen here seeds the email local-part default in the next step
-    via slugify_email — e.g. "Border Squirrel" → border_squirrel@example.com.
+    via slugify_email — e.g. "Mac Mini" → mac_mini@example.com.
     """
     console.rule("[bold]Step 19 — Agent Name[/bold]")
     console.print(
         "Your OpenClaw agent needs a name. This is the persona it uses "
         "in Telegram messages, email signatures, and the blog. It will "
         "also seed the assistant's email address in the next step, e.g. "
-        "'Border Squirrel' → border_squirrel@your-domain.com.\n"
+        "'Mac Mini' → mac_mini@your-domain.com.\n"
     )
 
     default_name = state["data"].get("agent_name", "Yabby")
@@ -3730,8 +3730,8 @@ STEPS = [
     (2,  "Install Directory",        step_install_dir),
     (3,  "mlx-vlm + Model",          step_mlx_model),
     # Agent name comes BEFORE domain+email so the email local-part can be
-    # slugified from the name the user just picked (e.g. "Border Squirrel"
-    # → border_squirrel@example.com). Both steps keep their original IDs
+    # slugified from the name the user just picked (e.g. "Mac Mini"
+    # → mac_mini@example.com). Both steps keep their original IDs
     # (19 / 4) — the ID is just a state key, the list order decides when
     # each step runs.
     (19, "Agent Name",               step_agent_name),
