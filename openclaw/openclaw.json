@@ -156,8 +156,9 @@
       // the prompt-injection defences and the agent-handover protocol
       // exactly when they're needed. Bumped to 16384/32768 so SOUL,
       // HEARTBEAT, AGENTS, and TOOLS all land intact. Total system
-      // prompt is still well inside the 32k context window of gemma4:26b
-      // (and any larger MLX-served replacement).
+      // prompt is still well inside the 32k context window of
+      // mlx-community/gemma-4-26b-a4b-it-4bit (and any larger
+      // MLX-served replacement).
       "bootstrapMaxChars": 16384,
       "bootstrapTotalMaxChars": 32768
       // Note: do NOT set agents.defaults.skills here. Per OpenClaw docs,
