@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # openclaw/skills/manage-feeds/scripts/manage-feeds.sh
 # Manage the centralised feed config at ~/.yabby/feeds.json.
+# Uses Node.js for JSON ops (always available in the openclaw gateway container).
 #
 # Usage:
 #   manage-feeds.sh list [--category X] [--tier X]
@@ -10,7 +11,15 @@
 #   manage-feeds.sh disable <name>
 set -euo pipefail
 
-FEEDS_FILE="${HOME}/.yabby/feeds.json"
+# Inside the container, ~/.yabby is bind-mounted at ~/.openclaw.
+# On the host, it's at ~/.yabby. Try both.
+if [[ -f "${HOME}/.openclaw/feeds.json" ]]; then
+  FEEDS_FILE="${HOME}/.openclaw/feeds.json"
+elif [[ -f "${HOME}/.yabby/feeds.json" ]]; then
+  FEEDS_FILE="${HOME}/.yabby/feeds.json"
+else
+  FEEDS_FILE="${HOME}/.yabby/feeds.json"
+fi
 
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
 
@@ -21,175 +30,85 @@ shift || true
 
 case "$cmd" in
   list)
-    python3 - "$FEEDS_FILE" "$@" <<'PYEOF'
-import json, sys
-
-feeds_file = sys.argv[1]
-args = sys.argv[2:]
-
-# Parse optional --category and --tier filters
-category = None
-tier = None
-i = 0
-while i < len(args):
-    if args[i] == "--category" and i + 1 < len(args):
-        category = args[i + 1]
-        i += 2
-    elif args[i] == "--tier" and i + 1 < len(args):
-        tier = args[i + 1]
-        i += 2
-    else:
-        i += 1
-
-with open(feeds_file, "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-
-feeds = data.get("feeds", [])
-if category:
-    feeds = [f for f in feeds if f.get("category") == category]
-if tier:
-    feeds = [f for f in feeds if f.get("tier") == tier]
-
-if not feeds:
-    print("No feeds match the given filters.")
-    sys.exit(0)
-
-# Print table
-print(f"{'Name':<35} {'Category':<12} {'Tier':<12} {'Poll':<8} {'Enabled'}")
-print("-" * 80)
-for f in feeds:
-    status = "yes" if f.get("enabled", True) else "NO"
-    print(f"{f['name']:<35} {f.get('category',''):<12} {f.get('tier',''):<12} {f.get('poll_interval',''):<8} {status}")
-print(f"\n{len(feeds)} feed(s) shown.")
-PYEOF
+    FEEDS_FILE="$FEEDS_FILE" node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(process.env.FEEDS_FILE, "utf8"));
+let feeds = data.feeds || [];
+const args = process.argv.slice(1);
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--category" && args[i+1]) { const c = args[++i]; feeds = feeds.filter(f => f.category === c); }
+  if (args[i] === "--tier" && args[i+1]) { const t = args[++i]; feeds = feeds.filter(f => f.tier === t); }
+}
+if (!feeds.length) { console.log("No feeds match the given filters."); process.exit(0); }
+console.log("Name".padEnd(35) + "Category".padEnd(12) + "Tier".padEnd(12) + "Poll".padEnd(8) + "Enabled");
+console.log("-".repeat(80));
+feeds.forEach(f => {
+  const status = f.enabled !== false ? "yes" : "NO";
+  console.log(f.name.padEnd(35) + (f.category||"").padEnd(12) + (f.tier||"").padEnd(12) + (f.poll_interval||"").padEnd(8) + status);
+});
+console.log("\n" + feeds.length + " feed(s) shown.");
+' -- "$@"
     ;;
 
   add)
     [[ $# -ge 4 ]] || die "Usage: manage-feeds.sh add <url> <name> <category> <tier> [poll_interval]"
     url="$1"; name="$2"; category="$3"; tier="$4"; poll="${5:-4h}"
-    python3 - "$FEEDS_FILE" "$url" "$name" "$category" "$tier" "$poll" <<'PYEOF'
-import json, sys, os, tempfile
-
-feeds_file = sys.argv[1]
-url        = sys.argv[2]
-name       = sys.argv[3]
-category   = sys.argv[4]
-tier       = sys.argv[5]
-poll       = sys.argv[6]
-
-valid_categories = {"advisory", "security", "tech", "world"}
-valid_tiers = {"immediate", "digest", "enrichment"}
-valid_polls = {"30m", "4h", "12h", "daily"}
-
-if category not in valid_categories:
-    print(f"ERROR: category must be one of {valid_categories}", file=sys.stderr)
-    sys.exit(1)
-if tier not in valid_tiers:
-    print(f"ERROR: tier must be one of {valid_tiers}", file=sys.stderr)
-    sys.exit(1)
-if poll not in valid_polls:
-    print(f"ERROR: poll_interval must be one of {valid_polls}", file=sys.stderr)
-    sys.exit(1)
-
-with open(feeds_file, "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-
-# Check for duplicate URL
-for f in data.get("feeds", []):
-    if f["url"] == url:
-        print(f"ERROR: feed with URL {url} already exists ('{f['name']}')", file=sys.stderr)
-        sys.exit(1)
-
-new_feed = {
-    "name": name,
-    "url": url,
-    "category": category,
-    "tier": tier,
-    "poll_interval": poll,
-    "enabled": True,
-}
-data.setdefault("feeds", []).append(new_feed)
-
-# Atomic write
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(feeds_file), suffix=".tmp")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(data, fh, ensure_ascii=False, indent=2)
-    fh.write("\n")
-os.replace(tmp, feeds_file)
-
-print(f"Added: {name} ({category}/{tier}, poll {poll})")
-print(f"URL: {url}")
-print(f"Feed will auto-flow into the wiki knowledge base on the next cache cycle.")
-PYEOF
+    FEEDS_FILE="$FEEDS_FILE" FEED_URL="$url" FEED_NAME="$name" FEED_CAT="$category" FEED_TIER="$tier" FEED_POLL="$poll" node -e '
+const fs = require("fs"), os = require("os"), path = require("path");
+const {FEEDS_FILE, FEED_URL, FEED_NAME, FEED_CAT, FEED_TIER, FEED_POLL} = process.env;
+const validCats = new Set(["advisory","security","tech","world"]);
+const validTiers = new Set(["immediate","digest","enrichment"]);
+const validPolls = new Set(["30m","4h","12h","daily"]);
+if (!validCats.has(FEED_CAT)) { console.error("ERROR: category must be one of: " + [...validCats].join(", ")); process.exit(1); }
+if (!validTiers.has(FEED_TIER)) { console.error("ERROR: tier must be one of: " + [...validTiers].join(", ")); process.exit(1); }
+if (!validPolls.has(FEED_POLL)) { console.error("ERROR: poll_interval must be one of: " + [...validPolls].join(", ")); process.exit(1); }
+const data = JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8"));
+if ((data.feeds||[]).some(f => f.url === FEED_URL)) { console.error("ERROR: feed with that URL already exists"); process.exit(1); }
+data.feeds = data.feeds || [];
+data.feeds.push({name: FEED_NAME, url: FEED_URL, category: FEED_CAT, tier: FEED_TIER, poll_interval: FEED_POLL, enabled: true});
+const tmp = FEEDS_FILE + ".tmp." + process.pid;
+fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+fs.renameSync(tmp, FEEDS_FILE);
+console.log("Added: " + FEED_NAME + " (" + FEED_CAT + "/" + FEED_TIER + ", poll " + FEED_POLL + ")");
+console.log("URL: " + FEED_URL);
+console.log("Feed will auto-flow into the wiki knowledge base on the next cache cycle.");
+'
     ;;
 
   remove)
     [[ $# -ge 1 ]] || die "Usage: manage-feeds.sh remove <name>"
-    name="$1"
-    python3 - "$FEEDS_FILE" "$name" <<'PYEOF'
-import json, sys, os, tempfile
-
-feeds_file = sys.argv[1]
-name       = sys.argv[2]
-
-with open(feeds_file, "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-
-feeds = data.get("feeds", [])
-name_lower = name.lower()
-before = len(feeds)
-data["feeds"] = [f for f in feeds if f["name"].lower() != name_lower]
-
-if len(data["feeds"]) == before:
-    print(f"ERROR: no feed named '{name}' found", file=sys.stderr)
-    sys.exit(1)
-
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(feeds_file), suffix=".tmp")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(data, fh, ensure_ascii=False, indent=2)
-    fh.write("\n")
-os.replace(tmp, feeds_file)
-
-print(f"Removed: {name}")
-PYEOF
+    FEEDS_FILE="$FEEDS_FILE" FEED_NAME="$1" node -e '
+const fs = require("fs");
+const {FEEDS_FILE, FEED_NAME} = process.env;
+const data = JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8"));
+const before = (data.feeds||[]).length;
+data.feeds = (data.feeds||[]).filter(f => f.name.toLowerCase() !== FEED_NAME.toLowerCase());
+if (data.feeds.length === before) { console.error("ERROR: no feed named \"" + FEED_NAME + "\" found"); process.exit(1); }
+const tmp = FEEDS_FILE + ".tmp." + process.pid;
+fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+fs.renameSync(tmp, FEEDS_FILE);
+console.log("Removed: " + FEED_NAME);
+'
     ;;
 
   enable|disable)
     [[ $# -ge 1 ]] || die "Usage: manage-feeds.sh ${cmd} <name>"
-    name="$1"
-    target_state="true"
-    [[ "$cmd" == "disable" ]] && target_state="false"
-    python3 - "$FEEDS_FILE" "$name" "$target_state" <<'PYEOF'
-import json, sys, os, tempfile
-
-feeds_file   = sys.argv[1]
-name         = sys.argv[2]
-target_state = sys.argv[3] == "true"
-
-with open(feeds_file, "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-
-found = False
-name_lower = name.lower()
-for f in data.get("feeds", []):
-    if f["name"].lower() == name_lower:
-        f["enabled"] = target_state
-        found = True
-        break
-
-if not found:
-    print(f"ERROR: no feed named '{name}' found", file=sys.stderr)
-    sys.exit(1)
-
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(feeds_file), suffix=".tmp")
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    json.dump(data, fh, ensure_ascii=False, indent=2)
-    fh.write("\n")
-os.replace(tmp, feeds_file)
-
-action = "Enabled" if target_state else "Disabled"
-print(f"{action}: {name}")
-PYEOF
+    target="true"; [[ "$cmd" == "disable" ]] && target="false"
+    FEEDS_FILE="$FEEDS_FILE" FEED_NAME="$1" TARGET="$target" node -e '
+const fs = require("fs");
+const {FEEDS_FILE, FEED_NAME, TARGET} = process.env;
+const targetState = TARGET === "true";
+const data = JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8"));
+let found = false;
+for (const f of (data.feeds||[])) {
+  if (f.name.toLowerCase() === FEED_NAME.toLowerCase()) { f.enabled = targetState; found = true; break; }
+}
+if (!found) { console.error("ERROR: no feed named \"" + FEED_NAME + "\" found"); process.exit(1); }
+const tmp = FEEDS_FILE + ".tmp." + process.pid;
+fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+fs.renameSync(tmp, FEEDS_FILE);
+console.log((targetState ? "Enabled" : "Disabled") + ": " + FEED_NAME);
+'
     ;;
 
   *)
