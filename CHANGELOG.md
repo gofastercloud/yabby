@@ -18,6 +18,27 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.8] — 2026-04-13 — cron path fixes + agent discipline
+
+### Fixed
+
+- **Container path mismatch in all cron messages.** Cron jobs referenced
+  `~/.yabby/` which doesn't exist inside the gateway container — the
+  host's `~/.yabby/` is bind-mounted at `/home/node/.openclaw/`. All
+  cron messages now use absolute container paths. This was the root cause
+  of overnight "directory not found" errors and empty agent responses.
+
+### Changed
+
+- **SOUL.md: container environment section.** Documents the host→container
+  path mapping so the agent knows to use `/home/node/.openclaw/` paths.
+- **SOUL.md: cron turn discipline.** Explicit rules: max 3 tool calls per
+  turn, always produce a plain text summary, never ask questions in cron
+  responses, never return empty. Prevents the repetitive tool-call loops
+  and empty responses observed with Qwen3.5 9B.
+- **All cron job messages rewritten** with container-correct paths and
+  simpler instructions that Qwen3.5 9B can follow reliably.
+
 ## [0.7.7] — 2026-04-13 — image update monitoring + cron schedule tuning
 
 ### Added
