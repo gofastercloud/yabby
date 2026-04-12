@@ -18,6 +18,31 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.4] — 2026-04-12 — hardened openclaw gateway + prefill OOM fix
+
+### Security
+
+- **Slim openclaw gateway image: 34 → 2 critical CVEs.** Built from
+  upstream's `--build-arg OPENCLAW_VARIANT=slim` (node:24-bookworm-slim
+  base). Strips ImageMagick, zlib-dev, OpenEXR, libaom3, and SQLite-dev
+  — all build-time deps that were never cleaned up. Image shrinks from
+  2.4 GB to 1.55 GB. New `scripts/build-openclaw-slim.sh` automates the
+  build. The remaining 2 criticals are npm axios CVEs (upstream-only fix,
+  mitigated by egress firewall).
+- **Cloudflare/cloudflared pinned to SHA256 digest** in
+  `docker-compose.blog.yml`. Was the only unpinned image (policy violation).
+
+### Fixed
+
+- **Metal GPU OOM on cold prefill.** The full agent system prompt is
+  ~28k tokens (6k workspace + 22k tool definitions). Without chunking,
+  Metal tried to allocate a single command buffer for the entire prefill
+  and OOMed on M4 Pro 24 GB. Added `--prefill-step-size 2048` to the
+  mlx-vlm launchd plist. Validated: 28,351 tokens prefilled in 57s.
+- **Dress-rehearsal checklist: 115/115 verified** against live deployment.
+- **`.gitignore`** stale `~/.opendeclawed/` → `~/.yabby/`.
+- **`prompt-shield/pyproject.toml`** version synced.
+
 ## [0.7.3] — 2026-04-12 — bugfix: web_search, security hardening, RSS/wiki
 
 **Post-release bugfix.** Findings from four parallel Opus-led agent
