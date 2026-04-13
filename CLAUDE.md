@@ -185,17 +185,29 @@ If it conflicts with a user-level rule, user-level wins.
   `set -a; source ~/.yabby/secrets.env; set +a`.
 ## Scheduled work: `openclaw cron` is the default, launchd is the exception
 
-**The rule**: anything that **fetches external data**, **touches the
-LLM**, or **produces operator-visible results** runs via
-`openclaw cron` — the agent is the orchestrator, its tools do the
-work, and `cron.delivery.channel = telegram` (or `email`) is how
-results reach the operator. **launchd is reserved for system
-primitives** that have to run *around* the agent rather than *inside*
-it: the agent runtime supervisor itself, boot, health checks,
-backups, the mesh VPN, system updates.
+**The rule (revised v0.7.9)**: two categories of scheduled work:
 
-**Why**: Dave's stated principle is "no magic happening outside the
-openclaw ecosystem if we can avoid it". Concretely:
+1. **Single-turn agent tasks** → **openclaw cron**. The agent reads
+   data, classifies/summarises it in one turn, and delivers via
+   Telegram. Examples: email triage, calendar summary, reading
+   tool-results. The 9B model handles these reliably.
+
+2. **Multi-step generation pipelines** → **launchd** on the host.
+   Tasks that need: feed fetching → prompt construction → LLM call →
+   post-processing → delivery. These are Python-heavy scripts that
+   orchestrate the full pipeline themselves. Examples: daily blog,
+   news digest, advisory checks, vuln scans.
+
+**Why the split**: Qwen3.5 9B can't reliably chain 3+ tool calls in
+a single agent turn — it loops, produces empty responses, or
+shortcuts to dumping text instead of following multi-step procedures.
+Host-side scripts are deterministic: they always execute every step.
+The agent's strength is classification and summarisation in a single
+turn, not orchestration.
+
+**Why (original principle)**: Dave's stated principle is "no magic
+happening outside the openclaw ecosystem if we can avoid it".
+Concretely:
 
 - Every parallel scheduled pipeline on launchd is a second place to
   look when something goes wrong. Unifying on openclaw cron means
@@ -229,11 +241,10 @@ openclaw ecosystem if we can avoid it". Concretely:
 | `com.yabby.scan-images` | **launchd** | Needs grype/yq/jq/docker (host-only). Writes results to `~/.yabby/tool-results/grype/`. Telegrams directly on delta. |
 | `com.yabby.check-advisories` | **launchd** | Needs python3 (not in slim container). Polls CISA/MS-ISAC/HIBP/ACSC. Telegrams per-advisory. |
 | `com.yabby.daily-blog` | **launchd** | Needs python3 + mlx-vlm. Publishes to Ghost, Telegrams post URL. |
-| `news-digest` | **openclaw cron** | LLM-invoking (daily RSS → Qwen3.5 summary → Telegram). |
-| `email-prioritize` | **openclaw cron** | LLM-invoking (inbox triage). |
-| `rss-summarize` | **openclaw cron** | LLM-invoking (narrative summary of advisory feeds). |
-| `calendar-summary` | **openclaw cron** | LLM-invoking (daily agenda). |
-| `wiki-compile` | **openclaw cron** | LLM-invoking (weekly knowledge base build). |
+| `com.yabby.news-digest` | **launchd** | Fetches digest-tier feeds, builds prompt, dispatches to agent for LLM generation, Telegrams result. Needs python3. |
+| `com.yabby.wiki-compile` | **launchd** | Calls mlx-vlm directly for multi-turn wiki page generation. Needs python3. Mon/Wed/Fri 04:00. |
+| `email-prioritize` | **openclaw cron** | Single-turn: read inbox headers, classify, summarise. |
+| `calendar-summary` | **openclaw cron** | Single-turn: query Radicale, summarise events. |
 | `Container vuln scan` | **openclaw cron** | Agent reads `~/.yabby/tool-results/grype/` (written by launchd), summarises for operator. No exec. |
 | `com.yabby.check-image-updates` | **launchd** | `docker manifest inspect` against upstream registries. Writes to `~/.yabby/tool-results/image-updates/`. Telegrams on updates found. |
 | `Image update check` | **openclaw cron** | Agent reads image-updates + grype results, cross-references to recommend which updates resolve known CVEs. |

@@ -620,7 +620,88 @@ write_plist "com.yabby.daily-blog" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>"
 
-# ── 9. com.yabby.check-image-updates ─────────────────────────────────────
+# ── 9. com.yabby.news-digest ──────────────────────────────────────────────
+# Daily news digest. Fetches digest-tier RSS feeds, builds a structured
+# prompt, dispatches to OpenClaw agent for LLM generation, delivers to
+# Telegram. Moved from openclaw cron in v0.7.9: complex multi-step
+# generation works better as a host-side script than an agent turn.
+write_plist "com.yabby.news-digest" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.news-digest</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/news-digest.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>10</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/news-digest-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/news-digest-launchd.log</string>
+</dict>
+</plist>"
+
+# ── 10. com.yabby.wiki-compile ────────────────────────────────────────────
+# Mon/Wed/Fri wiki compilation. Reads feed cache, scores articles, calls
+# mlx-vlm directly for wiki page generation, writes to ~/.yabby/wiki/.
+write_plist "com.yabby.wiki-compile" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.wiki-compile</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${YABBY_DIR}/scripts/wiki-compile.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/wiki-compile-launchd.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/wiki-compile-launchd.log</string>
+</dict>
+</plist>"
+
+# ── 11. com.yabby.check-image-updates ────────────────────────────────────
 # Daily image update checker. Compares SHA256-pinned digests against
 # upstream registries. Writes results to ~/.yabby/tool-results/image-updates/.
 # The agent reads these results and cross-references with grype scan data

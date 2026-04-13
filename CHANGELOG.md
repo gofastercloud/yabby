@@ -18,6 +18,25 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.10] — 2026-04-13 — single-turn vs multi-step scheduling split
+
+### Changed
+
+- **Architectural rule: single-turn vs multi-step.** Codified in
+  CLAUDE.md. Single-turn tasks (classify, read results, summarise)
+  stay in openclaw cron — the 9B model handles these reliably.
+  Multi-step generation pipelines (feed fetch → prompt → LLM → publish)
+  move to host-side launchd scripts — deterministic, no model-dependent
+  tool chaining.
+- **News digest moved to launchd** (`com.yabby.news-digest`, daily
+  10:00). Script already existed and ran correctly on host.
+- **Wiki compile moved to launchd** (`com.yabby.wiki-compile`,
+  Mon/Wed/Fri 04:00). Calls mlx-vlm directly for page generation.
+- **RSS summarize removed.** Covered by news-digest.sh which fetches
+  and summarises the same feed data.
+- **4 openclaw cron jobs remain:** email prioritize, container vuln
+  scan, image update check, calendar summary — all single-turn.
+
 ## [0.7.9] — 2026-04-13 — Ghost hidden posts for digests + email fix
 
 ### Added

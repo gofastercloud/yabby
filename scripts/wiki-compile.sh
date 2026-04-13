@@ -2,7 +2,7 @@
 # scripts/wiki-compile.sh — Weekly LLM knowledge base compilation.
 #
 # Implements Karpathy's "LLM Knowledge Base" pattern for infosec:
-#   feed-cache/ (raw) → mlx-vlm.server 26B (librarian) → ~/.yabby/wiki/*.md
+#   feed-cache/ (raw) → mlx-vlm.server (librarian) → ~/.yabby/wiki/*.md
 #
 # Architecture note: this script calls mlx-vlm DIRECTLY via its OpenAI-compat
 # /v1/chat/completions endpoint (not via the OpenClaw gateway).
