@@ -3544,25 +3544,10 @@ def step_blog_setup(state: dict) -> None:
 OPENCLAW_CONTAINER = "yabby-openclaw-gateway-1"
 
 CRON_JOBS: list[dict[str, str]] = [
-    {
-        "name": "News digest",
-        "schedule": "0 10 * * *",
-        "message": (
-            "Create a daily news digest. Use exec to run: "
-            "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
-            "then read that file. Pick the 5 most important stories. "
-            "Write a rich digest with headlines, 2-3 sentence descriptions per "
-            "story, and source attributions. Format the body as valid HTML "
-            "(use <h2>, <p>, <a>, <ul>, <li> tags). "
-            "Then publish it as a hidden Ghost blog post by running: "
-            "bash /opt/yabby-scripts/publish-ghost-draft.sh "
-            '--title "Daily News Digest — YYYY-MM-DD" '
-            '--html "<your html content>" --tag digest '
-            "The script prints the post URL on stdout. "
-            "Send a Telegram message with just: "
-            '"Daily News Digest — YYYY-MM-DD\\n\\n<one-line summary of top story>\\n\\n<url>"'
-        ),
-    },
+    # News digest: moved to launchd (com.yabby.news-digest) in v0.7.9.
+    # Complex multi-step generation (fetch feeds → build prompt → LLM call →
+    # Telegram delivery) works better as a host-side script than an agent turn.
+    # Qwen3.5 9B can't reliably chain tool calls for this workflow.
     # Daily news roundup: moved to launchd (com.yabby.daily-blog) in v0.7.6.
     # Needs python3 + mlx-vlm which the slim gateway container lacks.
     {
@@ -3583,29 +3568,8 @@ CRON_JOBS: list[dict[str, str]] = [
             "Keep under 500 characters."
         ),
     },
-    {
-        "name": "RSS summarize",
-        "schedule": "45 7 * * *",
-        "message": (
-            "Generate a narrative summary of the last 24h of security "
-            "news. Use exec to run: "
-            "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
-            "then read that file. Write a thorough narrative summary of the "
-            "top 5-8 stories in 3-5 paragraphs. Focus on actionable security "
-            "items, CVEs, and threat intelligence. Include source links where "
-            "available. Format the body as valid HTML "
-            "(use <h2>, <p>, <a>, <ul>, <li>, <strong> tags). "
-            "Then publish it as a hidden Ghost blog post by running: "
-            "bash /opt/yabby-scripts/publish-ghost-draft.sh "
-            '--title "Security RSS Summary — YYYY-MM-DD" '
-            '--html "<your html content>" --tag rss-summary '
-            "The script prints the post URL on stdout. "
-            "Send a Telegram message with just: "
-            '"Security RSS Summary — YYYY-MM-DD\\n\\n'
-            "<one-line highlight of most critical item>"
-            '\\n\\n<url>"'
-        ),
-    },
+    # RSS summarize: removed in v0.7.9. Covered by news-digest.sh (launchd)
+    # which already fetches and summarises the same feed data.
     {
         "name": "Calendar summary",
         "schedule": "55 7 * * *",
@@ -3616,16 +3580,8 @@ CRON_JOBS: list[dict[str, str]] = [
             "flag anything starting within 2 hours."
         ),
     },
-    {
-        "name": "Wiki compile",
-        "schedule": "0 4 * * 1,3,5",
-        "message": (
-            "Compile the wiki knowledge base. Use exec to list files "
-            "in /home/node/.openclaw/feed-cache/ from the last 7 days, "
-            "then read them. Write wiki pages to "
-            "/home/node/.openclaw/wiki/ and update INDEX.md."
-        ),
-    },
+    # Wiki compile: moved to launchd (com.yabby.wiki-compile) in v0.7.9.
+    # Calls mlx-vlm directly for multi-turn page generation. Needs python3.
     # Advisory check: moved to launchd (com.yabby.check-advisories) in v0.7.6.
     # Needs python3 which the slim gateway container lacks. The launchd job
     # Telegrams per-advisory alerts directly and writes results to
