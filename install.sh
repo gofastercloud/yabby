@@ -174,37 +174,29 @@ fi
 command -v uv &>/dev/null || die "uv not on PATH after install"
 ok "uv: $(uv --version)"
 
-# mlx-vlm — the inference backend. We use mlx-vlm (not mlx-lm) because the
-# text-only mlx_lm.server in v0.31.2 does NOT expose --kv-bits / --kv-quant-scheme
-# flags, and without TurboQuant KV cache compression Qwen3.5 9B's fp16
-# KV cache overflows the 24 GB wired-memory ceiling on our ~20k token agent
-# prompts. mlx_vlm.server (0.4.4+ upstream, or a pinned fork) has --kv-bits
-# 3 --kv-quant-scheme turboquant. Note: an earlier version of this script
-# pinned "mlx-vlm==0.9.0" but upstream Blaizzy/mlx-vlm has no 0.9.0 release —
-# uv silently resolved that to 0.4.4. Pin is now omitted so uv picks the
-# latest compatible release; see docs/prompt-cache/ for a pinned-fork
-# alternative that also adds prompt_cache_key support.
-# --with torchvision: Qwen3.5 is a VLM architecture (Qwen3_5ForConditionalGeneration)
-# and mlx_vlm requires torchvision for its Qwen3VLVideoProcessor even though
-# we only use text inference.
-# See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full write-up.
-if ! command -v mlx_vlm.server &>/dev/null; then
-  info "Installing mlx-vlm via uv tool install..."
-  uv tool install mlx-vlm --with torchvision \
-    || die "uv tool install mlx-vlm failed"
+# mlx-lm — the inference backend. Dual-model architecture (v0.8.0):
+#   Port 11435: Qwen3-8B (tool calling, 86% accuracy, 4.3 GB)
+#   Port 11436: Qwen3.5-9B (reasoning/generation, 5.6 GB)
+# Both run mlx_lm.server with --kv-bits 3 for KV cache quantization.
+# The --kv-bits flag is added by scripts/apply-mlx-patches.sh (local patch
+# exposing the library's existing generate_step kv_bits parameter on the
+# server CLI). Upstream PR pending.
+#
+# History: v0.4.0-v0.7.x used mlx_vlm.server which had native --kv-bits
+# but lacked support for many model architectures. Migrated to mlx_lm.server
+# in v0.8.0 because it has broader model support (12 tool parsers, native
+# prompt caching, concurrent decode) and the KV quant was a ~30-line patch.
+if ! command -v mlx_lm.server &>/dev/null; then
+  info "Installing mlx-lm via uv tool install..."
+  uv tool install mlx-lm \
+    || die "uv tool install mlx-lm failed"
 fi
-command -v mlx_vlm.server &>/dev/null || die "mlx_vlm.server not on PATH after install"
-ok "mlx-vlm installed"
+command -v mlx_lm.server &>/dev/null || die "mlx_lm.server not on PATH after install"
+ok "mlx-lm installed"
 
-# Apply local patches to mlx-lm and mlx-vlm that fix two upstream bugs:
-#   1. mlx_lm/tool_parsers/gemma4.py raises ValueError on empty matches
-#      instead of returning []. This propagates out of the HTTP handler
-#      and drops the connection, manifesting as gateway timeouts.
-#   2. mlx_vlm/server.py streaming path leaks raw <|tool_call>...<tool_call|>
-#      markup as content deltas before emitting structured tool_calls at
-#      the end. OpenAI-compatible clients (OpenClaw's gateway) end up with
-#      both the raw text and parsed calls, and trust the wrong one.
-# Both are applied by scripts/apply-mlx-patches.sh (idempotent).
+# Apply local patch: expose --kv-bits on mlx_lm.server CLI.
+# The library already supports KV cache quantization in generate_step();
+# the server just didn't expose it as CLI flags. See docs/upstream-prs/.
 #
 # Locate the patch script in priority order:
 #   1. PROJECT_DIR override (operator can point us at an explicit clone)

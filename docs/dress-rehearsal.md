@@ -24,7 +24,7 @@ end-to-end.
 - Empty `~/.yabby/` (secrets.env, .env, config, radicale data, workspace, logs, all runtime state)
 - No Docker containers, images, volumes, or networks for this project
 - No `com.yabby.*` launchd agents
-- No mlx-vlm install (`uv tool uninstall mlx-vlm` → reinstall)
+- No mlx-lm install (`uv tool uninstall mlx-lm` → reinstall)
 - No local mlx patches applied (re-applied by `apply-mlx-patches.sh`)
 
 **NOT simulated (preserved to avoid re-auth flows the user can't complete remotely):**
@@ -33,7 +33,7 @@ end-to-end.
 - Resend domain verification (DNS stays as-is)
 - Homebrew installs
 - The `uv` binary
-- The ~5.6 GB Qwen3.5 HuggingFace model cache at `~/.cache/huggingface/hub/models--mlx-community--Qwen3.5-9B-4bit` (preserving saves ~1 min of re-download per run and tests nothing new; pass `--nuke-hf-cache` to the reset script for a truly-fresh simulation)
+- The ~10 GB HuggingFace model caches at `~/.cache/huggingface/hub/models--mlx-community--Qwen3-8B-4bit` and `~/.cache/huggingface/hub/models--mlx-community--Qwen3.5-9B-4bit` (preserving saves ~2 min of re-download per run and tests nothing new; pass `--nuke-hf-cache` to the reset script for a truly-fresh simulation)
 
 If you want a **full** clean-machine test, reinstall macOS from scratch
 on a spare Mini — that's the only way to test `install.sh`'s Homebrew /
@@ -102,7 +102,8 @@ seed = {
         'OWNER_EMAIL':     env.get('OWNER_EMAIL')     or se.get('OWNER_EMAIL', ''),
         'ASSISTANT_EMAIL': env.get('ASSISTANT_EMAIL') or se.get('ASSISTANT_EMAIL', ''),
         'AGENT_NAME':      env.get('AGENT_NAME')      or se.get('AGENT_NAME', 'assistant'),
-        'MLX_MODEL_ID':    env.get('MLX_MODEL_ID')    or 'mlx-community/Qwen3.5-9B-4bit',
+        'MLX_TOOL_MODEL_ID':   env.get('MLX_TOOL_MODEL_ID')   or 'mlx-community/Qwen3-8B-4bit',
+        'MLX_REASON_MODEL_ID': env.get('MLX_REASON_MODEL_ID') or 'mlx-community/Qwen3.5-9B-4bit',
         'BACKUP_DEST':     cfg.get('BACKUP_DEST')     or env.get('BACKUP_DEST') or None,
     },
     'external_required': {k: se.get(k, '') for k in (
@@ -176,7 +177,7 @@ After the reset, verify:
 ls ~/.yabby/                          # empty
 docker ps -a                                 # no yabby-* containers
 launchctl list | grep yabby           # no entries
-which mlx_vlm.server                         # not on PATH
+which mlx_lm.server 2>/dev/null               # not on PATH
 ```
 
 ## Step 4 — Restore the seed
@@ -189,10 +190,10 @@ install -m 0600 /tmp/od-seed.json ~/.yabby/seed.json
 `install` (the BSD/Coreutils tool, not `install.sh`) is used instead of
 `cp -f` so the mode bits are set atomically with the copy.
 
-## Step 5 — Reinstall mlx-vlm + apply patches
+## Step 5 — Reinstall mlx-lm + apply patches
 
 ```bash
-uv tool install mlx-vlm
+uv tool install mlx-lm
 bash scripts/apply-mlx-patches.sh
 ```
 
@@ -200,14 +201,13 @@ This is what `install.sh` would do on a fresh Mac. We're skipping the
 rest of `install.sh` because it's designed for the admin-MacBook →
 Mini SSH flow and has interactive prompts for the Mini hostname.
 
-Re-apply-mlx-patches.sh is idempotent and writes LOCAL PATCH markers into
-the installed `mlx_lm/tool_parsers/gemma4.py` and
-`mlx_vlm/server.py`. Confirm both are present:
+`apply-mlx-patches.sh` is idempotent and writes a LOCAL PATCH marker into
+the installed `mlx_lm/server.py` (the `--kv-bits` CLI flag). Confirm
+it's present:
 
 ```bash
 grep -l "LOCAL PATCH (yabby" \
-  ~/.local/share/uv/tools/mlx-vlm/lib/python*/site-packages/mlx_lm/tool_parsers/gemma4.py \
-  ~/.local/share/uv/tools/mlx-vlm/lib/python*/site-packages/mlx_vlm/server.py
+  ~/.local/share/uv/tools/mlx-lm/lib/python*/site-packages/mlx_lm/server.py
 ```
 
 ## Step 6 — Run the wizard non-interactively
@@ -320,13 +320,14 @@ Diagnosis:
 ls -lh ~/.yabby/agents/assistant/sessions/*.jsonl
 wc -l  ~/.yabby/agents/assistant/sessions/*.jsonl
 
-# mlx-vlm err log — look for Metal OOM during cold prefill
+# mlx-lm err logs — look for Metal OOM during cold prefill
 grep -E "Insufficient Memory|METAL.*Command buffer" \
-  ~/Library/Logs/yabby/mlx-vlm.err.log | tail -5
+  ~/Library/Logs/yabby/mlx-lm-tool.err.log \
+  ~/Library/Logs/yabby/mlx-lm-reason.err.log | tail -5
 ```
 
 If you see >100 lines in any session JSONL AND `Insufficient Memory`
-in the mlx-vlm err log, that's this bug. Fix:
+in the mlx-lm err log, that's this bug. Fix:
 
 ```bash
 # Drop the bloated session, let the gateway recreate it
@@ -362,11 +363,11 @@ macOS launchd can get into a bad state after many rapid
 increasing order of disruption:
 
 1. Wait 30-60 s and retry.
-2. `launchctl remove com.yabby.mlx-vlm` (legacy API), then re-bootstrap.
+2. `launchctl remove com.yabby.mlx-lm-tool` (legacy API), then re-bootstrap.
 3. Log out and back in.
 4. Reboot.
 
-As a short-term workaround for a stuck rebuild, start `mlx_vlm.server`
+As a short-term workaround for a stuck rebuild, start `mlx_lm.server`
 manually under `nohup` and proceed with the rest of the rebuild —
 launchd management is orthogonal to the rest of the stack working.
 
@@ -391,11 +392,10 @@ htpasswd config errors are the usual culprit.
 
 ### `[METAL] Command buffer execution failed: Insufficient Memory`
 
-Mlx-vlm OOMing Metal during prefill. The `--prefill-step-size 4096`
-experiment was reverted for exactly this reason (see `b06d9cd`); if
-this resurfaces after a fresh install, something else in the launch
-config changed. Check the `com.yabby.mlx-vlm` plist's
-`ProgramArguments` — should NOT include `--prefill-step-size 4096`.
+mlx-lm OOMing Metal during prefill. With two models loaded
+simultaneously, memory pressure is higher. Check the
+`com.yabby.mlx-lm-tool` and `com.yabby.mlx-lm-reason` plists'
+`ProgramArguments` — both should include `--kv-bits 3`.
 
 ### `GatewaySecretRefUnavailableError` in cron registration
 
@@ -435,8 +435,8 @@ rehearsal does not.
 
 | Gap | Why it matters |
 |-----|---------------|
-| **First-time HF model download** | The HF cache (~5.6 GB) is preserved across rehearsals. A truly fresh install pulls it from Hugging Face — any HF outage during install = stuck mid-wizard. |
-| **First-time mlx-vlm wheel download** | uv pulls Python wheels for the exact Python version on the Mini. We test on Python 3.13; a fresh macOS 14 install may have a different default. |
+| **First-time HF model download** | The HF caches (~10 GB total for both models) are preserved across rehearsals. A truly fresh install pulls them from Hugging Face — any HF outage during install = stuck mid-wizard. |
+| **First-time mlx-lm wheel download** | uv pulls Python wheels for the exact Python version on the Mini. We test on Python 3.13; a fresh macOS 14 install may have a different default. |
 | **Cloudflare tunnel CREATE path** | Our wizard creates the tunnel via REST API on first run. Every rehearsal preserves the tunnel id, so we test the **idempotent reuse** path on every pass — we have not exercised the create-from-scratch path since v0.4.0. |
 | **Resend domain verification** | DKIM/SPF/DMARC DNS records, plus Resend's own domain validation. We use the already-verified `getyabby.com`. A fresh install with a fresh domain has to wait for DNS propagation + Resend's verification check. |
 | **The interactive wizard (no `--seed`)** | Every rehearsal uses `--seed` non-interactive mode. The Rich TUI prompt code paths are completely untested in the rehearsal. |
@@ -451,12 +451,12 @@ rehearsal does not.
 | **External backup drive** | We use `/tmp/yabby/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
 | **`scripts/restore.sh`** | Backups happen, restore has never been exercised. |
 | **`scripts/update.sh`** (the canonical update path) | Wired as a launchd job but the manual run + diff review hasn't been part of the rehearsal flow. |
-| **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail at KV cache sizes for our agent prompts — `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen model. |
+| **Apple Silicon hardware variance** | Our M4 Pro 24 GB is best-case. M2 Pro 16 GB will fail — both models loaded simultaneously consume ~10 GB of weights alone. `CLAUDE.md` acknowledges 24 GB is the real floor but the wizard doesn't gate hardware checks against the chosen models. |
 | **Different macOS versions** | Testing on macOS 14+; version differences may matter for `defaults write` semantics, launchd behaviour, and shell defaults. |
 
 ### Low-risk (well-tested)
 
-Everything else — wizard step logic, container stack startup, mlx-vlm
+Everything else — wizard step logic, container stack startup, mlx-lm
 installation + patches, scheduled skills, blog provisioning, the
 release workflow, the unit-test suite. This is what the rehearsal
 **does** exercise, every iteration.

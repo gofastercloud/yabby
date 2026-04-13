@@ -607,9 +607,9 @@ NODE
   docker exec "$CONTAINER" rm -f /tmp/yabby-theme.zip 2>/dev/null || true
 }
 
-# Generate a fresh welcome post body via the local mlx-vlm server.
+# Generate a fresh welcome post body via the local mlx-lm server.
 #
-# Calls /v1/chat/completions on 127.0.0.1:11435 with a prompt that asks for
+# Calls /v1/chat/completions on 127.0.0.1:11436 with a prompt that asks for
 # a 120-200 word welcome post in HTML format. Returns the HTML body on
 # stdout, or an empty string if the LLM call fails (caller treats empty
 # as "skip the welcome-post replacement, leave the Ghost default in place").
@@ -618,15 +618,15 @@ NODE
 # be overridden by setting MLX_MODEL_ID; defaults to the Qwen3.5-9B
 # checkpoint that ships with the project.
 generate_welcome_post_body() {
-  local mlx_url="http://127.0.0.1:${MLX_PORT:-11435}/v1/chat/completions"
+  local mlx_url="http://127.0.0.1:${MLX_REASON_PORT:-${MLX_PORT:-11436}}/v1/chat/completions"
   local model="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
-  # Probe with a generous timeout — mlx-vlm's /v1/models endpoint serializes
+  # Probe with a generous timeout — mlx-lm's /v1/models endpoint serializes
   # behind any in-flight chat-completion request, so a 5-second probe was
   # racing back-to-back generation calls during dress-rehearsal Pass 3 and
-  # falsely returning "mlx-vlm not reachable" when the server was just busy.
+  # falsely returning "mlx-lm not reachable" when the server was just busy.
   # 30 seconds is comfortable for both cold starts and back-to-back calls.
-  if ! curl -sf -m 30 "http://127.0.0.1:${MLX_PORT:-11435}/v1/models" >/dev/null 2>&1; then
-    log "generate_welcome_post_body: mlx-vlm not reachable on ${mlx_url} after 30s probe, skipping"
+  if ! curl -sf -m 30 "http://127.0.0.1:${MLX_REASON_PORT:-${MLX_PORT:-11436}}/v1/models" >/dev/null 2>&1; then
+    log "generate_welcome_post_body: mlx-lm not reachable on ${mlx_url} after 30s probe, skipping"
     return 1
   fi
   local prompt="Write a short welcome post for a personal blog called '${BLOG_TITLE}'. The blog is hosted on a self-installed local AI agent stack and the post should sound playful, slightly cynical, and honest about what visitors will find here. Voice: first person plural ('we' for the operator + their AI agent). Tone: witty, off-grid, anti-cloud, mildly irreverent. Length: 120-200 words. Format: pure HTML body content using <p>, <em>, <strong>, and <a> tags. DO NOT include <html>, <head>, <body>, or any wrapper tags. DO NOT include the post title -- just the body. DO NOT include code fences. Start with the first paragraph directly."
@@ -661,7 +661,7 @@ except Exception as e:
 PY
 )
   if [[ -z "$body" ]]; then
-    log "generate_welcome_post_body: empty body returned from mlx-vlm, skipping"
+    log "generate_welcome_post_body: empty body returned from mlx-lm, skipping"
     return 1
   fi
   printf '%s' "$body"
@@ -676,7 +676,7 @@ PY
 # the welcome page in the admin UI.
 #
 # Logic:
-#   1. Generate a welcome post body via the local mlx-vlm server.
+#   1. Generate a welcome post body via the local mlx-lm server.
 #   2. Login via session cookie (same pattern as apply_site_settings).
 #   3. List posts. If a default seed post is present (slug coming-soon
 #      or welcome AND author is the owner), DELETE it.

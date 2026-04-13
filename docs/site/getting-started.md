@@ -24,7 +24,7 @@ page is the thing to read **before** you run the installer.
 **Hardware**
 
 - Apple Silicon Mac (M2 Pro or later recommended)
-- **24 GB+ unified memory** for the default 9B-parameter model (KV cache needs the headroom)
+- **24 GB+ unified memory** for the dual-model stack (8B tool + 9B reasoning, ~10 GB weights loaded simultaneously)
 - macOS 14 (Sonoma) or later
 - FileVault enabled (the installer hard-requires it — all secrets at rest rely on it)
 - An external drive for backups (optional but strongly recommended)
@@ -50,12 +50,13 @@ to pre-register everything.
 
 ## Before you start: read MODELS.md
 
-The default model is **Qwen3.5 9B** from the Qwen team (Alibaba),
-released under **Apache-2.0** — a genuine open-source license with no
-click-through acceptance or use restrictions.
+yabby runs two models simultaneously: **Qwen3-8B** (tool calling, 86%
+accuracy) and **Qwen3.5-9B** (long-form generation). Both are from the
+Qwen team (Alibaba), released under **Apache-2.0** — a genuine
+open-source license with no click-through acceptance or use restrictions.
 
-For licensing details, alternative models, and swap instructions, see
-[**docs/MODELS.md**](https://github.com/gofastercloud/yabby/blob/main/docs/MODELS.md).
+For the dual-model rationale, licensing details, and swap instructions,
+see [**docs/MODELS.md**](https://github.com/gofastercloud/yabby/blob/main/docs/MODELS.md).
 
 ---
 
@@ -84,8 +85,9 @@ curl -fsSL https://getyabby.com/install.sh | bash
 
 This clones the repo, installs dependencies, deposits an SSH key on
 the Mini, and launches the wizard. The wizard runs locally but drives
-the Mini remotely. Total time: ~15 minutes plus the model download
-(~5.6 GB from Hugging Face).
+the Mini remotely. Total time: ~15 minutes plus the model downloads
+(~10 GB total from Hugging Face — 4.3 GB tool model + 5.6 GB reasoning
+model).
 
 Full flow with every prompt and what it means is in the
 [README's Quick Start section](https://github.com/gofastercloud/yabby#quick-start).
@@ -113,6 +115,6 @@ bot handle, and health-check commands. What to expect next:
 If something doesn't work — and something always doesn't work the
 first time — file an issue. Include the output of
 `scripts/health-check.sh` and the last 50 lines of
-`~/Library/Logs/yabby/mlx-vlm.out.log`.
+`~/Library/Logs/yabby/mlx-lm-tool.out.log`.
 
 [Open an issue](https://github.com/gofastercloud/yabby/issues/new){: .btn .btn-primary }

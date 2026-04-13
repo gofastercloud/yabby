@@ -419,9 +419,13 @@ SEED_FIELDS_INTERNAL_GENERATED = (
     "GHOST_ADMIN_API_KEY",
 )
 
-# Default MLX model — matches step_mlx_model's hardcoded default. If the
-# seed omits MLX_MODEL_ID this is what lands in state["data"]["mlx_model_id"].
-DEFAULT_MLX_MODEL_ID = "mlx-community/Qwen3.5-9B-4bit"
+# Default MLX models — dual-model architecture (v0.8.0).
+# Tool model: high tool-calling accuracy (86%), handles agent cron turns.
+# Reasoning model: better at long-form generation (blog, digest, wiki).
+DEFAULT_MLX_TOOL_MODEL = "mlx-community/Qwen3-8B-4bit"
+DEFAULT_MLX_REASON_MODEL = "mlx-community/Qwen3.5-9B-4bit"
+# Legacy single-model default (for backward compat with seed files)
+DEFAULT_MLX_MODEL_ID = DEFAULT_MLX_TOOL_MODEL
 
 
 class SeedError(Exception):

@@ -38,6 +38,9 @@
   // name except "ollama" (hardcoded bypass). mlx-vlm.server itself ignores
   // the key. The wizard writes a dummy profile at:
   //   ~/.yabby/agents/assistant/agent/auth-profiles.json
+  // Dual-model architecture: the gateway talks to the tool model on :11435.
+  // The reasoning model on :11436 is used by host-side scripts directly.
+  // The gateway only needs to know about the tool model.
   "models": {
     "mode": "merge",
     "providers": {
@@ -47,15 +50,13 @@
         "auth": "api-key",
         "models": [
           {
-            "id": "${MLX_MODEL_ID}",
-            "name": "Qwen3.5 9B (MLX via mlx-vlm)",
+            "id": "${MLX_TOOL_MODEL}",
+            "name": "Qwen3-8B (tool calling via mlx-lm)",
             "api": "openai-completions",
-            // Qwen3.5 supports a <think>…</think> reasoning mode that
-            // mlx_lm.server enables by default. mlx_vlm.server does NOT
-            // pass enable_thinking to the chat template, so thinking mode
-            // is suppressed without any extra flags. reasoning: false tells
-            // the gateway not to expect a separate reasoning field.
             "reasoning": false
+            // Generation parameters (temperature 0.1, max_tokens 512) are set
+            // on the mlx_lm.server CLI (--temp 0.1 --max-tokens 512) rather
+            // than here — OpenClaw's model schema doesn't support them inline.
           }
         ]
       }
@@ -274,17 +275,15 @@
   // the profile step, making the `allow` list a no-op for them.
   "tools": {
     "profile": "minimal",
-    // Individual tool names instead of groups. group:runtime and group:fs
-    // expanded to 20+ tool definitions that inflated the system prompt to
-    // ~28k tokens — past the Metal wired-memory ceiling on M4 Pro 24 GB,
-    // causing OOM on cold prefill. Listing only the 7 tools yabby actually
-    // uses keeps the prompt under ~20k tokens.
+    // Individual tool names only. Fewer tools = fewer wrong choices for
+    // small models. write/edit removed (v0.7.10): they overlap with exec
+    // (cat > file, sed) and added 2 tools to the decision space that
+    // caused tool-eager models to pick write/edit when they should have
+    // responded with plain text. 5 tools keeps prompt under ~18k tokens.
     "alsoAllow": [
       "exec",
       "process",
       "read",
-      "write",
-      "edit",
       "web_search",
       "web_fetch"
     ],

@@ -6,7 +6,8 @@
     "OWNER_EMAIL": "you@example.com",
     "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "Yabby",
-    "MLX_MODEL_ID": "mlx-community/Qwen3.5-9B-4bit",
+    "MLX_TOOL_MODEL": "mlx-community/Qwen3-8B-4bit",
+    "MLX_REASON_MODEL": "mlx-community/Qwen3.5-9B-4bit",
     "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/yabby"
   },
   "external_required": {

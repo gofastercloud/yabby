@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/start.sh — Idempotent startup for the yabby stack.
-# Starts OrbStack, mlx-vlm.server (via launchd), and all Docker sidecar
+# Starts OrbStack, mlx-lm.server (via launchd), and all Docker sidecar
 # containers. Designed to run headlessly (launchd, SSH, or manual).
 set -euo pipefail
 
@@ -117,7 +117,7 @@ trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
 # Rather than bounce it uselessly, check liveness and exit early on success.
 if (( WAITED > 0 )); then
   info "Lock acquired after ${WAITED}s wait — verifying stack state..."
-  if curl -sf -m 5 http://127.0.0.1:11435/v1/models >/dev/null 2>&1 \
+  if curl -sf -m 5 http://127.0.0.1:${MLX_TOOL_PORT:-11435}/v1/models >/dev/null 2>&1 \
      && docker ps --format '{{.Names}}' | grep -q 'yabby-openclaw-gateway-1'; then
     ok "Stack already running (brought up by the other start.sh) — exiting cleanly"
     exit 0
@@ -221,83 +221,119 @@ export OPENCLAW_ENV_FILE="${OPENCLAW_ENV_FILE:-${HOME}/.yabby/.env}"
 
 ok "Secrets loaded from ${SECRETS_FILE}"
 
-# ── 3. mlx-vlm.server (Qwen3.5 9B) ───────────────────────────────────────────
-# Migrated from Ollama to mlx_vlm.server in v0.4.0 (2026-04-10). mlx-vlm's
-# server exposes --kv-bits / --kv-quant-scheme flags that the text-only
-# mlx-lm server is missing in v0.31.2. We use TurboQuant 3-bit KV cache
-# compression because without it Qwen3.5 9B's fp16 KV blows past the
-# 24 GB wired-memory ceiling at our ~20k token agent prompts.
+# ── 3. mlx-lm.server (dual model) ─────────────────────────────────────────────
+# Dual-model architecture: tool model (Qwen3-8B) on port 11435 for gateway/
+# agent tool calls, reasoning model (Qwen3.5-9B) on port 11436 for host-side
+# generation scripts (blog, wiki, ghost-setup). Both use TurboQuant 3-bit KV
+# cache compression to stay under the 24 GB wired-memory ceiling.
 # See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
 
-MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
+MLX_TOOL_MODEL="${MLX_TOOL_MODEL:-mlx-community/Qwen3-8B-4bit}"
+MLX_REASON_MODEL="${MLX_REASON_MODEL:-mlx-community/Qwen3.5-9B-4bit}"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
-MLX_PORT="${MLX_PORT:-11435}"
+MLX_TOOL_PORT="${MLX_TOOL_PORT:-11435}"
+MLX_REASON_PORT="${MLX_REASON_PORT:-11436}"
 MLX_KV_BITS="${MLX_KV_BITS:-3}"
 MLX_KV_SCHEME="${MLX_KV_SCHEME:-turboquant}"
-MLX_LOG="${HOME}/Library/Logs/yabby/mlx-vlm.log"
-mkdir -p "$(dirname "$MLX_LOG")"
+MLX_TOOL_LOG="${HOME}/Library/Logs/yabby/mlx-tool.log"
+MLX_REASON_LOG="${HOME}/Library/Logs/yabby/mlx-reason.log"
+mkdir -p "$(dirname "$MLX_TOOL_LOG")"
 
-info "Checking mlx-vlm.server..."
-if ! command -v mlx_vlm.server &>/dev/null; then
-  die "mlx_vlm.server not on PATH. Run: uv tool install mlx-vlm"
+info "Checking mlx-lm.server..."
+if ! command -v mlx_lm.server &>/dev/null; then
+  die "mlx_lm.server not on PATH. Run: uv tool install mlx-lm"
 fi
 
-if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
-  ok "mlx-vlm.server already running"
+# ── 3a. Tool model (port ${MLX_TOOL_PORT}) ────────────────────────────────────
+if curl -sf "http://${MLX_HOST}:${MLX_TOOL_PORT}/v1/models" &>/dev/null; then
+  ok "mlx-lm.server (tool) already running on port ${MLX_TOOL_PORT}"
 else
-  # Prefer the launchd-managed service (com.yabby.mlx-vlm), installed
-  # by scripts/install-launchd.sh. That gives us KeepAlive crash recovery and
-  # a daily kickstart at 04:00. Fall back to a direct nohup launch only if
-  # the user hasn't run install-launchd.sh yet (e.g. first wizard run before
-  # the launchd agents are installed).
-  if launchctl list 2>/dev/null | grep -q com.yabby.mlx-vlm; then
-    info "mlx-vlm.server not running — kickstarting launchd service..."
-    launchctl kickstart "gui/$(id -u)/com.yabby.mlx-vlm" 2>/dev/null \
-      || warn "launchctl kickstart failed — check ${MLX_LOG}"
+  if launchctl list 2>/dev/null | grep -q com.yabby.mlx-tool; then
+    info "mlx-lm.server (tool) not running — kickstarting launchd service..."
+    launchctl kickstart "gui/$(id -u)/com.yabby.mlx-tool" 2>/dev/null \
+      || warn "launchctl kickstart failed — check ${MLX_TOOL_LOG}"
   else
-    warn "com.yabby.mlx-vlm launchd service not installed yet."
+    warn "com.yabby.mlx-tool launchd service not installed yet."
     warn "Falling back to one-shot nohup launch — run scripts/install-launchd.sh to supervise."
-    # --prefill-step-size was removed after M3 (807ebf5) was shown to OOM
-    # Metal on 20k+ prompts on this hardware. Default (512) is the safe
-    # value on a 24 GB M4 Pro. If you override via MLX_PREFILL_STEP_SIZE,
-    # expect to benchmark first — see docs/performance.md.
     MLX_PREFILL_STEP_SIZE_ARGS=()
     if [[ -n "${MLX_PREFILL_STEP_SIZE:-}" ]]; then
       MLX_PREFILL_STEP_SIZE_ARGS=(--prefill-step-size "$MLX_PREFILL_STEP_SIZE")
     fi
-    nohup mlx_vlm.server \
-      --model "$MLX_MODEL_ID" \
-      --host "$MLX_HOST" --port "$MLX_PORT" \
+    nohup mlx_lm.server \
+      --model "$MLX_TOOL_MODEL" \
+      --host "$MLX_HOST" --port "$MLX_TOOL_PORT" \
       --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
       "${MLX_PREFILL_STEP_SIZE_ARGS[@]}" \
-      >> "$MLX_LOG" 2>&1 &
+      >> "$MLX_TOOL_LOG" 2>&1 &
     disown
-    info "mlx-vlm.server pid=$! (log: $MLX_LOG)"
+    info "mlx-lm.server (tool) pid=$! (log: $MLX_TOOL_LOG)"
   fi
 fi
 
-# ── 4. Wait for mlx-vlm health ────────────────────────────────────────────────
-info "Waiting for mlx-vlm /v1/models..."
+# ── 3b. Reasoning model (port ${MLX_REASON_PORT}) ────────────────────────────
+if curl -sf "http://${MLX_HOST}:${MLX_REASON_PORT}/v1/models" &>/dev/null; then
+  ok "mlx-lm.server (reasoning) already running on port ${MLX_REASON_PORT}"
+else
+  if launchctl list 2>/dev/null | grep -q com.yabby.mlx-reason; then
+    info "mlx-lm.server (reasoning) not running — kickstarting launchd service..."
+    launchctl kickstart "gui/$(id -u)/com.yabby.mlx-reason" 2>/dev/null \
+      || warn "launchctl kickstart failed — check ${MLX_REASON_LOG}"
+  else
+    warn "com.yabby.mlx-reason launchd service not installed yet."
+    warn "Falling back to one-shot nohup launch — run scripts/install-launchd.sh to supervise."
+    MLX_PREFILL_STEP_SIZE_ARGS=()
+    if [[ -n "${MLX_PREFILL_STEP_SIZE:-}" ]]; then
+      MLX_PREFILL_STEP_SIZE_ARGS=(--prefill-step-size "$MLX_PREFILL_STEP_SIZE")
+    fi
+    nohup mlx_lm.server \
+      --model "$MLX_REASON_MODEL" \
+      --host "$MLX_HOST" --port "$MLX_REASON_PORT" \
+      --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+      "${MLX_PREFILL_STEP_SIZE_ARGS[@]}" \
+      >> "$MLX_REASON_LOG" 2>&1 &
+    disown
+    info "mlx-lm.server (reasoning) pid=$! (log: $MLX_REASON_LOG)"
+  fi
+fi
+
+# ── 4. Wait for mlx-lm health (both models) ──────────────────────────────────
+info "Waiting for mlx-lm tool model on port ${MLX_TOOL_PORT}..."
 for i in $(seq 1 90); do
-  if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
+  if curl -sf "http://${MLX_HOST}:${MLX_TOOL_PORT}/v1/models" &>/dev/null; then
     break
   fi
   if [[ $i -eq 90 ]]; then
-    die "mlx-vlm.server failed to respond after 90s — check $MLX_LOG"
+    die "mlx-lm.server (tool) failed to respond after 90s — check $MLX_TOOL_LOG"
   fi
   sleep 1
 done
-ok "mlx-vlm.server healthy"
+ok "mlx-lm.server (tool) healthy"
 
-# ── 5. Verify the configured model is in the cache ───────────────────────────
-# mlx-vlm eagerly loads --model at startup, so if the server is up, the model
-# either loaded successfully or mlx-vlm downloaded it from HuggingFace on
-# startup. Confirm it appears in /v1/models.
-if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" 2>/dev/null \
-    | grep -q "$MLX_MODEL_ID"; then
-  ok "${MLX_MODEL_ID} loaded"
+info "Waiting for mlx-lm reasoning model on port ${MLX_REASON_PORT}..."
+for i in $(seq 1 90); do
+  if curl -sf "http://${MLX_HOST}:${MLX_REASON_PORT}/v1/models" &>/dev/null; then
+    break
+  fi
+  if [[ $i -eq 90 ]]; then
+    die "mlx-lm.server (reasoning) failed to respond after 90s — check $MLX_REASON_LOG"
+  fi
+  sleep 1
+done
+ok "mlx-lm.server (reasoning) healthy"
+
+# ── 5. Verify the configured models are loaded ──────────────────────────────
+if curl -sf "http://${MLX_HOST}:${MLX_TOOL_PORT}/v1/models" 2>/dev/null \
+    | grep -q "$MLX_TOOL_MODEL"; then
+  ok "${MLX_TOOL_MODEL} loaded (tool)"
 else
-  warn "${MLX_MODEL_ID} not in /v1/models — check $MLX_LOG"
+  warn "${MLX_TOOL_MODEL} not in /v1/models — check $MLX_TOOL_LOG"
+fi
+
+if curl -sf "http://${MLX_HOST}:${MLX_REASON_PORT}/v1/models" 2>/dev/null \
+    | grep -q "$MLX_REASON_MODEL"; then
+  ok "${MLX_REASON_MODEL} loaded (reasoning)"
+else
+  warn "${MLX_REASON_MODEL} not in /v1/models — check $MLX_REASON_LOG"
 fi
 
 # ── 6. Grype scan (non-blocking background) ───────────────────────────────────
@@ -420,7 +456,8 @@ docker compose "${COMPOSE_ARGS[@]}" ps --format "table {{.Name}}\t{{.State}}\t{{
   docker compose "${COMPOSE_ARGS[@]}" ps
 
 printf "\n${BOLD}Service URLs:${RESET}\n"
-printf "  mlx-vlm API     http://${MLX_HOST}:${MLX_PORT}/v1 (${MLX_MODEL_ID})\n"
+printf "  mlx-lm (tool)   http://${MLX_HOST}:${MLX_TOOL_PORT}/v1 (${MLX_TOOL_MODEL})\n"
+printf "  mlx-lm (reason) http://${MLX_HOST}:${MLX_REASON_PORT}/v1 (${MLX_REASON_MODEL})\n"
 printf "  OpenClaw        http://127.0.0.1:18789\n"
 printf "  Dozzle (local)  http://127.0.0.1:9999\n"
 if [[ "${TAILSCALE_EXIT_NODE}" == "true" ]]; then

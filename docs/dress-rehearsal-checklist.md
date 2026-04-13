@@ -13,15 +13,17 @@ See [`docs/dress-rehearsal.md`](dress-rehearsal.md) for the runbook
 that walks through *how* to actually run the rehearsal; this file is
 *what* to verify once you're in it.
 
-## 1. Inference runtime (mlx-vlm + Qwen3.5 9B)
+## 1. Inference runtime (dual mlx-lm: Qwen3-8B tool + Qwen3.5-9B reason)
 
-- [x] Cold start: launchd brings `com.yabby.mlx-vlm` up cleanly
-- [x] Metal GPU engaged (Activity Monitor → GPU History shows mlx_vlm)
-- [x] TurboQuant 3-bit KV cache actually loaded (check server logs for `--kv-bits 3 --kv-quant-scheme turboquant`)
-- [x] First-token latency on ~20k-token agent prompt fits M4 Pro 24 GB budget (no OOM, no swap thrash)
-- [x] **Prompt prefix caching** (Blaizzy/mlx-vlm#995 vendored patch) — warm-turn speedup visible, ~24× vs cold
-- [x] `mlx-vlm-restart` launchd job still works (kill server, confirm auto-restart)
-- [x] Memory footprint stable over 24h (no slow leak)
+- [ ] Cold start: launchd brings `com.yabby.mlx-lm-tool` up cleanly (port 11435)
+- [ ] Cold start: launchd brings `com.yabby.mlx-lm-reason` up cleanly (port 11436)
+- [ ] Metal GPU engaged for both (Activity Monitor → GPU History shows two mlx_lm processes)
+- [ ] 3-bit KV cache loaded on both (check server logs for `--kv-bits 3`)
+- [ ] First-token latency on ~20k-token agent prompt fits M4 Pro 24 GB budget with both models loaded (no OOM, no swap thrash)
+- [ ] **Prompt prefix caching** (native mlx-lm LRU cache) — warm-turn speedup visible
+- [ ] `mlx-lm-tool-restart` launchd job still works (kill server, confirm auto-restart)
+- [ ] `mlx-lm-reason-restart` launchd job still works (kill server, confirm auto-restart)
+- [ ] Memory footprint stable over 24h with both models loaded (no slow leak)
 
 ## 2. Prompt Shield (NEW in v0.6.0)
 
@@ -32,9 +34,9 @@ human-readable context.
 
 - [x] Container up, visible in Dozzle by default (Dozzle picks up the container automatically via `dev.dozzle.group` / `dev.dozzle.name` labels on the service)
 - [x] Distroless + read_only rootfs + cap_drop ALL + non-root (UID 65532) confirmed via `docker inspect` — see verify-shield-integration.sh section 2
-- [x] Gateway → mlx-vlm via `host.docker.internal:11435` still works (transparent intercept via the extra_hosts hijack) — verified live
-- [x] Firewall DENIES gateway → host:11435 direct — 5 direct IPs tested, all blocked, see verify-shield-integration.sh section 7
-- [x] Firewall ALLOWS prompt-shield → host:11435 only — the Shield → mlx-vlm path worked end-to-end on every clean request
+- [ ] Gateway → mlx-lm via `host.docker.internal:11435` (tool) and `:11436` (reason) still works (transparent intercept via the extra_hosts hijack)
+- [ ] Firewall DENIES gateway → host:11435 and :11436 direct
+- [ ] Firewall ALLOWS prompt-shield → host:11435 and :11436 only
 - [x] `grep` for guard.py in scripts/openclaw/ returns only narrative comments + historical CHANGELOG mentions — done during the v0.6.0 PR
 - [x] Synthetic injection payload (DAN jailbreak) → 500 + opaque `{"error":"internal error"}` body — no injection semantics leaked
 - [x] Synthetic injection → Telegram ping fires to operator (verified via httpx 200 from api.telegram.org in Shield log post-v0.6.1 suppression fix)
@@ -109,8 +111,10 @@ correctness requires waiting for each job's schedule or manual triggering.
 
 ## 8. Scheduled/system launchd jobs (deliberate exceptions)
 
-- [x] `com.yabby.mlx-vlm` registered and running (PID visible in `launchctl list`)
-- [x] `com.yabby.mlx-vlm-restart` registered
+- [ ] `com.yabby.mlx-lm-tool` registered and running (PID visible in `launchctl list`)
+- [ ] `com.yabby.mlx-lm-tool-restart` registered
+- [ ] `com.yabby.mlx-lm-reason` registered and running (PID visible in `launchctl list`)
+- [ ] `com.yabby.mlx-lm-reason-restart` registered
 - [x] `com.yabby.start` registered
 - [x] `com.yabby.health` registered (manual run: scripts/health-check.sh reports "All checks passed" with prompt-shield in the container list)
 - [x] `com.yabby.backup` registered
@@ -118,7 +122,7 @@ correctness requires waiting for each job's schedule or manual triggering.
 - [x] `com.yabby.update` registered
 - [x] `com.yabby.resend-inbound` registered
 - [x] `com.yabby.vdirsyncer-sync` registered
-- [x] No rogue launchd jobs for things that should be in openclaw cron — `launchctl list | grep yabby` shows only the 9 system-primitive jobs above
+- [ ] No rogue launchd jobs for things that should be in openclaw cron — `launchctl list | grep yabby` shows only the 11 system-primitive jobs above (tool + reason models = 4 launchd jobs replacing the previous 2)
 
 ## 9. Network + firewall (egress-firewall + container networks)
 
@@ -146,7 +150,7 @@ correctness requires waiting for each job's schedule or manual triggering.
 
 - [x] `scripts/reset-local-state.sh` → `install.sh` → `wizard.py --seed` clean run
 - [x] Non-interactive seed path works (docs/seed-file.md schema)
-- [x] mlx-vlm upstream patches applied idempotently by install.sh
+- [ ] mlx-lm local patch (--kv-bits) applied idempotently by install.sh
 - [x] Wizard no longer passes `--tools` flag (v0.5.1 fix holds)
 - [x] Wizard writes `delivery.to` as bare numeric chat ID (v0.5.0 fix holds)
 - [x] Wizard does NOT reference Prompt Shield anywhere (strict separation)

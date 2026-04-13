@@ -4,7 +4,7 @@
 # Fetches the last 24h of items from the project's curated RSS feeds,
 # enriches the top items with SearXNG results (the project's standing
 # answer to "private web search"), hands the bundle to the local
-# mlx-vlm.server for a ~400-800 word witty roundup, and publishes it to
+# mlx-lm.server for a ~400-800 word witty roundup, and publishes it to
 # Ghost via the Admin API as slug `daily-YYYY-MM-DD` with tag
 # `bot-authored`. Sends a Telegram link on success.
 #
@@ -19,7 +19,7 @@
 # Exit codes:
 #   0  success (post created OR already exists)
 #   1  preconditions missing / secrets unloadable
-#   2  mlx-vlm unreachable
+#   2  mlx-lm unreachable
 #   3  RSS collection failed hard (too few feeds)
 #   4  LLM output failed validation
 #   5  Ghost API call failed
@@ -163,10 +163,10 @@ done
 
 BLOG_TITLE="${GHOST_BLOG_TITLE:-${AGENT_NAME:-yabby}}"
 GHOST_URL="${GHOST_URL%/}"
-# mlx-vlm endpoint. Defaults to localhost — fine on the host, but when the
+# mlx-lm endpoint. Defaults to localhost — fine on the host, but when the
 # script runs INSIDE the openclaw-gateway container (via the exec tool
 # invoked by the openclaw cron `Daily news roundup` agent turn),
-# 127.0.0.1 is the container's own loopback and doesn't reach mlx-vlm.
+# 127.0.0.1 is the container's own loopback and doesn't reach mlx-lm.
 # Auto-detect: if /.dockerenv exists OR host.docker.internal resolves,
 # we're in a container and should talk to the host via host.docker.internal.
 MLX_HOST="${MLX_HOST:-}"
@@ -177,7 +177,7 @@ if [[ -z "$MLX_HOST" ]]; then
     MLX_HOST="127.0.0.1"
   fi
 fi
-MLX_PORT="${MLX_PORT:-11435}"
+MLX_PORT="${MLX_REASON_PORT:-${MLX_PORT:-11436}}"
 MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 MLX_URL="http://${MLX_HOST}:${MLX_PORT}"
 # SearXNG endpoint. Same auto-detect logic: on the host it's localhost,
@@ -251,12 +251,12 @@ except Exception:
   exit 0
 fi
 
-# ── Preflight: mlx-vlm reachable? ──────────────────────────────────────────
-info "Probing mlx-vlm at ${MLX_URL}/v1/models..."
+# ── Preflight: mlx-lm reachable? ──────────────────────────────────────────
+info "Probing mlx-lm at ${MLX_URL}/v1/models..."
 if ! curl -sf -m 30 "${MLX_URL}/v1/models" >/dev/null 2>&1; then
-  die 2 "mlx-vlm not reachable after 30s — aborting daily blog post"
+  die 2 "mlx-lm not reachable after 30s — aborting daily blog post"
 fi
-ok "mlx-vlm responding"
+ok "mlx-lm responding"
 
 # ── Fetch RSS + SearXNG enrichment → structured payload ───────────────────
 TMP_PAYLOAD="$(mktemp /tmp/daily-blog-payload.XXXXXX.json)"
@@ -414,14 +414,14 @@ fi
 ok "RSS + SearXNG payload built ($(wc -c < "$TMP_PAYLOAD") bytes)"
 
 # Injection screening is handled by the Prompt Shield container — see
-# docs/prompt-shield-architecture.md. The gateway's mlx-vlm URL is
+# docs/prompt-shield-architecture.md. The gateway's mlx-lm URL is
 # transparently routed through the Shield via a docker-compose
 # extra_hosts hijack; this script makes its call to MLX_URL directly
 # (from inside the gateway container, via the agent's exec tool) and
 # the Shield sits on the path without this script's knowledge.
 
-# ── LLM call: hand payload to mlx-vlm, parse structured JSON response ─────
-info "Calling mlx-vlm for blog post generation..."
+# ── LLM call: hand payload to mlx-lm, parse structured JSON response ─────
+info "Calling mlx-lm for blog post generation..."
 TMP_LLM_OUT="$(mktemp /tmp/daily-blog-llm.XXXXXX.json)"
 trap 'rm -f "$TMP_PAYLOAD" "$TMP_LLM_OUT"; rm -rf "$LOCK_DIR"' EXIT INT TERM
 
@@ -508,7 +508,7 @@ try:
         data = json.loads(r.read())
         content = data["choices"][0]["message"]["content"]
 except Exception as e:
-    sys.stderr.write(f"mlx-vlm call failed: {e}\n")
+    sys.stderr.write(f"mlx-lm call failed: {e}\n")
     sys.exit(2)
 
 with open(os.environ["OUT_FILE"], "w", encoding="utf-8") as fh:
@@ -517,7 +517,7 @@ print(f"  LLM: {len(content)} chars raw response", file=sys.stderr)
 PYEOF
 LLM_RC=$?
 if [[ $LLM_RC -ne 0 ]]; then
-  die 2 "mlx-vlm call failed (exit ${LLM_RC}) — see log"
+  die 2 "mlx-lm call failed (exit ${LLM_RC}) — see log"
 fi
 
 # Parse + validate via the pure helper.

@@ -20,9 +20,8 @@ Every one of them is doing heavy lifting that we don't have to.
 
 | Project | What it does here | License | Thanks to |
 |---|---|---|---|
-| **[mlx-vlm](https://github.com/Blaizzy/mlx-vlm)** | Native Apple Silicon LLM inference server. Exposes `--kv-bits` / `--kv-quant-scheme` on the server CLI (mlx-lm's server doesn't), which is the entire reason the default model's KV cache fits in 24 GB of wired memory. We vendor two local patches against it and carry PRs upstream. | MIT | [@Blaizzy](https://github.com/Blaizzy) and contributors |
-| **[mlx-lm](https://github.com/ml-explore/mlx-lm)** | The underlying Apple MLX language-model library. We carry one local fix for an empty-match edge case in the Gemma 4 tool-call parser, tracked upstream as [#1142](https://github.com/ml-explore/mlx-lm/pull/1142). | MIT | [Apple ML Research](https://github.com/ml-explore) — distinct from the model vendor, thank you for the framework |
-| **[MLX](https://github.com/ml-explore/mlx)** | The core array framework on which mlx-lm and mlx-vlm stand. Metal-backed tensor ops, unified-memory aware, MoE-friendly. | MIT | [Apple ML Research](https://github.com/ml-explore) |
+| **[mlx-lm](https://github.com/ml-explore/mlx-lm)** | Native Apple Silicon LLM inference server. Runs both the tool model (Qwen3-8B, port 11435) and reasoning model (Qwen3.5-9B, port 11436). Has built-in prompt prefix caching, 12 tool-call parsers, and concurrent decode. We carry one local patch adding the `--kv-bits` CLI flag to the server (~30 lines). | MIT | [Apple ML Research](https://github.com/ml-explore) — distinct from the model vendor, thank you for the framework |
+| **[MLX](https://github.com/ml-explore/mlx)** | The core array framework on which mlx-lm stands. Metal-backed tensor ops, unified-memory aware, MoE-friendly. | MIT | [Apple ML Research](https://github.com/ml-explore) |
 
 Upstream PR drafts we've filed or are carrying live at
 [`docs/upstream-prs/`](docs/upstream-prs/). When they merge we'll retire
@@ -59,7 +58,7 @@ python3 blocks) lean on:
 | Project | What | License | Thanks to |
 |---|---|---|---|
 | **[Rich](https://github.com/Textualize/rich)** | Every piece of pretty terminal output in the wizard — tables, panels, progress bars, the lot. | MIT | [Textualize](https://github.com/Textualize) / [@willmcgugan](https://github.com/willmcgugan) |
-| **[HTTPX](https://github.com/encode/httpx)** | HTTP client for the wizard's Cloudflare, Resend, Telegram, and mlx-vlm calls. | BSD-3-Clause | [Encode](https://github.com/encode) / [@tomchristie](https://github.com/tomchristie) |
+| **[HTTPX](https://github.com/encode/httpx)** | HTTP client for the wizard's Cloudflare, Resend, Telegram, and mlx-lm calls. | BSD-3-Clause | [Encode](https://github.com/encode) / [@tomchristie](https://github.com/tomchristie) |
 | **[Jinja2](https://github.com/pallets/jinja)** | Template rendering for generated configs. | BSD-3-Clause | [Pallets](https://palletsprojects.com/) / [@mitsuhiko](https://github.com/mitsuhiko) |
 | **[Transformers](https://github.com/huggingface/transformers)** *(guard extras)* | Loads the ProtectAI DeBERTa-v3 prompt-injection classifier. | Apache-2.0 | [Hugging Face](https://huggingface.co/) |
 | **[PyTorch](https://github.com/pytorch/pytorch)** *(guard extras)* | The tensor backend DeBERTa runs on. | BSD-3-Clause (modified) | [The PyTorch Foundation](https://pytorch.org/foundation) |
@@ -97,9 +96,10 @@ could have the thing. Both deserve thanks, but the solo-maintainer
 case is worth calling out:
 
 - **[@Blaizzy](https://github.com/Blaizzy)** — mlx-vlm. The project
-  whose existence keeps yabby viable on 24 GB Apple Silicon.
-  His PR [#995](https://github.com/Blaizzy/mlx-vlm/pull/995) is the
-  reason our warm agent turns are ~24× faster than our cold ones.
+  that originally made yabby viable on 24 GB Apple Silicon by
+  exposing KV cache quantization flags before mlx-lm did. We've
+  since migrated to mlx-lm, but mlx-vlm was the bridge that got
+  us off Ollama.
 - **[@0xERR0R](https://github.com/0xERR0R)** — Blocky. Calm,
   responsive, opinionated in the right places.
 - **[@willmcgugan](https://github.com/willmcgugan)** and Textualize —
@@ -153,7 +153,7 @@ around them. If you're reading this to figure out whose inference
 weights we load, the wizard prints them. That's enough.
 
 That said: **legal and operational transparency is not optional**.
-The default model (Qwen3.5 9B from Alibaba) is Apache-2.0 licensed.
+The default models (Qwen3-8B and Qwen3.5-9B from Alibaba) are Apache-2.0 licensed.
 Previous versions shipped Gemma 4 from Google under its own Terms of
 Use. The agent runtime
 (OpenClaw) has its own license. yabby does not redistribute
