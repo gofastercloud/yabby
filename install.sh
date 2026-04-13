@@ -560,7 +560,7 @@ fi
 # up (which the wizard triggers). 4 GB is enough for the running containers;
 # it was too small for the pnpm build.
 if command -v orb &>/dev/null; then
-  if orb config set memory_limit_mb "$ORBSTACK_MEM_MB" 2>/dev/null; then
+  if orb config set memory_mib "$ORBSTACK_MEM_MB" 2>/dev/null; then
     ok "OrbStack VM memory cap → ${ORBSTACK_MEM_MB} MB"
   else
     warn "orb config set failed — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"

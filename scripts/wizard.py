@@ -2422,6 +2422,7 @@ def step_generate_configs(state: dict) -> None:
     append_env("YABBY_DIR", mini_install_dir)
     append_env("YABBY_CONFIG_DIR", "$HOME/.yabby")
     append_env("MLX_MODEL_ID", model_tag)
+    append_env("MLX_TOOL_MODEL", model_tag)  # openclaw.json uses ${MLX_TOOL_MODEL}
     append_env("OWNER_EMAIL", owner_email)
     append_env("ASSISTANT_EMAIL", assistant_email)
     append_env("DOMAIN", domain)
