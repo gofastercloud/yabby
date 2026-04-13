@@ -17,7 +17,7 @@
 # NUKES by default:
 #   - All Docker containers/volumes/networks/images belonging to yabby
 #   - All com.yabby.* launchd agents
-#   - uv-installed mlx-vlm (which carries our local patches)
+#   - uv-installed mlx-lm and mlx-vlm (which carry our local patches)
 #   - Everything under ~/.yabby/ including secrets.env (unless
 #     --preserve-secrets is passed)
 #   - ~/Library/Logs/yabby/
@@ -442,30 +442,34 @@ else
 fi
 
 # =============================================================================
-# Category: mlx-vlm (uv tool) + stray binaries
+# Category: mlx tools (uv tools) + stray binaries
 # =============================================================================
-heading "Category: mlx-vlm uv tool + patches"
+heading "Category: mlx uv tools + patches"
 bump_category
 
 if command -v uv >/dev/null 2>&1; then
-  if uv tool list 2>/dev/null | grep -q '^mlx-vlm'; then
-    info "mlx-vlm is installed as a uv tool"
-    add_items 1
-    if (( EXECUTE == 1 )); then
-      didd "uv tool uninstall mlx-vlm"
-      uv tool uninstall mlx-vlm >/dev/null 2>&1 || warn "  uninstall returned non-zero"
+  for mlx_pkg in mlx-lm mlx-vlm; do
+    if uv tool list 2>/dev/null | grep -q "^${mlx_pkg}"; then
+      info "${mlx_pkg} is installed as a uv tool"
+      add_items 1
+      if (( EXECUTE == 1 )); then
+        didd "uv tool uninstall ${mlx_pkg}"
+        uv tool uninstall "${mlx_pkg}" >/dev/null 2>&1 || warn "  uninstall returned non-zero"
+      else
+        would "uv tool uninstall ${mlx_pkg}  (also removes local mlx patches)"
+      fi
     else
-      would "uv tool uninstall mlx-vlm  (also removes local mlx patches)"
+      info "${mlx_pkg} not currently a uv tool"
     fi
-  else
-    info "mlx-vlm not currently a uv tool"
-  fi
+  done
 else
   warn "uv not on PATH — skipping"
 fi
 
 # Sweep any stray symlink/binary in ~/.local/bin.
-for bin in ~/.local/bin/mlx_vlm.server ~/.local/bin/mlx_vlm.generate \
+for bin in ~/.local/bin/mlx_lm.server ~/.local/bin/mlx_lm.generate \
+           ~/.local/bin/mlx_lm.chat ~/.local/bin/mlx_lm.convert \
+           ~/.local/bin/mlx_vlm.server ~/.local/bin/mlx_vlm.generate \
            ~/.local/bin/mlx_vlm.chat ~/.local/bin/mlx_vlm.chat_ui \
            ~/.local/bin/mlx_vlm.convert; do
   if [[ -e "$bin" || -L "$bin" ]]; then
