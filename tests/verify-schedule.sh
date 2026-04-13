@@ -21,15 +21,16 @@
 #   - After `scripts/update.sh` (post-upgrade, in case the CLI changed)
 #   - Any time you suspect scheduled jobs have drifted
 #
-# Expected output on success:
-#   [OK]    News digest
-#   [OK]    Blog post
+# Expected output on success (v0.7.9+):
 #   [OK]    Email prioritize
-#   [OK]    RSS summarize
 #   [OK]    Calendar summary
-#   [OK]    Wiki compile
+#   [OK]    Container vuln scan
+#   [OK]    Image update check
 #   [OK]    Telegram delivery: PASS
-#   All 6 cron jobs verified. Canary delivered.
+#   All 4 cron jobs verified. Canary delivered.
+#
+# Note: News digest, Blog post, RSS summarize, and Wiki compile moved to
+# launchd in v0.7.9 (com.yabby.news-digest, com.yabby.daily-blog, etc.).
 #
 # On failure, per-job [FAIL] lines include a reason (missing job,
 # missing flag), and the Telegram block prints Telegram's error_code +
@@ -108,13 +109,14 @@ fi
 # An earlier version of this script grep'd for "--session isolated" style
 # flag substrings which never appear in the stored form. The current
 # version extracts each field via jq and asserts the concrete values.
+# v0.7.9+: News digest, Blog post, RSS summarize, Wiki compile moved to launchd
+# (com.yabby.news-digest, com.yabby.daily-blog, etc.). Only these four are
+# registered as native openclaw cron jobs now.
 EXPECTED_JOBS=(
-  "News digest"
-  "Blog post"
   "Email prioritize"
-  "RSS summarize"
   "Calendar summary"
-  "Wiki compile"
+  "Container vuln scan"
+  "Image update check"
 )
 
 FAILED_JOBS=()

@@ -46,8 +46,9 @@ macOS Security / FileVault preflights.
 2. The repo is on `main` with no uncommitted changes. The rehearsal
    will itself generate commits for any fix-forward work; you want a
    clean starting point.
-3. You're on the Mini itself, or SSH'd in. The rehearsal flow uses
-   `wizard.py --local` so no separate admin MacBook is required.
+3. You're on the Mini itself (or SSH'd in). The rehearsal runs
+   `wizard.py` in LOCAL_MODE — auto-activates because `MINI_FQDN` is
+   empty, no extra flags required.
 4. **You understand that every existing secret in `~/.yabby/secrets.env` will be nuked and then restored from a seed file you create in step 1.** If that seed is wrong, the rebuilt stack will use wrong secrets. Re-read the seed before proceeding.
 
 ## Step 1 — Capture the seed file
@@ -197,9 +198,10 @@ uv tool install mlx-lm
 bash scripts/apply-mlx-patches.sh
 ```
 
-This is what `install.sh` would do on a fresh Mac. We're skipping the
-rest of `install.sh` because it's designed for the admin-MacBook →
-Mini SSH flow and has interactive prompts for the Mini hostname.
+This is what `install.sh` does on a fresh Mac after cloning the repo.
+The dress rehearsal re-runs these two steps directly rather than
+re-running the full `install.sh` (which would re-run the Homebrew,
+Tailscale, and macOS-defaults setup that the reset doesn't touch).
 
 `apply-mlx-patches.sh` is idempotent and writes a LOCAL PATCH marker into
 the installed `mlx_lm/server.py` (the `--kv-bits` CLI flag). Confirm
@@ -215,13 +217,12 @@ grep -l "LOCAL PATCH (yabby" \
 ```bash
 uv run scripts/wizard.py \
   --seed ~/.yabby/seed.json \
-  --force \
-  --local
+  --force
 ```
 
 - `--seed`: drives every step from the JSON
 - `--force`: removes any existing `wizard-state.json` so the run starts fresh
-- `--local`: makes `remote_*` helpers execute as local `bash -c` subprocesses instead of SSHing to the Mini
+- LOCAL_MODE activates automatically because `MINI_FQDN` is unset — `remote_*` helpers execute as local `bash -c` subprocesses. Pass `--local` explicitly if you want to force it regardless of env.
 
 Expected final line:
 
@@ -423,13 +424,12 @@ rehearsal does not.
 
 | Gap | Why it matters |
 |-----|---------------|
-| **`bootstrap.sh` end-to-end** | The very first thing a user runs on a bare Mac. We have never executed it from cold. It installs Xcode Command Line Tools, Homebrew, runs `brew bundle`, configures macOS server defaults, signs into Tailscale, enables SSH. Each is a potential failure point. |
-| **`install.sh` from a MacBook over SSH** | We test `wizard.py --local` (running on the Mini directly). The real flow is admin MacBook → SSH key deposit → SSH-driven wizard with tmux jobs streaming over the network. Different code path, different failure modes. |
+| **`install.sh` end-to-end on a bare Mac** | The very first thing a user runs. Installs Xcode Command Line Tools, Homebrew, runs `brew bundle`, configures macOS server defaults, joins Tailscale, enables SSH + Screen Sharing, installs mlx-lm, then launches the wizard. Each stage is a potential failure point. The rehearsal never touches these layers. |
 | **Homebrew install + `brew bundle`** | Pulling 30+ formulas including `bash`, `uv`, `restic`, `gh`, `cloudflared`, `tailscale` — never tested cold. Any of them could be removed/renamed/broken upstream. |
-| **Xcode Command Line Tools install** | Apple's installer is interactive and can hang. `bootstrap.sh` tries to handle it but we have never seen it run on a clean Mac. |
+| **Xcode Command Line Tools install** | Apple's installer is interactive and can hang. `install.sh` tries to handle it but we have never seen it run on a clean Mac. |
 | **FileVault enforcement preflight** | `install.sh` hard-requires FileVault. Untested on a Mac that doesn't already have it enabled. |
 | **Tailscale device registration browser flow** | First-time `tailscale up` opens a browser and waits for the user to click "Authorize". Browser-driven, can't be automated, untested. |
-| **`macos/defaults.sh`** | Power settings, firewall, telemetry off, App Nap disable, fast key repeat — mostly idempotent `defaults write` commands but never run from-scratch on a fresh user account. |
+| **macOS defaults block** | Power settings, firewall, telemetry off, App Nap disable, fast key repeat — mostly idempotent `defaults write` commands but never run from-scratch on a fresh user account. |
 
 ### High-risk gaps (likely to hit something)
 
@@ -446,7 +446,7 @@ rehearsal does not.
 
 | Gap | Why it matters |
 |-----|---------------|
-| **SSH key deposit between MacBook and Mini** | Handled by `install.sh`. Untested. |
+| **`step_setup_email` on first send** | The new setup-email step (22) sends via Resend API. The rehearsal exercises this, but a first-time domain with unverified DKIM/SPF will get the email silently dropped by Resend before it arrives. Verify domain status in the Resend dashboard before the real install. |
 | **vdirsyncer initial sync with real iCal URLs** | Our seed has `ICAL_*` as null so no calendars get synced — a real install with iCloud / Google / M365 iCal URLs hits brand-new code paths. |
 | **External backup drive** | We use `/tmp/yabby/backups`. Real install uses an external NVMe with restic init. Path differs and external drives can fail/disconnect. |
 | **`scripts/restore.sh`** | Backups happen, restore has never been exercised. |
@@ -464,21 +464,20 @@ release workflow, the unit-test suite. This is what the rehearsal
 ### Recommendation: VM-based bootstrap rehearsal
 
 Before a real fresh-Mac install, the highest-value addition is a
-**macOS VM bootstrap test**:
+**macOS VM install test**:
 
 1. Spin up a clean macOS 14 VM in [UTM](https://mac.getutm.app/) or
    [Tart](https://tart.run/).
-2. Run `bash <(curl -fsSL https://raw.githubusercontent.com/.../bootstrap.sh)`
-   from a fresh user account. Time it. Note every prompt that
-   surprises you. File issues for any prompts that aren't documented.
-3. From your admin MacBook, run `install.sh` against the VM via
-   SSH. This exercises the real two-machine flow (the rehearsal
-   only does single-machine `--local` mode).
-4. Use the **interactive wizard** (no `--seed`) for at least one VM
-   install. Every Rich TUI prompt path gets tested for the first
-   time.
-5. Watch the model download from a non-cached state. Make sure HF
+2. Run `bash <(curl -fsSL https://getyabby.com/install.sh)` from a
+   fresh user account (keyboard + display attached, or via console).
+   Time it. Note every prompt that surprises you. File issues for any
+   prompts that aren't documented.
+3. Use the **interactive wizard** (no `--seed`) for at least one VM
+   install. Every Rich TUI prompt path gets tested for the first time.
+4. Watch the model download from a non-cached state. Make sure HF
    doesn't 429 you on the way in.
+5. Confirm the setup email arrives and the connection instructions are
+   accurate for the VM's Tailscale hostname and IP.
 
 If a VM isn't an option: plan the real install for an afternoon
 when there's time to debug, and have a USB stick with a macOS

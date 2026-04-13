@@ -406,17 +406,10 @@ else
   fi
 fi
 
+# ORBSTACK_MEM_MB is set here for the summary but applied AFTER the
+# openclaw-gateway image build (see below). The Docker VM must have its full
+# memory allocation while pnpm builds the image; 4 GB is insufficient.
 ORBSTACK_MEM_MB=4096
-if command -v orb &>/dev/null; then
-  if orb config set memory_limit_mb "$ORBSTACK_MEM_MB" 2>/dev/null; then
-    ok "OrbStack VM memory cap → ${ORBSTACK_MEM_MB} MB"
-  else
-    warn "orb config set failed — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
-    warn "  (OrbStack → Settings → Resource Limits → Memory)"
-  fi
-else
-  warn "orb CLI not found — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
-fi
 
 # ── SSH ───────────────────────────────────────────────────────────────────────
 # Enable SSH so you can connect from other devices over Tailscale.
@@ -532,6 +525,49 @@ ok "Dependencies ready"
 if [[ -f "scripts/apply-mlx-patches.sh" ]]; then
   bash "scripts/apply-mlx-patches.sh" \
     || warn "mlx patch re-application had issues — check output above"
+fi
+
+# ── openclaw-gateway slim image ───────────────────────────────────────────────
+# Build BEFORE applying the OrbStack memory cap and BEFORE the wizard starts
+# the Docker stack. The pnpm build needs more than 4 GB Docker VM RAM. We also
+# build before mlx-lm servers are running (they don't consume Docker VM RAM,
+# but keeping them out reduces Metal pressure on the same unified-memory pool).
+section "openclaw-gateway image"
+
+OPENCLAW_SLIM_IMAGE="yabby/openclaw-gateway:slim"
+if docker image inspect "$OPENCLAW_SLIM_IMAGE" &>/dev/null 2>&1; then
+  ok "${OPENCLAW_SLIM_IMAGE} already in local cache — skipping build"
+else
+  info "Building ${OPENCLAW_SLIM_IMAGE} (pnpm build, ~3–5 min on first run)..."
+  if bash "scripts/build-openclaw-slim.sh"; then
+    ok "${OPENCLAW_SLIM_IMAGE} built successfully"
+  else
+    warn "build-openclaw-slim.sh failed — falling back to pinned upstream image"
+    OPENCLAW_SHA="sha256:dd11fba81ea21ba405c2ca8479610f968e5d3a56455ed173c434aff15fbd615f"
+    OPENCLAW_UPSTREAM="ghcr.io/openclaw/openclaw@${OPENCLAW_SHA}"
+    info "Pulling ${OPENCLAW_UPSTREAM}..."
+    if docker pull "$OPENCLAW_UPSTREAM"; then
+      docker tag "$OPENCLAW_UPSTREAM" "$OPENCLAW_SLIM_IMAGE"
+      ok "Upstream image pulled and tagged as ${OPENCLAW_SLIM_IMAGE}"
+      warn "NOTE: upstream image has known CVEs. Run scripts/build-openclaw-slim.sh manually."
+    else
+      die "Could not build or pull ${OPENCLAW_SLIM_IMAGE}. Cannot continue."
+    fi
+  fi
+fi
+
+# Apply OrbStack memory cap NOW — after the image build, before docker compose
+# up (which the wizard triggers). 4 GB is enough for the running containers;
+# it was too small for the pnpm build.
+if command -v orb &>/dev/null; then
+  if orb config set memory_limit_mb "$ORBSTACK_MEM_MB" 2>/dev/null; then
+    ok "OrbStack VM memory cap → ${ORBSTACK_MEM_MB} MB"
+  else
+    warn "orb config set failed — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
+    warn "  (OrbStack → Settings → Resource Limits → Memory)"
+  fi
+else
+  warn "orb CLI not found — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
 fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────

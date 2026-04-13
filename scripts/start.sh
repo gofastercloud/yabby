@@ -234,7 +234,6 @@ MLX_HOST="${MLX_HOST:-127.0.0.1}"
 MLX_TOOL_PORT="${MLX_TOOL_PORT:-11435}"
 MLX_REASON_PORT="${MLX_REASON_PORT:-11436}"
 MLX_KV_BITS="${MLX_KV_BITS:-3}"
-MLX_KV_SCHEME="${MLX_KV_SCHEME:-turboquant}"
 MLX_TOOL_LOG="${HOME}/Library/Logs/yabby/mlx-tool.log"
 MLX_REASON_LOG="${HOME}/Library/Logs/yabby/mlx-reason.log"
 mkdir -p "$(dirname "$MLX_TOOL_LOG")"
@@ -262,7 +261,7 @@ else
     nohup mlx_lm.server \
       --model "$MLX_TOOL_MODEL" \
       --host "$MLX_HOST" --port "$MLX_TOOL_PORT" \
-      --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+      --kv-bits "$MLX_KV_BITS" \
       "${MLX_PREFILL_STEP_SIZE_ARGS[@]}" \
       >> "$MLX_TOOL_LOG" 2>&1 &
     disown
@@ -288,7 +287,7 @@ else
     nohup mlx_lm.server \
       --model "$MLX_REASON_MODEL" \
       --host "$MLX_HOST" --port "$MLX_REASON_PORT" \
-      --kv-bits "$MLX_KV_BITS" --kv-quant-scheme "$MLX_KV_SCHEME" \
+      --kv-bits "$MLX_KV_BITS" \
       "${MLX_PREFILL_STEP_SIZE_ARGS[@]}" \
       >> "$MLX_REASON_LOG" 2>&1 &
     disown

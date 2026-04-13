@@ -330,7 +330,7 @@ services:
     # Pinned by digest per the project's "all images SHA256-pinned" rule.
     # Refresh: docker pull tomsquest/docker-radicale:latest && \
     #   docker inspect tomsquest/docker-radicale:latest --format '{{.RepoDigests}}'
-    image: tomsquest/docker-radicale@sha256:4976bca1256dbb1bcd389d5d8a0eac8f51508fda7697ebb37dd7c9f0d7d028ba
+    image: tomsquest/docker-radicale@sha256:4055e0b318cdb2c952378a75e6ef5d2b8180992f025beea6b85f39612415fe92
     read_only: true
     security_opt:
       - no-new-privileges:true

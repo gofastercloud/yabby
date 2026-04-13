@@ -184,10 +184,10 @@ write_plist "com.yabby.mlx-tool" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
     <string>${HOME}</string>
 
     <key>StandardOutPath</key>
-    <string>${LOG_DIR}/mlx-vlm.log</string>
+    <string>${LOG_DIR}/mlx-lm-tool.log</string>
 
     <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/mlx-vlm.err.log</string>
+    <string>${LOG_DIR}/mlx-lm-tool.err.log</string>
 </dict>
 </plist>"
 
@@ -870,8 +870,9 @@ write_plist "com.yabby.vdirsyncer-sync" "<?xml version=\"1.0\" encoding=\"UTF-8\
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 printf "\n${BOLD}=== Installed Agents ===${RESET}\n"
-printf "  com.yabby.mlx-vlm          — mlx_vlm.server supervised (KeepAlive, TurboQuant)\n"
-printf "  com.yabby.mlx-vlm-restart  — daily kickstart of mlx-vlm at 04:00\n"
+printf "  com.yabby.mlx-tool         — mlx_lm.server tool model (Qwen3-8B, :11435, KeepAlive)\n"
+printf "  com.yabby.mlx-reason       — mlx_lm.server reasoning model (Qwen3.5-9B, :11436, KeepAlive)\n"
+printf "  com.yabby.mlx-restart      — daily kickstart of both mlx-lm servers at 03:00\n"
 printf "  com.yabby.start            — runs start.sh at login\n"
 printf "  com.yabby.health           — health check every 5 minutes\n"
 printf "  com.yabby.backup           — restic backup every hour\n"
