@@ -80,10 +80,10 @@ write_plist() {
   die "Failed to load ${label} after 2 attempts. Check 'launchctl print-disabled ${domain}' and 'launchctl error 5' for the underlying issue."
 }
 
-# ── 0. com.yabby.mlx-vlm ──────────────────────────────────────────────
-# Run mlx_vlm.server as a supervised launchd service. KeepAlive=true so crashes
+# ── 0. com.yabby.mlx-tool ─────────────────────────────────────────────
+# Run mlx_lm.server as a supervised launchd service. KeepAlive=true so crashes
 # are restarted automatically. Started before everything else because start.sh
-# now just checks that mlx-vlm is up (rather than launching it itself).
+# now just checks that mlx-lm is up (rather than launching it itself).
 #
 # Resource limits: mmap'd model weight shards can easily push past the default
 # NOFILE=256 ulimit macOS gives to launchd jobs. Bump soft+hard to 4096.

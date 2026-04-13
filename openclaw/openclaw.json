@@ -9,21 +9,20 @@
 //   TELEGRAM_USER_ID        — your numeric Telegram user ID (from @userinfobot)
 //   MLX_MODEL_ID            — HuggingFace repo for the MLX checkpoint. Default:
 //                              mlx-community/Qwen3.5-9B-4bit. Pulled
-//                              automatically by mlx_vlm.server on first start.
+//                              automatically by mlx_lm.server on first start.
 //   TAILSCALE_FQDN          — Tailnet hostname for Control UI CORS allowlist.
 //
 // Reference: docker exec openclaw-gateway node dist/index.js config schema
 {
   // ── LLM Provider ─────────────────────────────────────────────────────────
-  // mlx_vlm.server runs natively on the Mac host (NOT in a container); the
-  // gateway container reaches it via host.docker.internal:11435. mlx-vlm is
-  // the sibling of mlx-lm that exposes --kv-bits / --kv-quant-scheme turboquant
-  // on its server CLI, which the text-only mlx-lm server does not. TurboQuant
+  // mlx_lm.server runs natively on the Mac host (NOT in a container); the
+  // gateway container reaches it via host.docker.internal:11435. mlx-lm now
+  // exposes --kv-bits / --kv-quant-scheme turboquant on its server CLI. TurboQuant
   // 3-bit KV compression is what keeps Qwen3.5 9B under the 24 GB
   // wired-memory ceiling at our ~20k token agent prompts. Without it, fp16
   // KV cache OOMs Metal during prefill.
   //
-  // api: "openai-completions" — mlx-vlm exposes an OpenAI-compatible endpoint
+  // api: "openai-completions" — mlx_lm exposes an OpenAI-compatible endpoint
   // at /v1/chat/completions and /v1/models. Tool calling works correctly
   // once the upstream parser bugs are patched via
   // scripts/apply-mlx-patches.sh.

@@ -78,7 +78,7 @@ internal docs, but these are the ones that shape everything visible:
 
 - **Local-first, private by default.** No cloud LLM provider on the
   hot path. Ever. Inference is native Apple Silicon via
-  [mlx-vlm](https://github.com/Blaizzy/mlx-vlm).
+  [mlx-lm](https://github.com/ml-explore/mlx-lm) (dual-model: tool calling + reasoning).
 - **Generic by design.** No hardcoded domains, IPs, email addresses,
   or usernames anywhere. The wizard asks for everything. The project
   works for any domain on any DNS provider.
@@ -100,9 +100,10 @@ internal docs, but these are the ones that shape everything visible:
 
 ## How it works
 
-Roughly: a native `mlx_vlm.server` process supervised by launchd
-does inference on `127.0.0.1:11435`. A hardened Docker Compose stack
-on two isolated networks runs the agent gateway (OpenClaw), a local
+Roughly: two `mlx_lm.server` processes supervised by launchd
+do inference on `127.0.0.1:11435` (tool calling) and `:11436`
+(reasoning). A hardened Docker Compose stack on two isolated
+networks runs the agent gateway (OpenClaw), a local
 CalDAV server (Radicale), a DNS firewall (Blocky), private search
 (SearXNG), per-container egress rules (iptables on the DOCKER-USER
 chain), and a log viewer (Dozzle). Outbound and inbound mail go

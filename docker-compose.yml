@@ -1,7 +1,7 @@
 # yabby sidecar stack — 8 containers, 2 networks.
-# Requires mlx-vlm.server running on the host (127.0.0.1:11435) with
-# the model from MLX_MODEL_ID loaded. The launchd job
-# `com.yabby.mlx-vlm` supervises this on the Mini.
+# Requires mlx_lm.server running on the host (127.0.0.1:11435) with
+# the model from MLX_MODEL_ID loaded. The launchd jobs
+# `com.yabby.mlx-tool` / `com.yabby.mlx-reason` supervise this on the Mini.
 #
 # IMAGE DIGESTS: placeholders below (sha256:abc123...).
 # Replace with real pinned digests via `scripts/pin-images.sh` before first run.

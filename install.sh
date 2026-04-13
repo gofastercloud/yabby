@@ -212,7 +212,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
 fi
 PATCH_DIR="${PROJECT_DIR:-${INSTALL_SH_DIR:-$(pwd)}}"
 if [[ -f "${PATCH_DIR}/scripts/apply-mlx-patches.sh" ]]; then
-  info "Applying local mlx-lm + mlx-vlm patches from ${PATCH_DIR}..."
+  info "Applying local mlx-lm patches from ${PATCH_DIR}..."
   bash "${PATCH_DIR}/scripts/apply-mlx-patches.sh" \
     || warn "mlx patch application had issues — check output above"
 else
