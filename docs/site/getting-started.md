@@ -28,7 +28,7 @@ page is the thing to read **before** you run the installer.
 - macOS 14 (Sonoma) or later
 - FileVault enabled (the installer hard-requires it — all secrets at rest rely on it)
 - An external drive for backups (optional but strongly recommended)
-- A MacBook to drive the installer over SSH (or run `--local` on the Mini itself)
+- A keyboard and display for the initial setup (unplug them when done — the wizard emails you connection instructions for any device)
 
 **Accounts**
 
@@ -60,34 +60,26 @@ see [**docs/MODELS.md**](https://github.com/gofastercloud/yabby/blob/main/docs/M
 
 ---
 
-## Phase 1 — Bootstrap the Mac Mini
+## Install
 
 Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://getyabby.com/bootstrap.sh | bash
-```
-
-In roughly two minutes it installs Xcode CLT, Homebrew, Tailscale,
-joins the Mini to your tailnet, flips macOS into server mode, and
-enables SSH with a temporary password. At the end it prints the
-Mini's tailnet hostname and the SSH command your MacBook will use
-next. Write it down.
-
-## Phase 2 — Install from your MacBook
-
-On your MacBook:
-
-```bash
 curl -fsSL https://getyabby.com/install.sh | bash
 ```
 
-This clones the repo, installs dependencies, deposits an SSH key on
-the Mini, and launches the wizard. The wizard runs locally but drives
-the Mini remotely. Total time: ~15 minutes plus the model downloads
-(~10 GB total from Hugging Face — 4.3 GB tool model + 5.6 GB reasoning
-model).
+In roughly 20 minutes it installs Xcode CLT, Homebrew, Tailscale,
+joins the Mini to your tailnet, flips macOS into server mode, installs
+the mlx-lm inference backend, and runs the full setup wizard. When the
+wizard finishes it **emails you connection instructions** — Tailscale
+download links, VNC address, SSH command, Telegram bot handle — for
+whatever device you have (iPhone, Android, Windows, macOS, Linux,
+Chromebook). Then you unplug the keyboard and display.
+
+> **Tip:** pick up a cheap dummy HDMI plug (~US$10, search that term)
+> and leave it in the Mini's HDMI port. Without one, macOS reduces GPU
+> clock speeds in headless mode and slows down your AI models.
 
 Full flow with every prompt and what it means is in the
 [README's Quick Start section](https://github.com/gofastercloud/yabby#quick-start).

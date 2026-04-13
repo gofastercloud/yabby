@@ -18,6 +18,68 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.8.1] — 2026-04-13 — single-script installer + doc overhaul
+
+### Changed
+
+- **Single-script installer.** `bootstrap.sh` and `install.sh` have been
+  merged into a single `install.sh` that runs entirely on the Mac Mini
+  (keyboard attached, ~20 minutes). When the wizard finishes it emails the
+  owner device-agnostic connection instructions (Tailscale download links,
+  VNC address, SSH command, Telegram bot handle) for every platform (iOS,
+  Android, Windows, macOS, Linux, ChromeOS). No MacBook required.
+
+- **`bootstrap.sh` is now a deprecation shim.** Prints a notice and
+  auto-delegates to `install.sh` if run from a local clone. Fetching it
+  from `getyabby.com/bootstrap.sh` still works; the shim explains the
+  migration and exits cleanly.
+
+- **`wizard.py`: `step_setup_email` (step 22).** New step that fires after
+  the stack is live. Sends an HTML email to `OWNER_EMAIL` via the Resend
+  API with tailored connection instructions: Telegram (primary), Tailscale
+  per-OS download table, VNC instructions for all platforms, optional SSH
+  setup with key-generation commands, email forwarding reminder, and dummy
+  HDMI tip.
+
+- **`wizard.py`: LOCAL_MODE.** Auto-activates when `MINI_FQDN` is empty or
+  `"localhost"`. `remote_run`, `remote_output`, `remote_ok`, and
+  `remote_upload` all execute local bash subprocesses in this mode — no SSH
+  required. `install.sh` relies on this; no extra env vars needed.
+
+- **`wizard.py`: `step_done` updated.** Replaced stale `mlx-vlm.server`
+  port reference with `mlx-lm (tool)` :11435 and `mlx-lm (reason)` :11436.
+  Replaced "Install Tailscale on your MacBook" with "check your email for
+  setup instructions."
+
+- **`wizard.py`: `step_mlx_model` binary check fixed.** Was checking for
+  `mlx_vlm.server` (removed in v0.8.0); now correctly checks
+  `mlx_lm.server`. Would have broken the wizard on fresh installs.
+
+- **`THANKS.md` overhauled.** Added OpenClaw to a new "Agent runtime"
+  subsection. Added Qwen3-8B and Qwen3.5-9B (Qwen Team, Alibaba) to the
+  inference table. Replaced the "Not thanked here, deliberately" section
+  with a neutral "Model licensing" paragraph.
+
+- **`SECURITY.md` updated for dual-model architecture.** Threat model
+  bullet updated to name both `mlx-lm.server` instances (ports 11435 and
+  11436). Hardening checklist now checks both ports. Removed stale
+  `bootstrap.sh` reference from secrets management row.
+
+- **Documentation: stale references purged.** All user-facing docs
+  (`README.md`, `SECURITY.md`, `docs/site/`, `docs/specialist-nodes.md`,
+  `docs/performance.md`) updated: `mlx-vlm` → `mlx-lm` where the reference
+  was instructional (not historical); `gemma4:e2b` → `llama3.2:1b` in
+  specialist-node tables; `bootstrap.sh` → `install.sh` in all instructions;
+  `v0.7.x` → `v0.8.x` in status notes; performance.md historical section
+  header clearly labelled as pre-migration.
+
+- **`README.md` Quick Start rewritten.** Single `curl install.sh | bash`
+  command replaces the two-phase flow. Platform table for Tailscale client
+  setup replaces macOS-only instructions. Dummy HDMI callout added.
+
+- **`docs/site/getting-started.md` and `docs/site/index.md` updated** to
+  match single-script install. Old Phase 1 / Phase 2 sections removed.
+
 ## [0.8.0] — 2026-04-13 — dual-model architecture + mlx-vlm → mlx-lm migration
 
 ### Changed

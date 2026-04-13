@@ -20,17 +20,17 @@ yabby is built with defence-in-depth across nine layers:
 | DNS firewall | Blocky with threat/crypto/ad denylists, strict allowlist |
 | Egress firewall | iptables DOCKER-USER chain: per-container port/IP/protocol rules |
 | Tool policy | OpenClaw deny-by-default: no exec, no browser, no skill install |
-| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, **Prompt Shield** distroless container running a ProtectAI DeBERTa-v3 classifier transparently in front of `mlx-vlm.server` (the egress firewall enforces that the gateway physically cannot reach mlx-vlm directly — see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
+| Prompt injection mitigations | SOUL.md trust hierarchy, content boundary markers, confirmation gates, **Prompt Shield** distroless container running a ProtectAI DeBERTa-v3 classifier transparently in front of `mlx-lm.server` (the egress firewall enforces that the gateway physically cannot reach mlx-lm directly — see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
 | Supply chain | SHA256-pinned Docker images, 14-day dep age gate, Grype scanning, bash 5+ required |
 | Credential isolation | Resend API key held by gateway only; CalDAV uses local htpasswd creds |
-| Secrets management | `~/.yabby/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh`/`bootstrap.sh` hard-require. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
+| Secrets management | `~/.yabby/secrets.env` (mode 0600, owner-read-only), sourced by scripts via `set -a; source; set +a`. At-rest encryption provided by FileVault, which `install.sh` hard-requires. macOS Keychain was evaluated and rejected: launchd jobs on a headless Mac Mini cannot reliably unlock it. |
 
 ## Known Threat Model
 
 **In scope (mitigated):**
 - Prompt injection via email/calendar content (SOUL.md directives + confirmation gates + Prompt Shield container classifier)
 - Supply chain attacks on container images (SHA256 pinning, 14-day age gate)
-- `mlx-vlm.server` unauthenticated API access (bound to `127.0.0.1:11435` only; the gateway reaches it via the Prompt Shield, never directly)
+- `mlx-lm.server` unauthenticated API access (tool model bound to `127.0.0.1:11435`, reasoning model to `127.0.0.1:11436`; the gateway reaches them via the Prompt Shield, never directly)
 - Container escape → macOS (Docker runtime VM layer + `no-new-privileges` + `cap_drop: ALL` + `read_only` rootfs)
 - Credential exfiltration via malicious skills (no ClawHub, deny-by-default tool policy)
 
@@ -156,8 +156,9 @@ updates images, rewrites compose files, or touches the live stack.
 Run after install and after major updates:
 
 ```bash
-# Check mlx-vlm.server is localhost-only (no public binding)
-curl -s --max-time 2 http://0.0.0.0:11435/v1/models && echo "EXPOSED — fix mlx-vlm bind" || echo "OK"
+# Check mlx-lm.server instances are localhost-only (no public binding)
+curl -s --max-time 2 http://0.0.0.0:11435/v1/models && echo "EXPOSED — fix mlx-lm tool bind" || echo "OK"
+curl -s --max-time 2 http://0.0.0.0:11436/v1/models && echo "EXPOSED — fix mlx-lm reason bind" || echo "OK"
 
 # Check no containers exposed to 0.0.0.0 — none should be
 docker ps --format '{{.Ports}}' | grep '0.0.0.0' && echo "EXPOSED — investigate" || echo "OK"

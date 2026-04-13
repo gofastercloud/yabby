@@ -33,7 +33,7 @@ User → Telegram → Primary agent (Mac Mini, Qwen3-8B tool / Qwen3.5-9B reason
 
 | Device | RAM | Model | Suggested role |
 |--------|-----|-------|----------------|
-| Pi5 8GB | 8GB | gemma4:e2b | Research & synthesis |
+| Pi5 8GB | 8GB | llama3.2:1b | Research & synthesis |
 | Pi4 8GB | 8GB | llama3.2:1b | Comms monitoring & alerting |
 | Pi4 4GB | 4GB | llama3.2:1b | Task runner & scheduler |
 
