@@ -3551,8 +3551,16 @@ CRON_JOBS: list[dict[str, str]] = [
             "Create a daily news digest. Use exec to run: "
             "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
             "then read that file. Pick the 5 most important stories. "
-            "Format as a Telegram-friendly summary with headlines and "
-            "one-line descriptions. Keep under 800 characters."
+            "Write a rich digest with headlines, 2-3 sentence descriptions per "
+            "story, and source attributions. Format the body as valid HTML "
+            "(use <h2>, <p>, <a>, <ul>, <li> tags). "
+            "Then publish it as a hidden Ghost blog post by running: "
+            "bash /opt/yabby-scripts/publish-ghost-draft.sh "
+            '--title "Daily News Digest — YYYY-MM-DD" '
+            '--html "<your html content>" --tag digest '
+            "The script prints the post URL on stdout. "
+            "Send a Telegram message with just: "
+            '"Daily News Digest — YYYY-MM-DD\\n\\n<one-line summary of top story>\\n\\n<url>"'
         ),
     },
     # Daily news roundup: moved to launchd (com.yabby.daily-blog) in v0.7.6.
@@ -3564,12 +3572,15 @@ CRON_JOBS: list[dict[str, str]] = [
         "name": "Email prioritize",
         "schedule": "*/5 * * * *",
         "message": (
-            "Scan /home/node/.openclaw/inbox/new/ for unread .eml files. "
-            "For each file, read it, classify by urgency "
-            "(action-required / FYI / noise). Send a Telegram summary "
-            "of action-required items. Move processed files to "
-            "/home/node/.openclaw/inbox/cur/. If the directory is empty "
-            "or has no files, respond: No new emails."
+            "Check for new emails. Use exec to run: "
+            "ls /home/node/.openclaw/inbox/new/ "
+            "— if empty, say 'No new emails' and stop. "
+            "If files exist, use exec to run: "
+            "head -50 /home/node/.openclaw/inbox/new/* "
+            "— this shows headers of all emails. Classify each as "
+            "action-required, FYI, or noise based on subject/sender. "
+            "Report: count by class, subjects of action-required items. "
+            "Keep under 500 characters."
         ),
     },
     {
@@ -3579,9 +3590,20 @@ CRON_JOBS: list[dict[str, str]] = [
             "Generate a narrative summary of the last 24h of security "
             "news. Use exec to run: "
             "ls -t /home/node/.openclaw/feed-cache/ | head -1 "
-            "then read that file. Summarise the top 5-8 stories in "
-            "2-3 paragraphs. Focus on actionable security items. "
-            "Keep response under 1000 characters."
+            "then read that file. Write a thorough narrative summary of the "
+            "top 5-8 stories in 3-5 paragraphs. Focus on actionable security "
+            "items, CVEs, and threat intelligence. Include source links where "
+            "available. Format the body as valid HTML "
+            "(use <h2>, <p>, <a>, <ul>, <li>, <strong> tags). "
+            "Then publish it as a hidden Ghost blog post by running: "
+            "bash /opt/yabby-scripts/publish-ghost-draft.sh "
+            '--title "Security RSS Summary — YYYY-MM-DD" '
+            '--html "<your html content>" --tag rss-summary '
+            "The script prints the post URL on stdout. "
+            "Send a Telegram message with just: "
+            '"Security RSS Summary — YYYY-MM-DD\\n\\n'
+            "<one-line highlight of most critical item>"
+            '\\n\\n<url>"'
         ),
     },
     {

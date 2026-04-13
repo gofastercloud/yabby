@@ -18,6 +18,32 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.7.9] — 2026-04-13 — Ghost hidden posts for digests + email fix
+
+### Added
+
+- **`scripts/publish-ghost-draft.sh`** — publishes HTML content as a
+  hidden Ghost post (tagged `#internal`, excluded from feed but
+  accessible via direct URL). Uses Node.js for JWT minting so it works
+  inside the slim gateway container. Cron jobs that produce long-form
+  content (news digest, RSS summary) publish to Ghost and send a
+  Telegram link instead of hitting the 4096-char Telegram limit.
+
+### Fixed
+
+- **Email prioritize now uses `exec` + `head`** instead of the `read`
+  tool. Maildir filenames contain special characters (commas, colons)
+  that broke the `read` tool's path argument. Using `head -50 *`
+  via exec reliably reads email headers for classification.
+- **Resend inbound polling** confirmed working — 3 emails ingested on
+  manual test. The launchd job (`com.yabby.resend-inbound`) needs to
+  be registered via `install-launchd.sh` on the production Mini.
+
+### Changed
+
+- **News digest + RSS summarize cron messages** updated to publish to
+  Ghost via `publish-ghost-draft.sh` and send a Telegram link.
+
 ## [0.7.8] — 2026-04-13 — cron path fixes + agent discipline
 
 ### Fixed
