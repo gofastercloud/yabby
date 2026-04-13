@@ -212,6 +212,20 @@ grep -l "LOCAL PATCH (yabby" \
   ~/.local/share/uv/tools/mlx-lm/lib/python*/site-packages/mlx_lm/server.py
 ```
 
+## Step 5b — Rebuild the openclaw-gateway image
+
+The reset deletes all local Docker images. The wizard's `start.sh` needs
+`yabby/openclaw-gateway:slim` before it can bring the stack up.
+
+```bash
+bash scripts/build-openclaw-slim.sh
+```
+
+Skip if the image is already in the local cache (e.g. if you saved it
+before the reset — see Appendix). `install.sh` handles this automatically
+on a real install; the rehearsal runs the wizard directly, so the build
+must be done manually here.
+
 ## Step 6 — Run the wizard non-interactively
 
 ```bash
@@ -262,7 +276,7 @@ Cron canary:
 bash tests/verify-schedule.sh
 ```
 
-Expected: all 6 cron jobs pass + Telegram canary delivered.
+Expected: all 4 cron jobs pass + Telegram canary delivered.
 
 Outbound email:
 
