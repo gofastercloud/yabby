@@ -17,7 +17,7 @@ reproduce every number from scratch.
 > for the current dual-model architecture (Qwen3-8B + Qwen3.5-9B on
 > mlx-lm).
 
-## Measured baseline
+## Historical baseline (Gemma 4 + mlx-vlm era, pre-v0.8.0)
 
 ### Runtime characteristics
 
@@ -377,7 +377,7 @@ Things we didn't do but could, roughly in order of effort-to-payoff:
    is validated. Direct-bench results are already captured in
    `tests/skill-bench/mlx-results-qwen3-30b-a3b-2507-20260410-180100.json`
    (8/8 pass, ~600 ms per task on small prompts).
-6. ~~**Bump `iogpu.wired_limit_mb` via sysctl.**~~ **Done.** `bootstrap.sh`
+6. ~~**Bump `iogpu.wired_limit_mb` via sysctl.**~~ **Done.** `install.sh`
    now sets `iogpu.wired_limit_mb` dynamically to `(total_memory -
    YABBY_GPU_RESERVE_GB) * 1024` (default reserve: 4 GB, so 20480 MB on
    24 GB hardware, 28672 MB on 32 GB). The value is applied immediately

@@ -17,9 +17,9 @@ yabby turns an Apple Silicon Mac into a hardened, fully local AI agent
 stack. LLM inference runs natively on-device. Email, calendar, search,
 DNS, backups, and remote access run on hardware you already own. No
 cloud LLM providers. No hardcoded identity anywhere. A guided wizard
-asks for everything. The install runs in two phases — bootstrap on the
-Mini, then install from your MacBook over SSH — and takes ~20 minutes
-plus the model download.
+asks for everything. One script on the Mac Mini, ~20 minutes plus the
+model download, and it emails you device-agnostic connection
+instructions when done.
 {: .fs-5 .fw-300 .text-center }
 
 <div class="code-example" markdown="1">
@@ -35,7 +35,7 @@ plus the model download.
 
 ## Status
 
-Beta (v0.7.x). Two full dress-rehearsal rebuilds clean end-to-end.
+Beta (v0.8.x). Two full dress-rehearsal rebuilds clean end-to-end.
 Expect to file an issue or two — that's the whole point. See
 [releases](https://github.com/gofastercloud/yabby/releases)
 for the latest tag and

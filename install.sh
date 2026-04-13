@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# install.sh — yabby installer.
+# install.sh — yabby one-command installer.
 #
-# Run this on your MacBook AFTER bootstrap.sh has run on the Mac Mini.
-# Drives the full installation remotely over Tailscale.
-#
-# Prerequisites (MacBook):
-#   - Tailscale running and connected to the same tailnet as the Mini
-#   - ssh, ssh-keygen, ssh-copy-id  (built into macOS)
-#   - curl
+# Run this ONCE, sitting at the Mac Mini (keyboard + display attached).
+# It installs all dependencies, joins your Tailscale tailnet, starts the
+# Docker stack, and guides you through the full setup wizard — all on this
+# machine. When the wizard finishes it emails you device-agnostic connection
+# instructions (Tailscale, VNC, Telegram) so you can unplug the keyboard and
+# display and access everything from any device.
 #
 # Usage (interactive — first-time users):
 #   curl -fsSL https://getyabby.com/install.sh | bash
-#   bash install.sh          # if already downloaded / in a clone
+#   bash install.sh          # if already downloaded
 #
 # Usage (non-interactive — automated/repeat installs):
 #   YABBY_NONINTERACTIVE=1 \
-#   YABBY_MINI_HOST=claw \
-#   YABBY_MINI_USER=dave \
-#   YABBY_REPO_DIR=$HOME/Code/yabby \
-#   YABBY_SSH_PASSPHRASE='your-strong-passphrase' \
+#   YABBY_HOSTNAME=claw \
+#   YABBY_TZ=Australia/Sydney \
+#   YABBY_TS_AUTHKEY=tskey-... \
+#   YABBY_FV=auto \
+#   YABBY_GPU_RESERVE_GB=4 \
 #   bash install.sh
 #
 # All YABBY_* env vars suppress the corresponding interactive prompt.
@@ -29,10 +29,6 @@
 set -euo pipefail
 
 # ── Env var prompt fallthrough ────────────────────────────────────────────────
-# Each YABBY_* env var below suppresses the corresponding interactive prompt.
-# Set YABBY_NONINTERACTIVE=1 to make any missing required value a hard error
-# (useful for CI / automation). See docs/install-env-vars.md for the full
-# manifest.
 YABBY_NONINTERACTIVE="${YABBY_NONINTERACTIVE:-}"
 
 prompt_or_env() {
@@ -59,12 +55,25 @@ prompt_or_env() {
   printf -v "$out" '%s' "${value:-$default}"
 }
 
+prompt_secret_or_env() {
+  # Same as prompt_or_env but reads with -s (no echo) for secrets.
+  local var="$1" prompt="$2" out="$3"
+  local value="${!var:-}"
+  if [[ -n "$value" ]]; then
+    printf -v "$out" '%s' "$value"
+    return 0
+  fi
+  if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+    die "$var is required in non-interactive mode (YABBY_NONINTERACTIVE=1)."
+  fi
+  printf "%s: " "$prompt"
+  read -rs value
+  printf "\n"
+  printf -v "$out" '%s' "$value"
+}
+
 REPO_URL="https://getyabby.com"
 REPO_HTTPS="https://github.com/gofastercloud/yabby.git"
-SSH_KEY="$HOME/.ssh/yabby"
-SSH_CONFIG="$HOME/.ssh/config"
-DEFAULT_MINI_HOST="claw"
-DEFAULT_MINI_USER="$(id -un)"
 DEFAULT_REPO_DIR="$HOME/Code/yabby"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -75,97 +84,390 @@ ok()      { printf "${GREEN}[ OK ]${RESET}  %s\n" "$*"; }
 warn()    { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; }
 die()     { printf "${RED}[FAIL]${RESET}  %s\n" "$*" >&2; exit 1; }
 section() { printf "\n${CYAN}${BOLD}── %s ──${RESET}\n" "$*"; }
+pause()   { printf "${BOLD}%s${RESET} " "$*"; read -r _; }
 
 printf "\n${BOLD}${CYAN}"
-printf "  ██████╗ ██████╗ ███████╗███╗   ██╗██████╗ ███████╗ ██████╗██╗      █████╗ ██╗    ██╗███████╗██████╗ \n"
-printf " ██╔═══██╗██╔══██╗██╔════╝████╗  ██║██╔══██╗██╔════╝██╔════╝██║     ██╔══██╗██║    ██║██╔════╝██╔══██╗\n"
-printf " ██║   ██║██████╔╝█████╗  ██╔██╗ ██║██║  ██║█████╗  ██║     ██║     ███████║██║ █╗ ██║█████╗  ██║  ██║\n"
-printf " ██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║██║  ██║██╔══╝  ██║     ██║     ██╔══██║██║███╗██║██╔══╝  ██║  ██║\n"
-printf " ╚██████╔╝██║     ███████╗██║ ╚████║██████╔╝███████╗╚██████╗███████╗██║  ██║╚███╔███╔╝███████╗██████╔╝\n"
-printf "  ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝╚═════╝ ╚══════╝ ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚══════╝╚═════╝ \n"
+printf " ██████╗ ██████╗  ██████╗ ██████╗ ████████╗███████╗████████╗██████╗  █████╗ ██████╗ \n"
+printf " ██╔══██╗██╔══██╗██╔═══██╗██╔══██╗╚══██╔══╝██╔════╝╚══██╔══╝██╔══██╗██╔══██╗██╔══██╗\n"
+printf " ██████╔╝██║  ██║██║   ██║██████╔╝   ██║   ███████╗   ██║   ██████╔╝███████║██████╔╝\n"
+printf " ██╔══██╗██║  ██║██║   ██║██╔═══╝    ██║   ╚════██║   ██║   ██╔══██╗██╔══██║██╔═══╝ \n"
+printf " ██████╔╝██████╔╝╚██████╔╝██║        ██║   ███████║   ██║   ██║  ██║██║  ██║██║     \n"
+printf " ╚═════╝ ╚═════╝  ╚═════╝ ╚═╝        ╚═╝   ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     \n"
 printf "${RESET}\n"
-printf "${BOLD}MacBook installer${RESET} — drives the Mac Mini remotely over Tailscale\n\n"
+printf "${BOLD}Install${RESET} — run once at the keyboard; when done, unplug and go\n\n"
 
-# ── Prerequisites ─────────────────────────────────────────────────────────────
-section "Prerequisites"
+# ── Preflight ─────────────────────────────────────────────────────────────────
 
-[[ "$(uname)" == "Darwin" ]] || die "Run this on your MacBook (macOS only)."
+[[ "$(uname)" == "Darwin" ]] || die "macOS only."
 
-for tool in ssh ssh-keygen ssh-copy-id curl; do
-  command -v "$tool" &>/dev/null || die "$tool not found. Install OpenSSH: brew install openssh"
-done
-ok "SSH tools available"
+SW_VERS=$(sw_vers -productVersion)
+MAJOR=$(echo "$SW_VERS" | cut -d. -f1)
+[[ "$MAJOR" -ge 14 ]] || die "macOS 14 (Sonoma) or later required. Found: $SW_VERS"
+ok "macOS $SW_VERS"
 
-# Homebrew — needed to install Tailscale if missing
-if ! command -v brew &>/dev/null; then
-  info "Installing Homebrew..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  if [[ -x /opt/homebrew/bin/brew ]]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  elif [[ -x /usr/local/bin/brew ]]; then
-    eval "$(/usr/local/bin/brew shellenv)"
-  fi
+ARCH=$(uname -m)
+if [[ "$ARCH" != "arm64" ]]; then
+  warn "Intel Mac detected. yabby is optimised for Apple Silicon (MLX)."
+  printf "Continue anyway? [y/N] "; read -r CONT
+  [[ "${CONT,,}" == "y" ]] || { info "Aborted."; exit 0; }
 fi
 
-# Tailscale — install the GUI cask if missing (standard for a MacBook)
-_find_tailscale() {
-  for candidate in tailscale \
-      "/Applications/Tailscale.app/Contents/MacOS/Tailscale" \
-      "/opt/homebrew/bin/tailscale" \
-      "/usr/local/bin/tailscale"; do
-    if command -v "$candidate" &>/dev/null 2>&1 || [[ -x "$candidate" ]]; then
-      echo "$candidate"; return 0
-    fi
-  done
-  return 1
+info "This script requires sudo for system-level settings."
+sudo -v
+while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done &
+SUDO_PID=$!
+
+BREWFILE_TMP=""
+cleanup() {
+  kill "$SUDO_PID" 2>/dev/null || true
+  sudo -k 2>/dev/null || true
+  [[ -n "$BREWFILE_TMP" ]] && rm -f "$BREWFILE_TMP"
 }
+trap cleanup EXIT
 
-if ! TAILSCALE_CMD=$(_find_tailscale); then
-  info "Installing Tailscale..."
-  brew install --cask tailscale
-  open -a Tailscale
-  printf "\n${YELLOW}${BOLD}Action required:${RESET} Tailscale opened.\n"
-  printf "Sign in with your Tailscale account in the menu bar popup, then\n"
-  printf "allow the VPN configuration when macOS prompts.\n\n"
-  printf "Press Enter once Tailscale is connected: "; read -r _
-  TAILSCALE_CMD=$(_find_tailscale) \
-    || die "Tailscale CLI not found after install — open a new shell and re-run."
+CURRENT_USER="$(id -un)"
+ok "Running as: $CURRENT_USER"
+
+# ── Hostname ──────────────────────────────────────────────────────────────────
+section "Hostname"
+
+CURRENT_HOST=$(scutil --get HostName 2>/dev/null || hostname -s)
+if [[ -z "${YABBY_HOSTNAME:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+  printf "This hostname becomes your Tailscale device name (e.g. 'claw').\n"
+  printf "Current: %s\n" "$CURRENT_HOST"
 fi
-ok "Tailscale: $TAILSCALE_CMD"
+prompt_or_env YABBY_HOSTNAME "Enter desired hostname" "$CURRENT_HOST" NEW_HOST
+if [[ "$NEW_HOST" != "$CURRENT_HOST" ]]; then
+  sudo scutil --set HostName      "$NEW_HOST"
+  sudo scutil --set LocalHostName "$NEW_HOST"
+  sudo scutil --set ComputerName  "$NEW_HOST"
+  ok "Hostname → $NEW_HOST"
+else
+  ok "Hostname: $CURRENT_HOST"
+fi
 
-# Connect if not already on the tailnet
-TS_MACBOOK_STATE=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+# ── Timezone ──────────────────────────────────────────────────────────────────
+section "Timezone"
+
+CURRENT_TZ=$(systemsetup -gettimezone 2>/dev/null | awk '{print $NF}' || echo "UTC")
+if [[ -z "${YABBY_TZ:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+  printf "Current: %s\n" "$CURRENT_TZ"
+  printf "Examples: UTC  America/New_York  Australia/Sydney  Europe/London\n"
+fi
+prompt_or_env YABBY_TZ "Enter timezone" "$CURRENT_TZ" NEW_TZ
+sudo systemsetup -settimezone "$NEW_TZ" 2>/dev/null \
+  || warn "Could not set timezone — check: sudo systemsetup -listtimezones"
+ok "Timezone → $NEW_TZ"
+
+# ── macOS defaults ────────────────────────────────────────────────────────────
+section "macOS Server Defaults"
+
+sudo pmset -a sleep 0 disksleep 0 autorestart 1 womp 1 networkoversleep 1 tcpkeepalive 1
+sudo pmset -a displaysleep 60
+ok "Power: never sleep, auto-restart on failure, Wake on LAN"
+
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on 2>/dev/null || true
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setstealthmode on 2>/dev/null || true
+ok "Firewall: enabled (stealth mode)"
+
+defaults write com.apple.CrashReporter DialogType none
+defaults write com.apple.SubmitDiagInfo AutoSubmit -bool false 2>/dev/null || true
+defaults write com.apple.Siri SiriEnabled       -bool false 2>/dev/null || true
+defaults write com.apple.Siri StatusMenuVisible -bool false 2>/dev/null || true
+ok "Telemetry, crash reporter, Siri: disabled"
+
+defaults write NSGlobalDomain NSAppSleepDisabled              -bool true
+defaults write NSGlobalDomain NSQuitAlwaysKeepsWindows        -bool false
+defaults write NSGlobalDomain NSDisableAutomaticTermination   -bool true
+defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false
+defaults write NSGlobalDomain NSScrollAnimationEnabled        -bool false
+defaults write NSGlobalDomain KeyRepeat                       -int 1
+defaults write NSGlobalDomain InitialKeyRepeat                -int 10
+defaults write NSGlobalDomain ApplePressAndHoldEnabled        -bool false
+defaults write com.apple.screensaver idleTime 0
+defaults write com.apple.finder DisableAllAnimations -bool true
+launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2>/dev/null || true
+sudo defaults write /Library/Preferences/com.apple.mDNSResponder NoMulticastAdvertisements -bool true 2>/dev/null || true
+ok "Performance: App Nap off, animations off, fast key repeat"
+
+# ── GPU wired memory tuning ──────────────────────────────────────────────────
+# Raise iogpu.wired_limit_mb so mlx-lm can wire the full models + KV caches
+# without competing with macOS's conservative default GPU memory ceiling.
+# Reserve YABBY_GPU_RESERVE_GB (default 4) for macOS + Docker containers.
+TOTAL_MEM_BYTES=$(sysctl -n hw.memsize)
+TOTAL_MEM_MB=$(( TOTAL_MEM_BYTES / 1048576 ))
+TOTAL_MEM_GB=$(( TOTAL_MEM_MB / 1024 ))
+
+if (( TOTAL_MEM_GB < 16 )); then
+  die "yabby requires at least 16 GB of unified memory. Found: ${TOTAL_MEM_GB} GB."
+fi
+
+GPU_RESERVE_GB="${YABBY_GPU_RESERVE_GB:-4}"
+if ! [[ "$GPU_RESERVE_GB" =~ ^[0-9]+$ ]] || (( GPU_RESERVE_GB < 4 )); then
+  die "YABBY_GPU_RESERVE_GB must be an integer >= 4. Got: ${GPU_RESERVE_GB}"
+fi
+
+WIRED_LIMIT_MB=$(( (TOTAL_MEM_GB - GPU_RESERVE_GB) * 1024 ))
+if (( WIRED_LIMIT_MB < 12288 )); then
+  die "Calculated iogpu.wired_limit_mb (${WIRED_LIMIT_MB} MB) is too low. Need at least 12 GB for the models. Check YABBY_GPU_RESERVE_GB (${GPU_RESERVE_GB})."
+fi
+
+info "Total memory: ${TOTAL_MEM_GB} GB, reserving ${GPU_RESERVE_GB} GB for macOS + containers"
+sudo sysctl iogpu.wired_limit_mb="$WIRED_LIMIT_MB"
+ok "iogpu.wired_limit_mb → ${WIRED_LIMIT_MB} MB (${TOTAL_MEM_GB} GB total − ${GPU_RESERVE_GB} GB reserve)"
+
+# Persist across reboots via /etc/sysctl.conf (idempotent)
+SYSCTL_CONF="/etc/sysctl.conf"
+SYSCTL_LINE="iogpu.wired_limit_mb=${WIRED_LIMIT_MB}"
+if [[ -f "$SYSCTL_CONF" ]] && grep -q '^iogpu\.wired_limit_mb=' "$SYSCTL_CONF"; then
+  sudo sed -i '' "s/^iogpu\.wired_limit_mb=.*/${SYSCTL_LINE}/" "$SYSCTL_CONF"
+  ok "Updated existing iogpu.wired_limit_mb in ${SYSCTL_CONF}"
+else
+  echo "$SYSCTL_LINE" | sudo tee -a "$SYSCTL_CONF" >/dev/null
+  ok "Appended iogpu.wired_limit_mb to ${SYSCTL_CONF}"
+fi
+
+# ── FileVault ─────────────────────────────────────────────────────────────────
+# FileVault is MANDATORY — it provides the at-rest encryption for
+# ~/.yabby/secrets.env. Without it, a powered-off disk leaks every
+# secret the wizard wrote. Refuse to continue if it's not enabled.
+FV_STATUS=$(fdesetup status 2>/dev/null | head -1 || echo "unknown")
+if echo "$FV_STATUS" | grep -qi "FileVault is On"; then
+  ok "FileVault: enabled"
+else
+  warn "FileVault is NOT enabled. yabby requires it for secrets.env at-rest encryption."
+  FV_CHOICE="${YABBY_FV:-prompt}"
+  if [[ "$FV_CHOICE" == "prompt" ]]; then
+    if [[ -n "$YABBY_NONINTERACTIVE" ]]; then
+      die "YABBY_FV must be set to 'auto', 'yes', or 'skip' in non-interactive mode."
+    fi
+    printf "Enable FileVault now? [y/N]: "; read -r FV_ENABLE
+    case "$FV_ENABLE" in
+      y|Y|yes|YES|Yes) FV_CHOICE="auto" ;;
+      *)               FV_CHOICE="abort" ;;
+    esac
+  fi
+  case "$FV_CHOICE" in
+    auto|yes)
+      sudo fdesetup enable -user "$CURRENT_USER" \
+        || die "FileVault enable failed. Enable manually (System Settings → Privacy & Security → FileVault) and re-run."
+      ok "FileVault: enabling (macOS will complete encryption in the background — the disk is NOT yet at-rest-encrypted)"
+      warn "Background encryption can take hours on a populated disk. Do NOT power-cycle until 'fdesetup status' reports 'FileVault is On'."
+      if [[ -z "$YABBY_NONINTERACTIVE" && "${YABBY_FV:-}" != "auto" && "${YABBY_FV:-}" != "yes" ]]; then
+        printf "I understand FileVault encryption is running in the background and will let it finish [press Enter to continue]: "
+        read -r _ack
+      fi
+      ;;
+    skip)
+      warn "YABBY_FV=skip — continuing without FileVault. This is INSECURE for a real deploy. Use only for testing."
+      ;;
+    *)
+      die "FileVault is required. Enable it via System Settings → Privacy & Security → FileVault and re-run install.sh."
+      ;;
+  esac
+fi
+
+# ── Homebrew ──────────────────────────────────────────────────────────────────
+section "Homebrew"
+
+if command -v brew &>/dev/null; then
+  ok "Homebrew already installed: $(brew --version | head -1)"
+else
+  info "Installing Homebrew (will prompt for Xcode CLT if needed)..."
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+fi
+
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+elif [[ -x /usr/local/bin/brew ]]; then
+  eval "$(/usr/local/bin/brew shellenv)"
+fi
+
+command -v brew &>/dev/null || die "Homebrew not in PATH after install — open a new shell and re-run."
+ok "Homebrew: $(brew --version | head -1)"
+
+# ── Tailscale — join tailnet ASAP ─────────────────────────────────────────────
+# Install and join before the full brew bundle so the device is on the
+# tailnet while the rest of the dependencies download.
+section "Tailscale"
+
+if ! command -v tailscale &>/dev/null; then
+  info "Installing Tailscale..."
+  brew install tailscale
+fi
+
+if ! sudo brew services list 2>/dev/null | grep -q "^tailscale.*started"; then
+  info "Starting tailscaled..."
+  sudo brew services start tailscale
+  sleep 3
+fi
+
+TS_STATE=$(tailscale status --json 2>/dev/null \
   | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState',''))" 2>/dev/null \
   || echo "")
 
-if [[ "$TS_MACBOOK_STATE" != "Running" ]]; then
-  info "Tailscale installed but not connected — running tailscale up..."
-  "$TAILSCALE_CMD" up
-  # Wait up to 30s for connection
+if [[ "$TS_STATE" == "Running" ]]; then
+  ok "Tailscale already connected"
+else
+  if [[ -z "${YABBY_TS_AUTHKEY:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
+    printf "\nCreate a reusable auth key at:\n"
+    printf "  ${CYAN}https://login.tailscale.com/admin/settings/keys${RESET}\n"
+    printf "  (Reusable: yes  •  Expiry: 90 days  •  Tags: optional)\n\n"
+  fi
+  prompt_secret_or_env YABBY_TS_AUTHKEY "Tailscale auth key" TS_AUTH_KEY
+  [[ -n "$TS_AUTH_KEY" ]] || die "Auth key required."
+
+  tailscale up \
+    --auth-key="$TS_AUTH_KEY" \
+    --hostname="$NEW_HOST" \
+    --advertise-exit-node \
+    --accept-dns=true \
+    --accept-routes=false
+  unset TS_AUTH_KEY
+
   for i in $(seq 1 15); do
-    TS_MACBOOK_STATE=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+    TS_STATE=$(tailscale status --json 2>/dev/null \
       | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('BackendState',''))" 2>/dev/null \
       || echo "")
-    [[ "$TS_MACBOOK_STATE" == "Running" ]] && break
+    [[ "$TS_STATE" == "Running" ]] && break
     sleep 2
   done
-  [[ "$TS_MACBOOK_STATE" == "Running" ]] \
-    || die "Tailscale did not connect. Check the menu bar icon and try again."
+  [[ "$TS_STATE" == "Running" ]] || die "Tailscale did not connect — check the auth key and try again."
 fi
-ok "Tailscale: connected"
 
-# Derive tailnet MagicDNS suffix from the MacBook's own Tailscale status
-TS_SUFFIX=$("$TAILSCALE_CMD" status --json 2>/dev/null \
+TS_IP=$(tailscale ip -4 2>/dev/null | head -1 || echo "")
+TS_SUFFIX=$(tailscale status --json 2>/dev/null \
   | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('MagicDNSSuffix',''))" 2>/dev/null \
   || echo "")
-[[ -n "$TS_SUFFIX" ]] \
-  || die "Could not determine tailnet MagicDNS suffix. Is MagicDNS enabled at https://login.tailscale.com/admin/dns ?"
-ok "Tailnet: $TS_SUFFIX"
+TS_FQDN="${NEW_HOST}.${TS_SUFFIX}"
 
-# uv — needed for the wizard. Use Homebrew (which verifies signatures and
-# pins SHA256 in the formula) instead of `curl ... | sh` from astral.sh.
-# uv is already declared in Brewfile, but the Brewfile install runs later
-# so we install it explicitly here as a one-shot.
+ok "Tailscale IP: $TS_IP"
+ok "MagicDNS:     $TS_FQDN"
+
+# ── Dependencies (brew bundle) ────────────────────────────────────────────────
+section "Dependencies"
+
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
+fi
+
+if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/Brewfile" ]]; then
+  BREWFILE="${SCRIPT_DIR}/Brewfile"
+  info "Using local Brewfile: $BREWFILE"
+else
+  BREWFILE_TMP="/tmp/yabby-Brewfile-$$"
+  BREWFILE="$BREWFILE_TMP"
+  info "Downloading Brewfile..."
+  curl -fsSL "${REPO_URL}/Brewfile" -o "$BREWFILE"
+fi
+
+brew bundle --file="$BREWFILE" --no-lock
+ok "All dependencies installed"
+
+# ── OrbStack ──────────────────────────────────────────────────────────────────
+section "OrbStack"
+
+if [[ ! -d "/Applications/OrbStack.app" ]]; then
+  die "OrbStack not found at /Applications/OrbStack.app. Install it from https://orbstack.dev (free for personal use) and re-run install.sh — the rest of the stack depends on Docker and will fail later if OrbStack isn't running."
+fi
+
+if docker info &>/dev/null 2>&1; then
+  ok "OrbStack already running, Docker engine ready"
+else
+  info "Starting OrbStack via 'orb start' (headless)..."
+  if ! command -v orb &>/dev/null; then
+    warn "orb CLI not on PATH — falling back to 'open -a OrbStack'."
+    open -a OrbStack
+  else
+    orb start 2>&1 | tail -5 || warn "orb start returned non-zero — engine may still come up"
+  fi
+
+  for i in $(seq 1 15); do
+    docker info &>/dev/null && break
+    sleep 2
+  done
+
+  if docker info &>/dev/null; then
+    ok "Docker engine ready"
+  else
+    warn "Docker engine did not come up within 30 s. If a System Settings dialog appeared"
+    warn "asking to allow a privileged helper, click DENY (yabby doesn't need it) and"
+    warn "re-run install.sh. If the OrbStack onboarding window is blocking, close it"
+    warn "(your settings auto-save) and re-run."
+    if [[ -z "$YABBY_NONINTERACTIVE" ]]; then
+      pause "Press Enter to retry once OrbStack is ready:"
+      docker info &>/dev/null \
+        && ok "Docker engine ready" \
+        || die "Docker engine still not responding — investigate manually."
+    else
+      die "Docker engine not responding in non-interactive mode."
+    fi
+  fi
+fi
+
+ORBSTACK_MEM_MB=4096
+if command -v orb &>/dev/null; then
+  if orb config set memory_limit_mb "$ORBSTACK_MEM_MB" 2>/dev/null; then
+    ok "OrbStack VM memory cap → ${ORBSTACK_MEM_MB} MB"
+  else
+    warn "orb config set failed — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
+    warn "  (OrbStack → Settings → Resource Limits → Memory)"
+  fi
+else
+  warn "orb CLI not found — set OrbStack memory limit to ${ORBSTACK_MEM_MB} MB manually"
+fi
+
+# ── SSH ───────────────────────────────────────────────────────────────────────
+# Enable SSH so you can connect from other devices over Tailscale.
+# Password auth is on by default — Tailscale provides the network-layer
+# access control. To switch to key-only: add your public key to
+# ~/.ssh/authorized_keys and set PasswordAuthentication no in the config
+# below, then restart sshd.
+section "SSH Access"
+
+sudo systemsetup -setremotelogin on 2>/dev/null || true
+sudo launchctl enable system/com.openssh.sshd 2>/dev/null || true
+sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || true
+
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/sbin/sshd 2>/dev/null || true
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /usr/sbin/sshd 2>/dev/null || true
+
+SSHD_CONF=/etc/ssh/sshd_config.d/100-yabby.conf
+sudo mkdir -p /etc/ssh/sshd_config.d
+sudo tee "$SSHD_CONF" > /dev/null << EOF
+# yabby — SSH config. Tailscale provides network-layer access control.
+# To harden: add your public key to ~/.ssh/authorized_keys, then set
+# PasswordAuthentication no here and run:
+#   sudo launchctl kickstart -k system/com.openssh.sshd
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+PermitRootLogin no
+AllowUsers $CURRENT_USER
+EOF
+sudo chmod 644 "$SSHD_CONF"
+sudo launchctl kickstart -k system/com.openssh.sshd 2>/dev/null || true
+ok "SSH: enabled (password auth, Tailscale-protected, restricted to $CURRENT_USER)"
+ok "Connect (once you're on Tailscale): ssh ${CURRENT_USER}@${TS_FQDN}"
+
+# ── Screen Sharing (VNC over Tailscale) ───────────────────────────────────────
+section "Screen Sharing"
+
+sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
+sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw \
+  --add "/System/Library/CoreServices/ScreensharingAgent.app" 2>/dev/null || true
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw \
+  --unblockapp "/System/Library/CoreServices/ScreensharingAgent.app" 2>/dev/null || true
+
+ok "Screen Sharing: enabled (port 5900, macOS credentials)"
+ok "Connect: vnc://${TS_FQDN}  (macOS Finder: Command+K)"
+
+# ── uv ────────────────────────────────────────────────────────────────────────
+section "Python (uv)"
+
+# uv is declared in Brewfile; this is a belt-and-braces check.
 if ! command -v uv &>/dev/null; then
   info "Installing uv via Homebrew..."
   brew install uv \
@@ -174,18 +476,15 @@ fi
 command -v uv &>/dev/null || die "uv not on PATH after install"
 ok "uv: $(uv --version)"
 
-# mlx-lm — the inference backend. Dual-model architecture (v0.8.0):
+# ── mlx-lm ───────────────────────────────────────────────────────────────────
+# Dual-model inference backend (v0.8.0):
 #   Port 11435: Qwen3-8B (tool calling, 86% accuracy, 4.3 GB)
 #   Port 11436: Qwen3.5-9B (reasoning/generation, 5.6 GB)
 # Both run mlx_lm.server with --kv-bits 3 for KV cache quantization.
-# The --kv-bits flag is added by scripts/apply-mlx-patches.sh (local patch
-# exposing the library's existing generate_step kv_bits parameter on the
-# server CLI). Upstream PR pending.
-#
-# History: v0.4.0-v0.7.x used mlx_vlm.server which had native --kv-bits
-# but lacked support for many model architectures. Migrated to mlx_lm.server
-# in v0.8.0 because it has broader model support (12 tool parsers, native
-# prompt caching, concurrent decode) and the KV quant was a ~30-line patch.
+# The --kv-bits flag is exposed by scripts/apply-mlx-patches.sh (local patch,
+# ~30 lines). Upstream PR pending.
+section "mlx-lm (inference backend)"
+
 if ! command -v mlx_lm.server &>/dev/null; then
   info "Installing mlx-lm via uv tool install..."
   uv tool install mlx-lm \
@@ -195,187 +494,19 @@ command -v mlx_lm.server &>/dev/null || die "mlx_lm.server not on PATH after ins
 ok "mlx-lm installed"
 
 # Apply local patch: expose --kv-bits on mlx_lm.server CLI.
-# The library already supports KV cache quantization in generate_step();
-# the server just didn't expose it as CLI flags. See docs/upstream-prs/.
-#
-# Locate the patch script in priority order:
-#   1. PROJECT_DIR override (operator can point us at an explicit clone)
-#   2. install.sh's own directory via BASH_SOURCE (works for `bash install.sh`
-#      from a clone, but BASH_SOURCE is empty/`-` for `curl | bash`)
-#   3. $(pwd) as the last-resort fallback
-# In curl|bash mode none of these will resolve to a clone, so the patch
-# step is skipped here and the wizard re-applies it during the SSH-driven
-# Mini install — see scripts/wizard.py step_install_dir.
-INSTALL_SH_DIR=""
-if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
-  INSTALL_SH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || INSTALL_SH_DIR=""
-fi
-PATCH_DIR="${PROJECT_DIR:-${INSTALL_SH_DIR:-$(pwd)}}"
+PATCH_DIR="${PROJECT_DIR:-${SCRIPT_DIR:-$(pwd)}}"
 if [[ -f "${PATCH_DIR}/scripts/apply-mlx-patches.sh" ]]; then
-  info "Applying local mlx-lm patches from ${PATCH_DIR}..."
+  info "Applying local mlx-lm patches..."
   bash "${PATCH_DIR}/scripts/apply-mlx-patches.sh" \
     || warn "mlx patch application had issues — check output above"
 else
-  info "No local clone detected — wizard will apply mlx patches during the Mini install."
+  info "No local clone detected — wizard will apply mlx patches during setup."
 fi
 
-# ── Mini connection details ───────────────────────────────────────────────────
-section "Mac Mini Details"
-
-if [[ -z "${YABBY_MINI_HOST:-}" && -z "$YABBY_NONINTERACTIVE" ]]; then
-  printf "Hostname set in bootstrap.sh (the name you gave the Mac Mini).\n"
-fi
-prompt_or_env YABBY_MINI_HOST "Mini hostname" "$DEFAULT_MINI_HOST" MINI_HOST
-prompt_or_env YABBY_MINI_USER "Username on the Mini" "$DEFAULT_MINI_USER" MINI_USER
-
-MINI_FQDN="${MINI_HOST}.${TS_SUFFIX}"
-ok "Will connect to: ${MINI_USER}@${MINI_FQDN}"
-
-# Verify the Mini is reachable on the tailnet
-info "Checking Mini is reachable at $MINI_FQDN ..."
-for i in $(seq 1 12); do
-  if "$TAILSCALE_CMD" ping --c 1 "$MINI_FQDN" &>/dev/null 2>&1; then
-    ok "Mini is reachable via Tailscale"
-    break
-  fi
-  [[ $i -lt 12 ]] && { info "Waiting for Mini on tailnet ($i/12)..."; sleep 5; } \
-    || die "Cannot reach $MINI_FQDN via Tailscale. Ensure bootstrap.sh completed on the Mini."
-done
-
-# ── SSH key ───────────────────────────────────────────────────────────────────
-section "SSH Key"
-
-if [[ -f "${SSH_KEY}" ]]; then
-  ok "Dedicated key already exists: $SSH_KEY"
-else
-  info "Creating dedicated SSH key for yabby..."
-  # Passphrase: prefer YABBY_SSH_PASSPHRASE if set (automation path).
-  # Otherwise, in interactive mode, ssh-keygen prompts the user. In
-  # non-interactive mode without a passphrase env var, we hard-fail —
-  # we never silently create a passphrase-less key, since this key is
-  # the only way in once password auth is disabled.
-  if [[ -n "${YABBY_SSH_PASSPHRASE:-}" ]]; then
-    ssh-keygen \
-      -t ed25519 \
-      -a 100 \
-      -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
-      -f "$SSH_KEY" \
-      -N "$YABBY_SSH_PASSPHRASE"
-  elif [[ -n "$YABBY_NONINTERACTIVE" ]]; then
-    die "YABBY_SSH_PASSPHRASE is required in non-interactive mode. Set it to a strong passphrase, or to '' (empty) if you accept a passphrase-less key — but understand that anyone with read access to ${SSH_KEY} then has root on the Mini."
-  else
-    printf "\n${YELLOW}Choose a strong passphrase${RESET} — this key is the only way in once password auth is disabled.\n\n"
-    ssh-keygen \
-      -t ed25519 \
-      -a 100 \
-      -C "yabby@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
-      -f "$SSH_KEY"
-  fi
-  ok "Key created: $SSH_KEY"
-  ok "  -t ed25519  : compact, fast, PQC-hybrid compatible"
-  ok "  -a 100      : 100 KDF rounds (vs default 16)"
-fi
-
-# ── Deposit key via one password-auth connection ──────────────────────────────
-section "Key Deposit"
-
-# Check if key is already authorised (avoids redundant password prompt on re-runs)
-if ssh -i "$SSH_KEY" \
-    -o PasswordAuthentication=no \
-    -o StrictHostKeyChecking=accept-new \
-    -o ConnectTimeout=10 \
-    -o BatchMode=yes \
-    "${MINI_USER}@${MINI_FQDN}" true 2>/dev/null; then
-  ok "Key already authorised — skipping ssh-copy-id"
-else
-  printf "\nEnter the Mac Mini password once to deposit the SSH key:\n\n"
-  ssh-copy-id \
-    -i "${SSH_KEY}.pub" \
-    -o StrictHostKeyChecking=accept-new \
-    "${MINI_USER}@${MINI_FQDN}"
-
-  # Verify key auth works immediately
-  ssh -i "$SSH_KEY" \
-    -o PasswordAuthentication=no \
-    -o BatchMode=yes \
-    -o ConnectTimeout=10 \
-    "${MINI_USER}@${MINI_FQDN}" true \
-    || die "Key auth test failed — check $SSH_KEY is correct and retry."
-  ok "Key auth confirmed — password auth no longer needed"
-fi
-
-# ── Write SSH client config ───────────────────────────────────────────────────
-section "SSH Config"
-
-KEX="mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org"
-
-# Resolve LAN IP for the claw (local) entry — best-effort, not required
-LAN_IP=$(ssh -i "$SSH_KEY" \
-  -o BatchMode=yes -o ConnectTimeout=10 \
-  "${MINI_USER}@${MINI_FQDN}" \
-  "ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo ''" \
-  2>/dev/null || echo "")
-
-SSH_BLOCK=""
-
-# claw entry — LAN (fast, home-only)
-if [[ -n "$LAN_IP" ]]; then
-  SSH_BLOCK+="Host ${MINI_HOST}
-    HostName ${LAN_IP}
-    User ${MINI_USER}
-    IdentityFile ${SSH_KEY}
-    KexAlgorithms ${KEX}
-    ControlMaster auto
-    ControlPath ~/.ssh/cm-%r@%h:%p
-    ControlPersist 5m
-    ServerAliveInterval 60
-    ServerAliveCountMax 3
-    Compression yes
-    ForwardAgent no
-    StrictHostKeyChecking accept-new
-
-"
-fi
-
-# claw-ts entry — Tailscale MagicDNS (works anywhere)
-SSH_BLOCK+="Host ${MINI_HOST}-ts
-    HostName ${MINI_FQDN}
-    User ${MINI_USER}
-    IdentityFile ${SSH_KEY}
-    KexAlgorithms ${KEX}
-    ControlMaster auto
-    ControlPath ~/.ssh/cm-%r@%h:%p
-    ControlPersist 5m
-    ServerAliveInterval 60
-    ServerAliveCountMax 3
-    ForwardAgent no
-    StrictHostKeyChecking accept-new
-
-"
-
-# Check if these Host entries already exist; only append if missing
-if grep -q "^Host ${MINI_HOST}$" "$SSH_CONFIG" 2>/dev/null \
-   || grep -q "^Host ${MINI_HOST}-ts$" "$SSH_CONFIG" 2>/dev/null; then
-  warn "SSH config entries for ${MINI_HOST} / ${MINI_HOST}-ts already exist — skipping."
-  warn "Edit $SSH_CONFIG manually to update them."
-else
-  touch "$SSH_CONFIG"
-  chmod 600 "$SSH_CONFIG"
-  printf "\n# yabby — added by install.sh\n%s" "$SSH_BLOCK" >> "$SSH_CONFIG"
-  ok "SSH config written: $SSH_CONFIG"
-  ok "  ssh ${MINI_HOST}      ← LAN (home only)"
-  ok "  ssh ${MINI_HOST}-ts   ← Tailscale (anywhere)"
-fi
-
-# ── Clone repo on MacBook ─────────────────────────────────────────────────────
+# ── Repository ────────────────────────────────────────────────────────────────
 section "Repository"
 
-# Detect if we're already inside a clone
-SCRIPT_DIR=""
-if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "-" ]]; then
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
-fi
-
+# Detect if we're already running from a clone
 if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/scripts/wizard.py" ]]; then
   REPO_DIR="$SCRIPT_DIR"
   ok "Using existing clone: $REPO_DIR"
@@ -396,21 +527,35 @@ info "Installing Python dependencies..."
 uv sync --quiet
 ok "Dependencies ready"
 
+# Re-apply patches now that we have the repo (handles curl|bash where SCRIPT_DIR
+# was empty during the earlier patch attempt above).
+if [[ -f "scripts/apply-mlx-patches.sh" ]]; then
+  bash "scripts/apply-mlx-patches.sh" \
+    || warn "mlx patch re-application had issues — check output above"
+fi
+
+# ── Summary ───────────────────────────────────────────────────────────────────
+section "Pre-wizard Summary"
+
+printf "\n${GREEN}${BOLD}Hardware ready.${RESET}\n\n"
+printf "${BOLD}Summary:${RESET}\n"
+printf "  ✓ Hostname:       %s\n" "$NEW_HOST"
+printf "  ✓ Timezone:       %s\n" "$NEW_TZ"
+printf "  ✓ Tailscale:      %s  (%s)\n" "$TS_FQDN" "$TS_IP"
+printf "  ✓ GPU memory:     iogpu.wired_limit_mb=%s\n" "$WIRED_LIMIT_MB"
+printf "  ✓ OrbStack VM:    memory capped at %s MB\n" "$ORBSTACK_MEM_MB"
+printf "  ✓ SSH:            enabled — ssh %s@%s\n" "$CURRENT_USER" "$TS_FQDN"
+printf "  ✓ Screen Sharing: vnc://%s\n\n" "$TS_FQDN"
+
+printf "${BOLD}${CYAN}Starting setup wizard...${RESET}\n"
+printf "The wizard will collect your configuration (domain, API keys, etc.)\n"
+printf "and finish setting up the stack. When it's done it will email you\n"
+printf "instructions for connecting from any of your other devices.\n\n"
+printf "${YELLOW}Tip:${RESET} Once setup is complete and you've confirmed access over\n"
+printf "Tailscale, unplug the keyboard and display. Pick up a ${BOLD}dummy HDMI plug${RESET}\n"
+printf "(search that term — around US\$10) to keep macOS graphics acceleration\n"
+printf "active when running headless.\n\n"
+
 # ── Launch wizard ─────────────────────────────────────────────────────────────
-section "Starting Wizard"
-
-printf "\n${GREEN}${BOLD}Connection established.${RESET}\n"
-printf "  MacBook key: %s\n" "$SSH_KEY"
-printf "  Mini:        %s@%s\n" "$MINI_USER" "$MINI_FQDN"
-printf "  SSH aliases: ssh %s  /  ssh %s-ts\n\n" "$MINI_HOST" "$MINI_HOST"
-
-printf "The wizard will collect your configuration here on the MacBook\n"
-printf "(browser, clipboard, and 1Password all work normally),\n"
-printf "then drive the Mac Mini setup remotely over Tailscale.\n\n"
-
-export YABBY_MINI_HOST="$MINI_HOST"
-export YABBY_MINI_USER="$MINI_USER"
-export YABBY_MINI_FQDN="$MINI_FQDN"
-export YABBY_SSH_KEY="$SSH_KEY"
-
+# Wizard runs locally (LOCAL_MODE auto-detects when YABBY_MINI_FQDN is unset).
 exec uv run scripts/wizard.py "$@"

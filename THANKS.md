@@ -16,12 +16,20 @@ encourage anyone using yabby to do the same.
 These are the services that run on your Mac when yabby is up.
 Every one of them is doing heavy lifting that we don't have to.
 
+### Agent runtime
+
+| Project | What it does here | License | Thanks to |
+|---|---|---|---|
+| **[OpenClaw](https://github.com/gofastercloud/openclaw)** | The AI agent gateway — Telegram delivery, tool dispatch, session management, prompt prefix caching, scheduled cron turns, and the egress API that the rest of the stack talks to. yabby is essentially the installer that puts OpenClaw in the right environment. | See project | [gofastercloud](https://github.com/gofastercloud) |
+
 ### Inference
 
 | Project | What it does here | License | Thanks to |
 |---|---|---|---|
-| **[mlx-lm](https://github.com/ml-explore/mlx-lm)** | Native Apple Silicon LLM inference server. Runs both the tool model (Qwen3-8B, port 11435) and reasoning model (Qwen3.5-9B, port 11436). Has built-in prompt prefix caching, 12 tool-call parsers, and concurrent decode. We carry one local patch adding the `--kv-bits` CLI flag to the server (~30 lines). | MIT | [Apple ML Research](https://github.com/ml-explore) — distinct from the model vendor, thank you for the framework |
+| **[mlx-lm](https://github.com/ml-explore/mlx-lm)** | Native Apple Silicon LLM inference server. Runs both the tool model (Qwen3-8B, port 11435) and reasoning model (Qwen3.5-9B, port 11436). Built-in prompt prefix caching, 12 tool-call parsers, concurrent decode. We carry one local patch adding the `--kv-bits` CLI flag to the server (~30 lines). | MIT | [Apple ML Research](https://github.com/ml-explore) |
 | **[MLX](https://github.com/ml-explore/mlx)** | The core array framework on which mlx-lm stands. Metal-backed tensor ops, unified-memory aware, MoE-friendly. | MIT | [Apple ML Research](https://github.com/ml-explore) |
+| **[Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B)** | Tool-calling model (port 11435). 86% tool-call accuracy, 4.3 GB at 4-bit. The model that handles agent cron turns and structured tool dispatch. | Apache-2.0 | [Qwen Team, Alibaba Group](https://github.com/QwenLM) |
+| **[Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)** | Reasoning model (port 11436). Better long-form generation for blog, digest, and wiki tasks, 5.6 GB at 4-bit. | Apache-2.0 | [Qwen Team, Alibaba Group](https://github.com/QwenLM) |
 
 Upstream PR drafts we've filed or are carrying live at
 [`docs/upstream-prs/`](docs/upstream-prs/). When they merge we'll retire
@@ -97,9 +105,9 @@ case is worth calling out:
 
 - **[@Blaizzy](https://github.com/Blaizzy)** — mlx-vlm. The project
   that originally made yabby viable on 24 GB Apple Silicon by
-  exposing KV cache quantization flags before mlx-lm did. We've
-  since migrated to mlx-lm, but mlx-vlm was the bridge that got
-  us off Ollama.
+  exposing KV cache quantization flags before mlx-lm did. We
+  migrated to mlx-lm in v0.8.0, but mlx-vlm was the bridge that
+  got us off Ollama.
 - **[@0xERR0R](https://github.com/0xERR0R)** — Blocky. Calm,
   responsive, opinionated in the right places.
 - **[@willmcgugan](https://github.com/willmcgugan)** and Textualize —
@@ -143,30 +151,13 @@ pre-built images or customized forks of the services, check with one.
 
 ---
 
-## Not thanked here, deliberately
+## Model licensing
 
-This project depends on specific AI models and agent frameworks
-maintained by large commercial research labs. Those vendors don't
-need our thanks — they are doing fine, their marketing departments
-have budgets, and the reason yabby exists at all is to route
-around them. If you're reading this to figure out whose inference
-weights we load, the wizard prints them. That's enough.
-
-That said: **legal and operational transparency is not optional**.
-The default models (Qwen3-8B and Qwen3.5-9B from Alibaba) are Apache-2.0 licensed.
-Previous versions shipped Gemma 4 from Google under its own Terms of
-Use. The agent runtime
-(OpenClaw) has its own license. yabby does not redistribute
-either of these — we configure them, and you load them at runtime
-from upstream registries.
-
-For the licensing terms, swap-in instructions, hardware caveats,
-and the deliberate-non-thanks reasoning, see
-[`docs/MODELS.md`](docs/MODELS.md). That page exists so the
-"acknowledge the license to anyone you distribute the model to"
-clause in upstream terms is satisfied without putting Google or
-OpenAI on a friendly thank-you page next to the open-source
-maintainers we actually want to celebrate.
+The default models (Qwen3-8B and Qwen3.5-9B) are Apache-2.0 licensed —
+no click-through, no use restrictions. yabby does not redistribute model
+weights; they are downloaded at runtime from Hugging Face by mlx-lm.
+For swap-in instructions and hardware caveats, see
+[`docs/MODELS.md`](docs/MODELS.md).
 
 ---
 

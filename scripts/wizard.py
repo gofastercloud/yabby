@@ -1681,82 +1681,79 @@ def step_install_dir(state: dict) -> None:
 
 
 def step_mlx_model(state: dict) -> None:
-    """Step 3: mlx-vlm + model.
+    """Step 3: mlx-lm dual-model setup.
 
-    Migrated from Ollama in v0.4.0 (2026-04-10). mlx_vlm.server 0.4.4+
-    exposes --kv-bits / --kv-quant-scheme turboquant which the text-only
-    mlx_lm.server in v0.31.2 does not — and TurboQuant KV compression is
-    what keeps Qwen3.5 9B under the 24 GB wired-memory ceiling at
-    our ~20k token agent prompts. See
-    tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
+    Dual-model architecture (v0.8.0): two mlx_lm.server instances:
+      Port 11435: Qwen3-8B (tool calling, 86% accuracy, 4.3 GB)
+      Port 11436: Qwen3.5-9B (reasoning/generation, 5.6 GB)
+    Both use 3-bit KV cache quantization via the local --kv-bits patch.
+    See tests/skill-bench/RECOMMENDATION-2026-04-10.md for the full story.
     """
-    console.rule("[bold]Step 3: mlx-vlm + Model[/bold]")
+    console.rule("[bold]Step 3: mlx-lm + Models[/bold]")
 
-    # Verify mlx_vlm.server is on PATH (install.sh runs `uv tool install mlx-vlm`
-    # earlier in the wizard flow).
-    if not remote_ok("which mlx_vlm.server"):
-        console.print("[red]mlx_vlm.server not found on Mini. "
-                      "Run: uv tool install mlx-vlm[/red]")
+    # Verify mlx_lm.server is on PATH (install.sh runs `uv tool install mlx-lm`
+    # before launching the wizard).
+    if not remote_ok("which mlx_lm.server"):
+        console.print("[red]mlx_lm.server not found. "
+                      "Run: uv tool install mlx-lm[/red]")
         sys.exit(1)
-    console.print("[green]mlx_vlm.server found on Mini[/green]")
+    console.print("[green]mlx_lm.server found[/green]")
 
-    # The model is a HuggingFace repo id, not an Ollama tag. We pin Qwen3.5
-    # 9B as the default — it's the model that was benchmarked and
-    # validated end-to-end. Offer an escape hatch for users who want to try
-    # something else, but mark the alternatives as "untested on this stack".
-    default_model_id = "mlx-community/Qwen3.5-9B-4bit"
+    # Models are HuggingFace repo IDs. Defaults match the v0.8.0 baselines.
     ram_gib = state["data"].get("ram_gib", 0)
 
-    table = Table(title="Model Selection (MLX)")
-    table.add_column("Model ID", style="cyan")
-    table.add_column("Weights", style="bold")
-    table.add_column("RAM (with TurboQuant)")
+    table = Table(title="Model Selection (dual mlx_lm.server)")
+    table.add_column("Role", style="bold")
+    table.add_column("Default model", style="cyan")
+    table.add_column("Weights")
     table.add_column("Notes")
     table.add_row(
-        "mlx-community/Qwen3.5-9B-4bit",
-        "5.6 GB",
-        "~18.7 GB peak",
-        "◄ default, benched end-to-end",
+        "Tool (port 11435)",
+        DEFAULT_MLX_TOOL_MODEL,
+        "4.3 GB",
+        "86% tool-call accuracy — handles agent cron turns",
         style="bold green",
     )
     table.add_row(
-        "mlx-community/Qwen3-14B-4bit",
-        "8.3 GB",
-        "~13 GB peak",
-        "Apache 2.0 fallback, ~4x slower",
-    )
-    table.add_row(
-        "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
-        "17.2 GB",
-        "~21 GB peak",
-        "OOMs on 24 GB unless context capped at ~16k",
+        "Reasoning (port 11436)",
+        DEFAULT_MLX_REASON_MODEL,
+        "5.6 GB",
+        "Better long-form generation — blog, digest, wiki",
     )
     console.print(table)
+    console.print("[dim]Both loaded simultaneously (~10 GB). 24 GB+ unified memory recommended.[/dim]")
 
-    if ram_gib < 24:
+    if ram_gib and ram_gib < 24:
         console.print(
-            "[yellow]Warning: this Mini has <24 GB RAM. The default model may not fit. "
-            "Consider Qwen3-14B as a smaller alternative.[/yellow]"
+            "[yellow]Warning: this Mini has <24 GB RAM. Both models may not fit "
+            "simultaneously. Consider replacing the reasoning model with "
+            "mlx-community/Qwen3-14B-4bit (8.3 GB, 4× slower).[/yellow]"
         )
 
-    model_id = prompt("MLX model id (HuggingFace repo)", default=default_model_id)
-    state["data"]["mlx_model_id"] = model_id
-    # Keep the old state key name for backwards compat with downstream steps
-    # that still reference state['data']['model_tag'].
-    state["data"]["model_tag"] = model_id
+    tool_model_id = prompt(
+        "Tool model id (HuggingFace repo)", default=DEFAULT_MLX_TOOL_MODEL
+    )
+    reason_model_id = prompt(
+        "Reasoning model id (HuggingFace repo)", default=DEFAULT_MLX_REASON_MODEL
+    )
 
-    # mlx_vlm.server will pull the model from HuggingFace on first start if
-    # it's not already cached. We don't pre-pull here — the cache directory
-    # is per-user (~/.cache/huggingface/hub) and downloading it twice is
-    # wasteful. start.sh on the Mini handles the first-start download.
+    state["data"]["mlx_tool_model_id"] = tool_model_id
+    state["data"]["mlx_reason_model_id"] = reason_model_id
+    # Legacy key — downstream steps that only expect one model get the tool model.
+    state["data"]["mlx_model_id"] = tool_model_id
+    state["data"]["model_tag"] = tool_model_id
+
+    # mlx_lm.server downloads models from HuggingFace on first start.
+    # We don't pre-pull — the cache directory is per-user and start.sh handles
+    # the first-start download. Both servers share the same HF cache.
     console.print(
-        "[dim]mlx_vlm.server will download the model from HuggingFace on first "
-        "start if it's not already cached. This may take several minutes.[/dim]"
+        "[dim]mlx_lm.server will download both models from HuggingFace on first "
+        "start if not already cached. This may take several minutes per model.[/dim]"
     )
 
     # Write the OpenClaw auth-profiles.json on the Mini so the gateway can
     # route requests to the mlx-lm provider without failing on missing auth.
-    # mlx_vlm.server itself ignores the key; the gateway just requires the
+    # mlx_lm.server itself ignores the key; the gateway just requires the
     # profile file to exist for any provider name except "ollama".
     console.print(
         "[cyan]Writing OpenClaw auth-profiles.json for mlx-lm provider...[/cyan]"
@@ -1767,7 +1764,7 @@ def step_mlx_model(state: dict) -> None:
             "mlx-lm:default": {
                 "type": "api_key",
                 "provider": "mlx-lm",
-                "key": "not-needed-by-mlx-vlm-server",
+                "key": "not-needed-by-mlx-lm-server",
             }
         },
     }
@@ -2587,13 +2584,13 @@ def step_tailscale(state: dict) -> None:
         if NON_INTERACTIVE:
             # First-time tailscale auth needs a browser round-trip — we
             # can't drive that from a headless run. Warn, mark the step
-            # complete, and move on. The rehearsal presumes the admin
-            # MacBook is already on the tailnet (otherwise remote_ok()
-            # against MINI_FQDN would have failed earlier in main()).
+            # complete, and move on. The rehearsal presumes the Mini is
+            # already on the tailnet (install.sh joins Tailscale before
+            # launching the wizard).
             console.print(
                 "[yellow]Non-interactive mode: skipping `tailscale up` "
                 "(no TTY for browser auth). Run the step manually if this "
-                "MacBook is not yet on the tailnet.[/yellow]"
+                "machine is not yet on the tailnet.[/yellow]"
             )
             mark_complete(state, 11)
             return
@@ -2615,7 +2612,7 @@ def step_tailscale(state: dict) -> None:
 
     console.print(Panel(
         "[bold]Traffic separation — how this works:[/bold]\n\n"
-        "Exit node clients (MacBook, iPhone, iPad) route their internet traffic\n"
+        "Exit node clients (laptops, phones, tablets) route their internet traffic\n"
         "through this Mac, but [bold]bypass Blocky and the egress firewall[/bold]:\n\n"
         "  • Egress firewall operates on the [dim]DOCKER-USER[/dim] iptables chain inside\n"
         "    OrbStack's Linux VM — it only fires for Docker container traffic.\n"
@@ -3018,15 +3015,15 @@ def step_backup(state: dict) -> None:
         mark_complete(state, 16)
         return
 
-    # Generate password on MacBook, store in both Keychains
+    # Generate password, store in secrets.env (idempotent).
     existing_restic_pw = get_secret("RESTIC_PASSWORD")
     if existing_restic_pw:
-        console.print("[dim]restic password already in MacBook Keychain — reusing.[/dim]")
+        console.print("[dim]restic password already in secrets.env — reusing.[/dim]")
         restic_password = existing_restic_pw
     else:
         restic_password = run_output(["openssl", "rand", "-hex", "32"])
         store_secret("RESTIC_PASSWORD", restic_password)
-        console.print("[green]Restic password generated and stored in MacBook Keychain.[/green]")
+        console.print("[green]Restic password generated and stored in secrets.env.[/green]")
 
     store_remote_secret("RESTIC_PASSWORD", restic_password)
 
@@ -3740,12 +3737,167 @@ def step_register_cron_jobs(state: dict) -> None:
     mark_complete(state, 21)
 
 
+def step_setup_email(state: dict) -> None:
+    """Step 22: Send device-agnostic setup email to the owner."""
+    console.rule("[bold]Step 22: Setup Email[/bold]")
+
+    if not state["data"].get("resend_enabled"):
+        console.print("[dim]Resend not configured — skipping setup email.[/dim]")
+        mark_complete(state, 22)
+        return
+
+    resend_key = get_secret("RESEND_API_KEY")
+    if not resend_key:
+        console.print("[yellow]RESEND_API_KEY not in secrets.env — skipping setup email.[/yellow]")
+        mark_complete(state, 22)
+        return
+
+    owner_email = state["data"].get("owner_email", "")
+    if not owner_email:
+        console.print("[yellow]Owner email not set — skipping setup email.[/yellow]")
+        mark_complete(state, 22)
+        return
+
+    agent_name    = state["data"].get("agent_name", "your agent")
+    assistant_email = state["data"].get("assistant_email", "")
+    bot_username  = state["data"].get("telegram_bot_username", "")
+    ts_fqdn       = tailscale_hostname() or "your-mini-tailscale-hostname"
+    ts_ip         = tailscale_ip()
+    mini_user     = MINI_USER or remote_output("id -un")
+    exit_node     = state["data"].get("tailscale_exit_node", False)
+
+    ssh_line      = f"ssh {mini_user}@{ts_fqdn}"
+    vnc_line      = f"vnc://{ts_fqdn}"
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8">
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+         max-width: 640px; margin: 40px auto; color: #1a1a1a; line-height: 1.6; }}
+  h1   {{ color: #0a7ea4; }}
+  h2   {{ color: #333; margin-top: 2em; border-bottom: 1px solid #eee; padding-bottom: .3em; }}
+  code {{ background: #f4f4f4; padding: 2px 6px; border-radius: 4px;
+          font-family: 'Menlo', 'Consolas', monospace; font-size: .9em; }}
+  pre  {{ background: #f4f4f4; padding: 12px 16px; border-radius: 6px; overflow-x: auto;
+          font-family: 'Menlo', 'Consolas', monospace; font-size: .85em; }}
+  .tip {{ background: #fffbea; border-left: 4px solid #f59e0b; padding: 12px 16px;
+          border-radius: 0 6px 6px 0; margin: 1.5em 0; }}
+  .ok  {{ color: #16a34a; font-weight: bold; }}
+</style>
+</head>
+<body>
+<h1>&#x1F916; {agent_name} is ready</h1>
+<p>Setup is complete. <strong>{agent_name}</strong> is running on your Mac Mini
+and is ready to use from any of your devices.</p>
+
+<h2>&#x1F4AC; Primary access — Telegram</h2>
+<p>The easiest way to interact is via Telegram, which works on every phone,
+tablet, and computer:</p>
+<ol>
+  <li>Install <a href="https://telegram.org">Telegram</a> on any device.</li>
+  <li>Search for <strong>@{bot_username}</strong> and send a message.</li>
+</ol>
+<p>No VPN or special network setup needed — Telegram works from anywhere.</p>
+
+<h2>&#x1F510; Network access — Tailscale</h2>
+<p>For direct access to the Mini (screen sharing, SSH, web UIs) you need
+<a href="https://tailscale.com/download">Tailscale</a> installed on that device.
+Tailscale creates an encrypted peer-to-peer link; your Mini never needs a
+public IP or open ports.</p>
+<ol>
+  <li>Download Tailscale for your device:
+    <ul>
+      <li><strong>iPhone / iPad:</strong> App Store → Tailscale</li>
+      <li><strong>Android:</strong> Play Store → Tailscale</li>
+      <li><strong>macOS:</strong> App Store or <a href="https://tailscale.com/download/mac">tailscale.com/download/mac</a></li>
+      <li><strong>Windows:</strong> <a href="https://tailscale.com/download/windows">tailscale.com/download/windows</a></li>
+      <li><strong>Linux:</strong> <a href="https://tailscale.com/download/linux">tailscale.com/download/linux</a></li>
+      <li><strong>ChromeOS:</strong> Play Store → Tailscale</li>
+    </ul>
+  </li>
+  <li>Sign in with the <strong>same Tailscale account</strong> used during setup.</li>
+  <li>Your Mini (<code>{ts_fqdn}</code> / <code>{ts_ip}</code>) will appear in the device list.</li>
+</ol>
+{"<p><strong>Exit node:</strong> You approved this Mini as a Tailscale exit node. On each device you can route all traffic through it: Settings → Use exit node → " + ts_fqdn + ".</p>" if exit_node else ""}
+
+<h2>&#x1F5A5; Screen sharing (any OS)</h2>
+<p>Connect to the Mini&rsquo;s screen over Tailscale using any VNC client:</p>
+<ul>
+  <li><strong>macOS:</strong> Finder → Go → Connect to Server → <code>{vnc_line}</code>
+      (or press <kbd>&#x2318;K</kbd> in Finder)</li>
+  <li><strong>Windows / Linux:</strong> Any VNC viewer (TigerVNC, RealVNC, etc.)
+      → host <code>{ts_fqdn}</code> port <code>5900</code></li>
+  <li><strong>iOS / iPadOS:</strong> Jump Desktop, Screens, or similar → <code>{ts_fqdn}</code></li>
+  <li><strong>Android:</strong> bVNC, RealVNC Viewer → <code>{ts_fqdn}</code></li>
+</ul>
+<p>Credentials are the Mac Mini user account password.</p>
+
+<h2>&#x1F4BB; SSH access (optional, technical users)</h2>
+<p>Once you&rsquo;re on Tailscale, SSH works from any platform:</p>
+<pre>ssh {ssh_line}</pre>
+<p>The Mini has password auth enabled (protected by Tailscale&rsquo;s network layer).
+To harden it with key-only auth:</p>
+<ol>
+  <li>On your laptop, generate a key if you don&rsquo;t have one:
+    <pre>ssh-keygen -t ed25519</pre></li>
+  <li>Copy it to the Mini:
+    <pre>ssh-copy-id {mini_user}@{ts_fqdn}</pre></li>
+  <li>Edit <code>/etc/ssh/sshd_config.d/100-yabby.conf</code> on the Mini:
+    change <code>PasswordAuthentication yes</code> → <code>no</code></li>
+  <li>Restart sshd:
+    <pre>sudo launchctl kickstart -k system/com.openssh.sshd</pre></li>
+</ol>
+
+{"<h2>&#x1F4E7; Email forwarding</h2><p>Forward your personal inbox to <code>" + assistant_email + "</code> so " + agent_name + " can triage your email and alert you to important messages via Telegram.</p>" if assistant_email else ""}
+
+<div class="tip">
+  <strong>Hardware tip:</strong> Once you&rsquo;ve confirmed access over Tailscale,
+  unplug the keyboard and display and put the Mini in a cupboard.
+  Pick up a <strong>dummy HDMI plug</strong> (search that term, ~US$10) and plug
+  it into the HDMI port — without one, macOS reduces GPU clock speeds when no
+  display is connected, which slows down your AI models.
+</div>
+
+<p style="color:#888;font-size:.85em;margin-top:3em">
+  Sent by {agent_name} &bull; {ts_fqdn}
+</p>
+</body>
+</html>"""
+
+    console.print(f"[cyan]Sending setup email to {owner_email}...[/cyan]")
+    try:
+        r = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {resend_key}"},
+            json={
+                "from": assistant_email or f"noreply@{state['data'].get('domain', 'example.com')}",
+                "to": owner_email,
+                "subject": f"Your {agent_name} is ready — connection instructions",
+                "html": html,
+            },
+            timeout=15,
+        )
+        if r.status_code in (200, 201):
+            console.print(f"[green]Setup email sent to {owner_email}[/green]")
+        else:
+            console.print(
+                f"[yellow]Setup email failed (HTTP {r.status_code}: {r.text[:200]}) "
+                f"— check Resend dashboard.[/yellow]"
+            )
+    except Exception as exc:
+        console.print(f"[yellow]Setup email could not be sent: {exc}[/yellow]")
+
+    mark_complete(state, 22)
+
+
 def step_done(state: dict) -> None:
     """Step 18: Final summary."""
     console.rule("[bold]Step 18: Setup Complete[/bold]")
 
     domain = state["data"].get("domain", "your-domain.com")
     bot_username = state["data"].get("telegram_bot_username", "your_bot")
+    owner_email  = state["data"].get("owner_email", "")
     dozzle_ts = state["data"].get("dozzle_ts_url", "")
     exit_node = state["data"].get("tailscale_exit_node", False)
     ts_hostname = tailscale_hostname() or "your-tailscale-hostname"
@@ -3754,7 +3906,7 @@ def step_done(state: dict) -> None:
         "[bold green]yabby is running![/bold green]",
         "",
         "[bold]Access:[/bold]",
-        f"  Dozzle (local):    http://127.0.0.1:9999",
+        "  Dozzle (local):    http://127.0.0.1:9999",
     ]
     if dozzle_ts:
         lines.append(f"  Dozzle (Tailscale): {dozzle_ts}")
@@ -3762,7 +3914,8 @@ def step_done(state: dict) -> None:
         lines.append(f"  Dozzle (Tailscale): https://{ts_hostname}:9999")
     lines += [
         f"  Agent chat:        Telegram @{bot_username}",
-        f"  mlx-vlm.server:    http://127.0.0.1:11435 (loopback only)",
+        f"  mlx-lm (tool):    http://127.0.0.1:11435 (loopback only)",
+        f"  mlx-lm (reason):  http://127.0.0.1:11436 (loopback only)",
         f"  SearXNG:           http://127.0.0.1:8888",
         "",
         "[bold]Useful commands:[/bold]",
@@ -3772,8 +3925,13 @@ def step_done(state: dict) -> None:
         "",
         "[bold]Next steps:[/bold]",
         f"  • Set up email forwarding to {state['data'].get('assistant_email', 'assistant@' + domain)} if not done",
-        "  • Install Tailscale on your MacBook, iPhone, and iPad",
     ]
+    if owner_email:
+        lines.append(
+            f"  • Check {owner_email} — setup instructions emailed with Tailscale/VNC/SSH steps"
+        )
+    else:
+        lines.append("  • Install Tailscale on your other devices (tailscale.com/download)")
     if exit_node:
         lines += [
             "  • On each device: Settings → Use exit node → this Mac",
@@ -3781,6 +3939,7 @@ def step_done(state: dict) -> None:
         ]
     lines += [
         "  • Specialist nodes: see docs/specialist-nodes.md",
+        "  • Tip: plug in a dummy HDMI adapter and unplug your display",
     ]
 
     console.print(Panel("\n".join(lines), title="Setup Complete", border_style="green"))
@@ -3818,6 +3977,7 @@ STEPS = [
     (16, "Backup Setup",             step_backup),
     (17, "SSH Hardening",            step_harden_ssh),
     (21, "OpenClaw Cron Jobs",       step_register_cron_jobs),
+    (22, "Setup Email",              step_setup_email),
     (18, "Done",                     step_done),
 ]
 
@@ -4449,8 +4609,9 @@ def main() -> None:
     if not MINI_FQDN or not MINI_USER:
         console.print(
             "[red]YABBY_MINI_FQDN and YABBY_MINI_USER must be set.[/red]\n"
-            "Run the wizard via install.sh, which sets these automatically.\n\n"
-            "For manual invocation:\n"
+            "Run the wizard via install.sh (local mode is the default), or\n"
+            "set --local to run directly on the target machine.\n\n"
+            "For manual remote invocation:\n"
             "  export YABBY_MINI_FQDN=claw.your-tailnet.ts.net\n"
             "  export YABBY_MINI_USER=yourname\n"
             "  export YABBY_SSH_KEY=~/.ssh/yabby\n"

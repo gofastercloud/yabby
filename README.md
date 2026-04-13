@@ -18,12 +18,13 @@ M4 Pro. Email, calendar, search, DNS, backups, and remote access all
 run on your hardware. No cloud LLM providers. No hardcoded domain, IP,
 or identity anywhere. A guided wizard asks for everything.
 
-The install runs in two phases across two machines: a `bootstrap.sh`
-on the Mac Mini itself (keyboard, ~2 minutes), then `install.sh` from
-your MacBook over SSH to drive the wizard (~15 minutes plus model
-download). Full Quick Start below.
+The install runs in a single script on the Mac Mini itself — keyboard
+attached, ~20 minutes plus model download. When the wizard finishes
+it emails you device-agnostic connection instructions so you can
+unplug the keyboard and display and access everything from any device
+(phone, tablet, laptop, whatever you have). Full Quick Start below.
 
-> **Status: beta (v0.7.x).** Two full dress-rehearsal rebuilds
+> **Status: beta (v0.8.x).** Two full dress-rehearsal rebuilds
 > completed clean end-to-end. Every component has an automated test and
 > the blog tunnel roundtrip is verified. Expect to file an issue or two
 > — that's the whole point. See the [changelog](CHANGELOG.md).
@@ -86,7 +87,7 @@ re-verified on every `scripts/update.sh`.
 - **macOS 14 (Sonoma) or later**
 - **FileVault enabled** (the installer hard-requires it — all secrets at rest rely on it)
 - **External drive** for backups (optional but strongly recommended)
-- **A MacBook** to run the installer from (drives the Mac Mini over SSH; the installer works in `--local` mode if you prefer to do it on the Mini itself)
+- **A keyboard and display** to run the installer (you unplug them when setup is done — a cheap dummy HDMI plug keeps GPU clocks up when running headless)
 
 ### Accounts & credentials (the shopping list)
 
@@ -115,74 +116,49 @@ do it all in advance, you'll forget which is which.
 
 ## Quick Start
 
-Setup is two phases: **bootstrap** (two minutes, keyboard at the Mini)
-and **install** (fifteen minutes plus model download, driven remotely
-from your MacBook — or locally if you prefer). Both scripts support a
-fully **non-interactive mode** driven by `YABBY_*` environment
-variables for automated / CI installs — see
+Everything runs in a single script on the Mac Mini. Supports a fully
+**non-interactive mode** driven by `YABBY_*` environment variables for
+automated / CI installs — see
 [`docs/install-env-vars.md`](docs/install-env-vars.md) for the
 manifest. The walkthrough below uses the friendlier interactive path.
-
-### Phase 1 — Bootstrap the Mac Mini
-
-> **Physical access required.** Phase 1 runs on the Mini itself with
-> keyboard and monitor attached — it sets up SSH, joins Tailscale, and
-> enables FileVault, none of which can be done remotely on a fresh
-> macOS install. Phase 2 (the install proper) runs over SSH from your
-> MacBook. If you'd rather minimise keyboard time on the Mini, see
-> the "fully automated install on a fresh Mini" worked example in
-> [`docs/install-env-vars.md`](docs/install-env-vars.md) — it cuts
-> the on-Mini interaction down to a single `sudo systemsetup
-> -setremotelogin on` and drives everything else over SSH.
 
 Boot the Mini with keyboard and monitor attached. Sign in as the user
 who will own the install. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://getyabby.com/bootstrap.sh | bash
-```
-
-In roughly two minutes it:
-
-- Installs Xcode Command Line Tools, Homebrew, and Tailscale
-- Joins the Mini to your tailnet (you'll click a browser link)
-- Flips macOS into server mode: power settings, firewall, telemetry off,
-  App Nap disabled, fast key repeat, FileVault enforced
-- Enables SSH with a temporary password so your MacBook can connect
-
-At the end it prints the Mini's tailnet hostname and the exact SSH
-command your MacBook will use next. Write it down.
-
-### Phase 2 — Install from your MacBook
-
-On your MacBook:
-
-```bash
 curl -fsSL https://getyabby.com/install.sh | bash
 ```
 
-This clones the repo, installs dependencies, deposits an SSH key on the
-Mini, and launches the interactive wizard. The wizard runs locally on
-your MacBook but executes all the heavy lifting remotely over SSH.
-Total wizard time: ~15 minutes plus the model downloads (~10 GB total
-from Hugging Face — 4.3 GB tool model + 5.6 GB reasoning model).
+In roughly 20 minutes it:
 
-The wizard handles:
+- Flips macOS into server mode: power settings, firewall, telemetry off,
+  App Nap disabled, fast key repeat, FileVault enforced
+- Installs Xcode Command Line Tools, Homebrew, and Tailscale
+- Joins the Mini to your tailnet (you'll click a browser link)
+- Enables SSH and VNC (Screen Sharing) — both Tailscale-protected
+- Installs mlx-lm and applies the KV cache patch
+- Launches the interactive setup wizard, which handles:
+  - Domain + DNS (auto-configures via the Cloudflare API if you're on it)
+  - Resend domain verification (DKIM/SPF/DMARC records)
+  - Telegram bot registration + user allowlist
+  - MLX model downloads (tool + reasoning, ~10 GB from Hugging Face)
+  - `mlx_lm.server` launchd supervision (dual model, 3-bit KV cache)
+  - OpenClaw config generation
+  - Docker stack deployment
+  - Tailscale exit-node setup (optional)
+  - restic backup repo initialisation
+  - launchd + openclaw-cron jobs for all scheduled work
 
-- Domain + DNS (auto-configures via the Cloudflare API if you're on it)
-- Resend domain verification (DKIM/SPF/DMARC records)
-- Telegram bot registration + user allowlist
-- MLX model downloads (tool + reasoning) + `mlx_lm.server` launchd supervision
-- OpenClaw config generation
-- Docker stack deployment
-- Tailscale exit-node setup (optional)
-- restic backup repo initialisation
-- launchd + openclaw-cron jobs for all scheduled work
-- SSH hardening (password auth off, key-only, post-quantum hybrid KEX
-  `sntrup761x25519-sha512` added alongside `curve25519-sha256`)
+When the wizard finishes it **emails you connection instructions**
+tailored to your actual settings — Tailscale download links, VNC
+address, SSH command, Telegram bot handle — for any device (iPhone,
+Android, Windows laptop, Chromebook, macOS, Linux). Then you unplug
+the keyboard and display and put the Mini wherever it fits.
 
-At the end it prints a summary with URLs, the Telegram bot handle, and
-the commands to check health or tail logs.
+> **Dummy HDMI tip:** plug a cheap dummy HDMI adapter (~US$10, search
+> "dummy HDMI plug 4K") into the Mini's HDMI port before unplugging
+> your display. Without one, macOS reduces GPU clock speeds in headless
+> mode, which slows down your AI models noticeably.
 
 ---
 
@@ -247,20 +223,20 @@ Cloudflare outbound and accepts zero inbound connections.
 
 ## Tailscale Client Setup
 
-After the installer finishes (with exit node enabled if you chose it):
+The setup wizard emails you personalised connection instructions when
+it finishes. The short version: install Tailscale on each of your
+devices from [tailscale.com/download](https://tailscale.com/download),
+sign in with the same account used during setup, and your Mini appears
+in the device list immediately.
 
-### macOS (MacBook)
-
-```bash
-brew install --cask tailscale
-# Sign in → menu bar icon → Exit Node → [your Mac Mini hostname]
-```
-
-### iOS / iPadOS
-
-1. App Store → **Tailscale** → install
-2. Sign in with the same Tailscale account
-3. VPN toggle → **Exit Node** → select your Mac Mini
+| Platform | Where to get it |
+|---|---|
+| iPhone / iPad | App Store → Tailscale |
+| Android | Play Store → Tailscale |
+| macOS | App Store or `brew install --cask tailscale` |
+| Windows | [tailscale.com/download/windows](https://tailscale.com/download/windows) |
+| Linux | [tailscale.com/download/linux](https://tailscale.com/download/linux) |
+| ChromeOS | Play Store → Tailscale |
 
 ### iOS SSID auto-toggle
 
@@ -341,7 +317,7 @@ for the full list.
 
 yabby supports a satellite-node architecture: a Raspberry Pi 5
 (8 GB, running Pi OS) or Pi 4 acts as a secondary OpenClaw instance
-with its own small Ollama sidecar (`gemma4:e2b` or `llama3.2:1b`). It
+with its own small Ollama sidecar (`llama3.2:1b`). It
 handles routine tasks locally and escalates anything heavy back to the
 primary Mac Mini via Tailscale.
 
