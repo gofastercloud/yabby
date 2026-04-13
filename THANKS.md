@@ -20,7 +20,7 @@ Every one of them is doing heavy lifting that we don't have to.
 
 | Project | What it does here | License | Thanks to |
 |---|---|---|---|
-| **[OpenClaw](https://github.com/gofastercloud/openclaw)** | The AI agent gateway — Telegram delivery, tool dispatch, session management, prompt prefix caching, scheduled cron turns, and the egress API that the rest of the stack talks to. yabby is essentially the installer that puts OpenClaw in the right environment. | See project | [gofastercloud](https://github.com/gofastercloud) |
+| **[OpenClaw](https://github.com/openclaw/openclaw)** | The AI agent gateway — Telegram delivery, tool dispatch, session management, prompt prefix caching, scheduled cron turns, and the egress API that the rest of the stack talks to. yabby is essentially the installer that puts OpenClaw in the right environment. | See project | [Peter Steinberger](https://github.com/petersteinerberger) and [the OpenClaw community](https://github.com/openclaw) |
 
 ### Inference
 
@@ -121,6 +121,9 @@ case is worth calling out:
   mlx-lm. The framework, not the model. Explicitly not crediting
   model weights here per the project's stance on big-tech AI
   attribution; MLX itself is a genuine gift.
+- **[Peter Steinberger](https://github.com/petersteinerberger)** — OpenClaw. Turned "personal AI agent" from
+  marketing-speak into an actual open-source project that doesn't require
+  a PhD and a cloud provider account.
 
 ---
 
