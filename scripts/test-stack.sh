@@ -194,12 +194,18 @@ else
   fail "Dozzle: not responding at 127.0.0.1:9999"
 fi
 
-# mlx-vlm.server (not in compose — runs on the host via launchd, but the
-# stack depends on it. Migrated from Ollama in v0.4.0.)
+# mlx-lm.server (not in compose — runs on the host via launchd, but the
+# stack depends on it. Dual-model architecture: tool on 11435, reasoning on 11436.)
 if curl -sf --max-time 5 "http://127.0.0.1:11435/v1/models" &>/dev/null; then
-  pass "mlx-vlm.server: responding at 127.0.0.1:11435"
+  pass "mlx-lm.server (tool): responding at 127.0.0.1:11435"
 else
-  fail "mlx-vlm.server: not responding at 127.0.0.1:11435 (check launchctl print gui/\$(id -u)/com.yabby.mlx-vlm)"
+  fail "mlx-lm.server (tool): not responding at 127.0.0.1:11435 (check launchctl print gui/\$(id -u)/com.yabby.mlx-tool)"
+fi
+
+if curl -sf --max-time 5 "http://127.0.0.1:11436/v1/models" &>/dev/null; then
+  pass "mlx-lm.server (reasoning): responding at 127.0.0.1:11436"
+else
+  fail "mlx-lm.server (reasoning): not responding at 127.0.0.1:11436 (check launchctl print gui/\$(id -u)/com.yabby.mlx-reason)"
 fi
 
 # ── health-check.sh ───────────────────────────────────────────────────────────

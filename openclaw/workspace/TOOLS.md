@@ -38,13 +38,17 @@ does not exist and never will.**
 
 ## Your Services
 
-- **mlx-vlm.server** on the host at `http://host.docker.internal:11435` —
-  serves `mlx-community/Qwen3.5-9B-4bit` (your model). You don't
+- **mlx-lm.server (tool model)** on the host at `http://host.docker.internal:11435` —
+  serves `mlx-community/Qwen3-8B-4bit` (your tool model). You don't
   call this directly; the openclaw gateway routes your turns through it
   via the Prompt Shield container, which transparently screens for
   prompt injection. The egress firewall enforces that only the Prompt
   Shield can reach `host.docker.internal:11435` — the gateway physically
   cannot bypass it.
+- **mlx-lm.server (reasoning model)** on the host at `http://host.docker.internal:11436` —
+  serves `mlx-community/Qwen3.5-9B-4bit` (reasoning model for generation
+  tasks: blog posts, wiki compilation, etc.). Used by host-side scripts,
+  not by the gateway agent.
 - **SearXNG** at `http://searxng:8080` — private meta-search, wired into
   OpenClaw via the native `searxng` plugin and exposed as `web_search`.
 - **Radicale** at `http://radicale:5232/assistant/` — CalDAV server;

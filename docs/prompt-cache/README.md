@@ -1,23 +1,28 @@
 # Prompt-prefix caching via `prompt_cache_key`
 
-**Status:** research complete, implementation NOT applied. See `TODO.md` for the remaining verification steps and the next-session checklist.
+**Status:** RESOLVED. mlx-lm has native prompt prefix caching (LRU,
+byte-budget). The previous mlx-vlm backend required a third-party
+fork to get prompt caching; the migration to mlx-lm eliminates this
+entire research thread.
 
-## The lever
+## Background
 
-Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Measured cost on an M4 Pro 24 GB with `mlx-vlm.server` serving the default model (historically `mlx-community/gemma-4-26b-a4b-it-4bit`, now `mlx-community/Qwen3.5-9B-4bit`): **~95 s prefill per turn** (Gemma 4 measurement; Qwen3.5 9B expected to be faster due to smaller weights), which dominates end-to-end latency and makes the gateway feel sluggish even when decode is ~51 tok/s.
+Every agent turn prefills the ~21 k-token system prompt (SOUL + AGENTS + HEARTBEAT + TOOLS + tool definitions). Under the previous mlx-vlm backend, this cost **~95 s prefill per turn** (Gemma 4 measurement), which dominated end-to-end latency.
 
-If the server keeps the KV-cache state for the system-prompt prefix and reuses it on the next request with the same routing key, the second turn's prefill drops from ~95 s to ~0 s. That is the *single biggest* win available on this box — see `tests/skill-bench/RECOMMENDATION-2026-04-10.md`.
+mlx-lm.server includes built-in prompt prefix caching with LRU
+eviction and a configurable byte budget. Warm turns benefit from
+cached KV state for the system-prompt prefix, dropping prefill to
+near-zero on follow-up turns with the same prefix. This is the
+*single biggest* latency win from the mlx-vlm → mlx-lm migration.
 
-## Why we don't have it today
+## Historical context (mlx-vlm era)
 
-Two independent blockers, both of which must be fixed together:
+The research below is preserved for historical context. None of it
+applies to the current mlx-lm backend.
 
-1. **Upstream `mlx-vlm` 0.4.4 (the latest public release) does not expose `prompt_cache_key` on the HTTP server.** The server has internal KV-cache reuse logic for single-session chat but no key-based routing, so two concurrent agent sessions evict each other's cache and every turn starts cold.
-2. **OpenClaw's gateway (`/app/dist/provider-attribution-*.js`) explicitly strips `prompt_cache_key` from outbound requests** when the provider is classified as "local" (baseUrl not in the known-native-OpenAI list). See `shouldStripResponsesPromptCache` — it flags any custom baseUrl as a "proxy-like endpoint" and removes both `prompt_cache_key` and `prompt_cache_retention` before the request leaves the gateway.
+### Previous blockers (no longer relevant)
 
-So even if a local mlx-vlm server implemented the routing, the gateway would never send the key.
-
-## Upstream status
+### Previous upstream research (mlx-vlm era, no longer relevant)
 
 ### Fork: `eloe/mlx-vlm` branch `feature/combined-bastion`
 
@@ -48,7 +53,7 @@ shouldStripResponsesPromptCache: api !== void 0 && OPENAI_RESPONSES_APIS.has(api
 
 Rewrite to unconditional `false` (simplest), or add the `input.promptCache !== true` opt-in guard if we want a reversible switch.
 
-## Applying it (draft path, NOT EXECUTED)
+### Applying it (draft path, SUPERSEDED by mlx-lm migration)
 
 See `switch-fork.sh` for the intended invocation. The steps are:
 
@@ -59,7 +64,7 @@ See `switch-fork.sh` for the intended invocation. The steps are:
 4. **Restart mlx-vlm (`launchctl kickstart -k gui/$UID/com.yabby.mlx-vlm`) and the gateway (`docker compose restart openclaw-gateway`).**
 5. **Run `verify-prompt-cache.sh`** to prove the second warm turn prefills at least 5× faster than the first. If it doesn't, roll back — something in the fork-vs-gateway wiring is mis-routing the key.
 
-## Projected impact
+### Projected impact (historical)
 
 Per issue #61671 (different hardware / different model: M4 Max / Qwen3.5-35B-A3B):
 
@@ -68,7 +73,7 @@ Per issue #61671 (different hardware / different model: M4 Max / Qwen3.5-35B-A3B
 
 On our box (M4 Pro 24 GB / Qwen3.5 9B / 21 k prompt) the pre-fill is ~95 s. If the cache hit works as advertised, warm turns should drop to somewhere in the 5-15 s range — a **~6-19× speedup on turn latency**, depending on how much of that 95 s is the prefill itself vs other per-turn fixed cost.
 
-## Risks (honest accounting)
+### Risks (historical, no longer applicable)
 
 1. **Single-maintainer fork, <1 week old, 0 stars.** Supply-chain exposure. The 14-day-age-gate policy in our dep workflow would block this outright. Mitigation: pin to a specific commit SHA, audit the diff against upstream before install.
 2. **The fork diverges significantly from upstream 0.4.4 (~850 additional lines in server.py alone).** TurboQuant, SessionIndex, anchor prefix logic, vision feature LRU — all extra surface we don't need, all additional maintenance burden.
@@ -79,7 +84,7 @@ On our box (M4 Pro 24 GB / Qwen3.5 9B / 21 k prompt) the pre-fill is ~95 s. If t
 5. **Gateway issue #61671 is still open with 0 comments, no label, no assignee.** No signal on whether upstream plans to accept it. If it sits open for months, we are carrying a permanent fork-patch over a SHA-pinned gateway bundle.
 6. **The `install.sh` line `uv tool install "mlx-vlm==0.9.0"` is already broken** — upstream Blaizzy/mlx-vlm maximum is v0.4.4. Someone has been installing the wrong pin; the fact that it hasn't failed means uv is silently resolving to the actual latest (0.4.4). **That's a separate bug to file, out of scope here.**
 
-## Files in this directory
+### Files in this directory (historical)
 
 | File | Purpose |
 |---|---|

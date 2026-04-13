@@ -8,11 +8,12 @@ Claude needs to know that isn't already documented for humans.
 ## What this is (one line)
 
 A one-command installer that stands up a hardened local AI agent
-stack on Apple Silicon: mlx-vlm + Qwen3.5 9B, Resend mail,
-Radicale CalDAV, SearXNG, Blocky DNS, Tailscale, restic.
+stack on Apple Silicon: dual mlx-lm servers (Qwen3-8B tool model +
+Qwen3.5-9B reasoning model), Resend mail, Radicale CalDAV, SearXNG,
+Blocky DNS, Tailscale, restic.
 **Target hardware: Apple Silicon, 24 GB+ unified memory, macOS 14+.**
-(The 24 GB floor is real — the KV cache for our ~20k-token agent
-prompts will not fit in 16 GB even with TurboQuant compression.)
+(The 24 GB floor is real — both models loaded simultaneously consume
+~10 GB of weights, leaving ~10 GB for KV caches + system overhead.)
 
 ## Branch workflow (strict)
 
@@ -78,24 +79,40 @@ staging branch.
 These aren't preferences — changing them will break things. When
 suggesting refactors, read these first.
 
-**Inference backend: mlx-vlm.server with TurboQuant 3-bit KV.**
-We migrated off Ollama in v0.4.0. mlx-vlm is specifically chosen
-because it's the only mlx `.server` binary that exposes `--kv-bits`
-and `--kv-quant-scheme` flags. Without TurboQuant compression,
-the default model's fp16 KV cache OOMs Metal during prefill on our
-~20k-token agent prompts. The production flags
-(`--kv-bits 3 --kv-quant-scheme turboquant`) are baked into the
-`com.yabby.mlx-vlm` launchd plist ProgramArguments — they
-are load-bearing, not optional. Full baselines in
-[docs/performance.md](docs/performance.md). Full migration story in
+**Inference backend: dual mlx_lm.server instances with 3-bit KV.**
+We migrated off Ollama in v0.4.0 (initially to mlx-vlm, then to
+mlx-lm). Two `mlx_lm.server` processes run simultaneously:
+
+| Role | Model | HF ID | Port | Weights |
+|---|---|---|---|---|
+| Tool model | Qwen3-8B | `mlx-community/Qwen3-8B-4bit` | 11435 | 4.3 GB |
+| Reasoning model | Qwen3.5-9B | `mlx-community/Qwen3.5-9B-4bit` | 11436 | 5.6 GB |
+
+Total: ~10 GB weights, both loaded simultaneously, leaves ~10 GB for
+KV caches on 24 GB hardware. Qwen3-8B scores 86% on tool calling
+(vs Qwen3.5-9B's 60%) — better at knowing when NOT to call tools.
+Qwen3.5-9B is better at long-form generation (blog, digest, wiki).
+
+mlx-lm was chosen over mlx-vlm because it has better tool-call
+parsers (12 built-in including glm47, qwen3_coder), native prompt
+prefix caching (LRU, byte-budget), and concurrent decode + prompt
+batching. KV cache quantization is exposed via a local patch that
+adds the `--kv-bits` CLI flag (~30 lines, exposes existing library
+functionality). The production flags (`--kv-bits 3`) are baked into
+the `com.yabby.mlx-lm-tool` and `com.yabby.mlx-lm-reason` launchd
+plist ProgramArguments — they are load-bearing, not optional. Full
+baselines in [docs/performance.md](docs/performance.md). Full
+migration story in
 [tests/skill-bench/RECOMMENDATION-2026-04-10.md](tests/skill-bench/RECOMMENDATION-2026-04-10.md).
 
-Two upstream bugs are patched locally by
-`scripts/apply-mlx-patches.sh` — see `docs/upstream-prs/` for
-PR-ready drafts. `install.sh` applies them idempotently after
-`uv tool install mlx-vlm`. A third local patch vendors
-[Blaizzy/mlx-vlm#995](https://github.com/Blaizzy/mlx-vlm/pull/995)
-for prompt prefix caching (~24× warm-turn speedup).
+One upstream patch is carried locally by
+`scripts/apply-mlx-patches.sh`: the `--kv-bits` CLI flag for
+`mlx_lm.server` (~30 lines, exposes the existing library KV
+quantization to the server CLI). `install.sh` applies it
+idempotently after `uv tool install mlx-lm`. The three previous
+mlx-vlm patches (Gemma 4 parser fix, streaming tool-call
+suppression, prompt prefix caching) are all dropped — mlx-lm
+handles these natively.
 
 **Email via Resend for both directions.** No local MTA. Outbound
 goes through the Resend REST API (`POST /emails`, DKIM signed).
@@ -139,9 +156,11 @@ and the `authors` field in `pyproject.toml`.
 ## Security invariants (don't break these)
 
 - **Minimum safe OpenClaw version: v2026.2.26** (CVE-2026-32922, CVSS 9.9)
-- **mlx-vlm.server binds `127.0.0.1:11435` only** — never `0.0.0.0`.
-  Gateway container reaches it via `host.docker.internal:11435`
-  through an egress-firewall allow rule.
+- **Both mlx-lm.server instances bind `127.0.0.1` only** — tool model
+  on port 11435, reasoning model on port 11436. Never `0.0.0.0`.
+  Gateway container reaches them via
+  `host.docker.internal:{11435,11436}` through egress-firewall allow
+  rules.
 - **All Docker images SHA256-pinned.** `scripts/install-launchd.sh`
   re-pins at deploy.
 - **No externally exposed container ports.** The only public surface
@@ -187,23 +206,24 @@ If it conflicts with a user-level rule, user-level wins.
 
 **The rule (revised v0.7.9)**: two categories of scheduled work:
 
-1. **Single-turn agent tasks** → **openclaw cron**. The agent reads
-   data, classifies/summarises it in one turn, and delivers via
-   Telegram. Examples: email triage, calendar summary, reading
-   tool-results. The 9B model handles these reliably.
+1. **Single-turn agent tasks** → **openclaw cron** (routed to the
+   **tool model**, Qwen3-8B, port 11435). The agent reads data,
+   classifies/summarises it in one turn, and delivers via Telegram.
+   Examples: email triage, calendar summary, reading tool-results.
+   Qwen3-8B's 86% tool-call accuracy handles these reliably.
 
-2. **Multi-step generation pipelines** → **launchd** on the host.
+2. **Multi-step generation pipelines** → **launchd** on the host
+   (routed to the **reasoning model**, Qwen3.5-9B, port 11436).
    Tasks that need: feed fetching → prompt construction → LLM call →
    post-processing → delivery. These are Python-heavy scripts that
    orchestrate the full pipeline themselves. Examples: daily blog,
    news digest, advisory checks, vuln scans.
 
-**Why the split**: Qwen3.5 9B can't reliably chain 3+ tool calls in
-a single agent turn — it loops, produces empty responses, or
-shortcuts to dumping text instead of following multi-step procedures.
-Host-side scripts are deterministic: they always execute every step.
-The agent's strength is classification and summarisation in a single
-turn, not orchestration.
+**Why the split**: The tool model (Qwen3-8B) excels at structured
+tool calling but not long-form prose. The reasoning model
+(Qwen3.5-9B) excels at generation but only scores 60% on tool
+calls. Dedicated servers mean no model-swap latency and each model
+is always warm for its workload.
 
 **Why (original principle)**: Dave's stated principle is "no magic
 happening outside the openclaw ecosystem if we can avoid it".
@@ -232,7 +252,8 @@ Concretely:
 
 | Job | Runtime | Why |
 |---|---|---|
-| `com.yabby.mlx-vlm` / `mlx-vlm-restart` | **launchd** | Supervises the agent runtime binary itself. openclaw cron can't run before mlx-vlm is up. |
+| `com.yabby.mlx-lm-tool` / `mlx-lm-tool-restart` | **launchd** | Supervises the tool model (Qwen3-8B, :11435). openclaw cron can't run before it's up. |
+| `com.yabby.mlx-lm-reason` / `mlx-lm-reason-restart` | **launchd** | Supervises the reasoning model (Qwen3.5-9B, :11436). Generation pipelines need it. |
 | `com.yabby.start` | **launchd** | Boots the Docker stack at login. Pre-agent. |
 | `com.yabby.health` | **launchd** | `scripts/health-check.sh` — system primitive probes, no LLM, no external data fetch. |
 | `com.yabby.backup` | **launchd** | `restic` to external NVMe. System primitive. |
@@ -240,11 +261,11 @@ Concretely:
 | `com.yabby.update` | **launchd** | `scripts/update.sh` — updates the agent runtime itself. Can't run *from inside* the agent. |
 | `com.yabby.scan-images` | **launchd** | Needs grype/yq/jq/docker (host-only). Writes results to `~/.yabby/tool-results/grype/`. Telegrams directly on delta. |
 | `com.yabby.check-advisories` | **launchd** | Needs python3 (not in slim container). Polls CISA/MS-ISAC/HIBP/ACSC. Telegrams per-advisory. |
-| `com.yabby.daily-blog` | **launchd** | Needs python3 + mlx-vlm. Publishes to Ghost, Telegrams post URL. |
-| `com.yabby.news-digest` | **launchd** | Fetches digest-tier feeds, builds prompt, dispatches to agent for LLM generation, Telegrams result. Needs python3. |
-| `com.yabby.wiki-compile` | **launchd** | Calls mlx-vlm directly for multi-turn wiki page generation. Needs python3. Mon/Wed/Fri 04:00. |
-| `email-prioritize` | **openclaw cron** | Single-turn: read inbox headers, classify, summarise. |
-| `calendar-summary` | **openclaw cron** | Single-turn: query Radicale, summarise events. |
+| `com.yabby.daily-blog` | **launchd** | Needs python3 + reasoning model (:11436). Publishes to Ghost, Telegrams post URL. |
+| `com.yabby.news-digest` | **launchd** | Fetches digest-tier feeds, builds prompt, dispatches to reasoning model (:11436) for LLM generation, Telegrams result. Needs python3. |
+| `com.yabby.wiki-compile` | **launchd** | Calls reasoning model (:11436) directly for multi-turn wiki page generation. Needs python3. Mon/Wed/Fri 04:00. |
+| `email-prioritize` | **openclaw cron** | Single-turn: read inbox headers, classify, summarise. Uses tool model (:11435). |
+| `calendar-summary` | **openclaw cron** | Single-turn: query Radicale, summarise events. Uses tool model (:11435). |
 | `Container vuln scan` | **openclaw cron** | Agent reads `~/.yabby/tool-results/grype/` (written by launchd), summarises for operator. No exec. |
 | `com.yabby.check-image-updates` | **launchd** | `docker manifest inspect` against upstream registries. Writes to `~/.yabby/tool-results/image-updates/`. Telegrams on updates found. |
 | `Image update check` | **openclaw cron** | Agent reads image-updates + grype results, cross-references to recommend which updates resolve known CVEs. |
@@ -288,7 +309,7 @@ openclaw cron.
 - **Branch workflow, PR discipline, testing expectations**: `CONTRIBUTING.md`
 - **Security model, CVE history, threat model**: `SECURITY.md`
 - **Upstream attribution, license compatibility**: `THANKS.md`
-- **mlx-vlm performance baselines + memory math**: `docs/performance.md`
+- **mlx-lm performance baselines + memory math**: `docs/performance.md`
 - **mlx migration story + skill-bench raw data**: `tests/skill-bench/RECOMMENDATION-2026-04-10.md`
 - **Non-interactive install seed schema**: `docs/seed-file.md`
 - **Dress-rehearsal rebuild runbook**: `docs/dress-rehearsal.md`

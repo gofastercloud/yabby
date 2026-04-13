@@ -62,10 +62,14 @@ export RESTIC_REPOSITORY
 
 MLX_HOST="${MLX_HOST:-$(config_get MLX_HOST)}"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
-MLX_PORT="${MLX_PORT:-$(config_get MLX_PORT)}"
-MLX_PORT="${MLX_PORT:-11435}"
-MLX_MODEL_ID="${MLX_MODEL_ID:-$(config_get MLX_MODEL_ID)}"
-MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
+MLX_TOOL_PORT="${MLX_TOOL_PORT:-$(config_get MLX_TOOL_PORT)}"
+MLX_TOOL_PORT="${MLX_TOOL_PORT:-11435}"
+MLX_REASON_PORT="${MLX_REASON_PORT:-$(config_get MLX_REASON_PORT)}"
+MLX_REASON_PORT="${MLX_REASON_PORT:-11436}"
+MLX_TOOL_MODEL="${MLX_TOOL_MODEL:-$(config_get MLX_TOOL_MODEL)}"
+MLX_TOOL_MODEL="${MLX_TOOL_MODEL:-mlx-community/Qwen3-8B-4bit}"
+MLX_REASON_MODEL="${MLX_REASON_MODEL:-$(config_get MLX_REASON_MODEL)}"
+MLX_REASON_MODEL="${MLX_REASON_MODEL:-mlx-community/Qwen3.5-9B-4bit}"
 
 # Optional config overrides — all have safe defaults if not set.
 TAILSCALE_EXIT_NODE="$(config_get TAILSCALE_EXIT_NODE)"
@@ -78,26 +82,45 @@ BLOCKY_DNS_HOST="$(config_get BLOCKY_DNS_HOST)"
 
 printf "\n${BOLD}=== yabby Health Check — $(date '+%Y-%m-%d %H:%M:%S %Z') ===${RESET}\n"
 
-# ── 1. mlx-vlm.server ─────────────────────────────────────────────────────────
-section "mlx-vlm.server"
-if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" &>/dev/null; then
-  pass "OpenAI-compatible API responding at ${MLX_HOST}:${MLX_PORT}"
+# ── 1. mlx-lm.server (dual model) ─────────────────────────────────────────────
+section "mlx-lm.server (tool model)"
+if curl -sf "http://${MLX_HOST}:${MLX_TOOL_PORT}/v1/models" &>/dev/null; then
+  pass "Tool model API responding at ${MLX_HOST}:${MLX_TOOL_PORT}"
 else
-  fail "mlx-vlm.server not responding at ${MLX_HOST}:${MLX_PORT}"
+  fail "mlx-lm.server (tool) not responding at ${MLX_HOST}:${MLX_TOOL_PORT}"
 fi
 
-if curl -sf "http://${MLX_HOST}:${MLX_PORT}/v1/models" 2>/dev/null \
-    | uv run python -c "
-import sys, json
+if curl -sf "http://${MLX_HOST}:${MLX_TOOL_PORT}/v1/models" 2>/dev/null \
+    | MLX_TOOL_MODEL="$MLX_TOOL_MODEL" uv run python -c "
+import sys, json, os
 d = json.load(sys.stdin)
-import os
-wanted = os.environ.get('MLX_MODEL_ID', '')
+wanted = os.environ.get('MLX_TOOL_MODEL', '')
 ids = [m.get('id','') for m in d.get('data', [])]
 exit(0 if any(wanted in i for i in ids) else 1)
 " 2>/dev/null; then
-  pass "${MLX_MODEL_ID} loaded"
+  pass "${MLX_TOOL_MODEL} loaded"
 else
-  fail "${MLX_MODEL_ID} not in /v1/models (restart mlx-vlm.server with --model ${MLX_MODEL_ID})"
+  fail "${MLX_TOOL_MODEL} not in /v1/models (restart mlx-lm.server with --model ${MLX_TOOL_MODEL})"
+fi
+
+section "mlx-lm.server (reasoning model)"
+if curl -sf "http://${MLX_HOST}:${MLX_REASON_PORT}/v1/models" &>/dev/null; then
+  pass "Reasoning model API responding at ${MLX_HOST}:${MLX_REASON_PORT}"
+else
+  fail "mlx-lm.server (reasoning) not responding at ${MLX_HOST}:${MLX_REASON_PORT}"
+fi
+
+if curl -sf "http://${MLX_HOST}:${MLX_REASON_PORT}/v1/models" 2>/dev/null \
+    | MLX_REASON_MODEL="$MLX_REASON_MODEL" uv run python -c "
+import sys, json, os
+d = json.load(sys.stdin)
+wanted = os.environ.get('MLX_REASON_MODEL', '')
+ids = [m.get('id','') for m in d.get('data', [])]
+exit(0 if any(wanted in i for i in ids) else 1)
+" 2>/dev/null; then
+  pass "${MLX_REASON_MODEL} loaded"
+else
+  fail "${MLX_REASON_MODEL} not in /v1/models (restart mlx-lm.server with --model ${MLX_REASON_MODEL})"
 fi
 
 # ── 2. OrbStack / Docker ──────────────────────────────────────────────────────

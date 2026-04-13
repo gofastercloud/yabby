@@ -18,6 +18,56 @@ where `0.MINOR.PATCH` bumps indicate:
 
 _No changes yet._
 
+## [0.8.0] — 2026-04-13 — dual-model architecture + mlx-vlm → mlx-lm migration
+
+### Changed
+
+- **Dual-model inference architecture.** Two `mlx_lm.server` instances
+  run simultaneously:
+  - Port 11435: **Qwen3-8B** (`mlx-community/Qwen3-8B-4bit`, 4.3 GB)
+    — tool calling (86% accuracy), agent cron turns
+  - Port 11436: **Qwen3.5-9B** (`mlx-community/Qwen3.5-9B-4bit`, 5.6 GB)
+    — long-form generation (blog, digest, wiki, research)
+  - Both loaded simultaneously (~10 GB total), leaving ~10 GB for KV
+    caches on 24 GB M4 Pro.
+
+- **Inference backend: mlx_vlm.server → mlx_lm.server.** mlx-lm has
+  broader model support (GLM, Qwen3, Nemotron), 12 built-in tool call
+  parsers, native LRU prompt caching, and concurrent decode/prefill
+  batching. KV cache quantization (`--kv-bits`) added via a ~30-line
+  local patch exposing the library's existing `generate_step` parameter.
+
+- **All 3 mlx_vlm patches dropped.** The Gemma4 parser fix, streaming
+  tool_call suppression, and prompt cache TurboQuant patches are no
+  longer needed. Replaced with 1 clean mlx_lm patch (upstream PR pending).
+
+- **`install.sh`**: `uv tool install mlx-vlm --with torchvision` →
+  `uv tool install mlx-lm`. Torchvision dependency dropped entirely.
+
+- **Launchd plists**: `com.yabby.mlx-vlm` → `com.yabby.mlx-tool` +
+  `com.yabby.mlx-reason`. `com.yabby.mlx-vlm-restart` →
+  `com.yabby.mlx-restart` (restarts both).
+
+- **Host scripts** (`post-daily-blog.sh`, `wiki-compile.sh`,
+  `ghost-setup.sh`) now use port 11436 (reasoning model).
+
+- **Tool count reduced: 7 → 5.** `write` and `edit` tools removed
+  (overlap with `exec`). Fewer tools = fewer wrong choices for the model.
+
+- **SOUL.md**: updated identity, added few-shot tool-calling examples,
+  generation parameters documented.
+
+- **openclaw.json**: model config updated for Qwen3-8B tool model,
+  generation parameters (temperature 0.1, repetition_penalty 1.1).
+
+### Why this matters
+
+Qwen3.5-9B scored 60% on tool calling with documented upstream bugs
+(empty responses, repetitive loops, MLX quantization degradation).
+The dual-model split gives 86% tool accuracy (via Qwen3-8B) while
+preserving generation quality (via Qwen3.5-9B) — each model does what
+it's best at.
+
 ## [0.7.10] — 2026-04-13 — single-turn vs multi-step scheduling split
 
 ### Changed

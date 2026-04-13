@@ -52,7 +52,8 @@ plus a schema version.
     "OWNER_EMAIL": "you@example.com",
     "ASSISTANT_EMAIL": "assistant@example.com",
     "AGENT_NAME": "assistant",
-    "MLX_MODEL_ID": "mlx-community/Qwen3.5-9B-4bit",
+    "MLX_TOOL_MODEL_ID": "mlx-community/Qwen3-8B-4bit",
+    "MLX_REASON_MODEL_ID": "mlx-community/Qwen3.5-9B-4bit",
     "BACKUP_DEST": "/Volumes/YOUR_EXTERNAL_SSD/backups/yabby"
   },
   "external_required": {
@@ -95,7 +96,8 @@ Currently `1`. The wizard rejects versions it doesn't recognise.
 | `OWNER_EMAIL`     | yes      | Where the assistant sends you summaries.                                                 |
 | `ASSISTANT_EMAIL` | yes      | The bot's own `From:` address. Must be on `DOMAIN` if you want Resend to deliver it.     |
 | `AGENT_NAME`      | yes      | Persona name used in Telegram / email / blog. Unicode allowed.                           |
-| `MLX_MODEL_ID`    | no       | Hugging Face repo id for mlx-vlm. Defaults to `mlx-community/Qwen3.5-9B-4bit`.   |
+| `MLX_TOOL_MODEL_ID`   | no       | HF repo id for the tool model (port 11435). Defaults to `mlx-community/Qwen3-8B-4bit`.   |
+| `MLX_REASON_MODEL_ID` | no       | HF repo id for the reasoning model (port 11436). Defaults to `mlx-community/Qwen3.5-9B-4bit`.   |
 | `BACKUP_DEST`     | no       | Absolute path on the Mini for the restic repo. `null` → step_backup no-ops gracefully.  |
 
 ### `external_required` — secrets the wizard cannot mint
@@ -147,9 +149,9 @@ setup step entirely.
 - `GHOST_BLOG_MODE` — controls the `step_blog_setup` 3-way picker in
   non-interactive mode. Values:
   - `"auto"` — generate the title + tagline + welcome post body via
-    the local LLM (mlx-vlm). Requires the model to be running by the
-    time `step_blog_setup` runs, which it will be on a fresh install
-    (mlx-vlm starts in step 14, blog setup is step 20).
+    the local LLM (reasoning model on port 11436). Requires the model
+    to be running by the time `step_blog_setup` runs, which it will be
+    on a fresh install (mlx-lm starts in step 14, blog setup is step 20).
   - `"manual"` — use the literal `GHOST_BLOG_TITLE` and
     `GHOST_BLOG_DESCRIPTION` you supplied above.
   - `"default"` — title is the agent name, tagline is empty.

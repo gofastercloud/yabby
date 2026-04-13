@@ -2,9 +2,9 @@
 # scripts/wiki-compile.sh — Weekly LLM knowledge base compilation.
 #
 # Implements Karpathy's "LLM Knowledge Base" pattern for infosec:
-#   feed-cache/ (raw) → mlx-vlm.server (librarian) → ~/.yabby/wiki/*.md
+#   feed-cache/ (raw) → mlx-lm.server (librarian) → ~/.yabby/wiki/*.md
 #
-# Architecture note: this script calls mlx-vlm DIRECTLY via its OpenAI-compat
+# Architecture note: this script calls mlx-lm DIRECTLY via its OpenAI-compat
 # /v1/chat/completions endpoint (not via the OpenClaw gateway).
 # Reason: wiki writing happens in a scheduled context where:
 #   a) The OpenClaw non-main session sandbox has readOnly:true (can't write files)
@@ -79,13 +79,13 @@ fi
 
 MLX_MODEL_ID="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
-MLX_PORT="${MLX_PORT:-11435}"
+MLX_PORT="${MLX_REASON_PORT:-${MLX_PORT:-11436}}"
 MLX_BASE="http://${MLX_HOST}:${MLX_PORT}"
 
 if ! curl -sf --max-time 5 "${MLX_BASE}/v1/models" &>/dev/null; then
-  die "mlx-vlm not running at ${MLX_BASE} — aborting"
+  die "mlx-lm not running at ${MLX_BASE} — aborting"
 fi
-ok "mlx-vlm available at ${MLX_BASE}"
+ok "mlx-lm available at ${MLX_BASE}"
 
 # Determine if this is a lint week (first Sunday of month = day 1-7)
 TODAY_DAY="$(date +%d)"
@@ -234,7 +234,7 @@ if [[ "$NEW_ARTICLE_COUNT" -eq 0 ]]; then
   fi
 fi
 
-# ── Build the librarian prompt for mlx-vlm ────────────────────────────────────
+# ── Build the librarian prompt for mlx-lm ────────────────────────────────────
 PROMPT_FILE="$(mktemp /tmp/wiki-prompt.XXXXXX.txt)"
 TODAY_ISO="$(date +%Y-%m-%d)"
 
@@ -293,14 +293,14 @@ PROMPT
 info "Prompt built ($(wc -c < "$PROMPT_FILE") bytes)"
 
 # Injection screening is handled by the Prompt Shield container — see
-# docs/prompt-shield-architecture.md. The mlx-vlm call below lands at the
+# docs/prompt-shield-architecture.md. The mlx-lm call below lands at the
 # Shield transparently via the docker-compose extra_hosts hijack.
 
-# ── Call mlx-vlm directly ─────────────────────────────────────────────────────
-info "Calling mlx-vlm (${MLX_MODEL_ID}) for wiki compilation..."
+# ── Call mlx-lm directly ─────────────────────────────────────────────────────
+info "Calling mlx-lm (${MLX_MODEL_ID}) for wiki compilation..."
 RESPONSE_FILE="$(mktemp /tmp/wiki-response.XXXXXX.txt)"
 
-# mlx-vlm exposes an OpenAI-compat /v1/chat/completions endpoint. We build
+# mlx-lm exposes an OpenAI-compat /v1/chat/completions endpoint. We build
 # the request body with jq so the prompt (which contains $-expansions,
 # backticks, braces, and arbitrary article titles) can never be interpreted
 # by the shell or split arguments.
@@ -333,7 +333,7 @@ HTTP_CODE="$(curl -sf --max-time 600 \
   --data-binary "@${REQ_BODY_FILE}" || echo "000")"
 
 if [[ "$HTTP_CODE" != "200" ]]; then
-  warn "mlx-vlm returned HTTP ${HTTP_CODE} — check if model is loaded"
+  warn "mlx-lm returned HTTP ${HTTP_CODE} — check if model is loaded"
   cat "$RESPONSE_FILE" >&2 || true
   exit 1
 fi
@@ -343,12 +343,12 @@ fi
 RESPONSE_TEXT="$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE" 2>/dev/null || true)"
 
 if [[ -z "$RESPONSE_TEXT" ]]; then
-  die "Empty response from mlx-vlm"
+  die "Empty response from mlx-lm"
 fi
 
 RESPONSE_TOKENS="$(jq -r '.usage.completion_tokens // "?"' "$RESPONSE_FILE" 2>/dev/null || echo "?")"
 
-ok "mlx-vlm response received (${RESPONSE_TOKENS} tokens)"
+ok "mlx-lm response received (${RESPONSE_TOKENS} tokens)"
 
 # ── Parse response and write wiki pages ───────────────────────────────────────
 info "Writing wiki pages..."
@@ -365,7 +365,7 @@ response_file = sys.argv[1]
 wiki_dir  = sys.argv[2]
 today_iso = sys.argv[3]
 
-# Extract the response from the mlx-vlm OpenAI-compat JSON envelope:
+# Extract the response from the mlx-lm OpenAI-compat JSON envelope:
 #   {"choices":[{"message":{"content":"..."}}], ...}
 response = ""
 try:
@@ -375,7 +375,7 @@ try:
     if choices:
         response = (choices[0].get("message") or {}).get("content", "") or ""
 except Exception as e:
-    print(f"WARN: could not parse mlx-vlm response: {e}", file=sys.stderr)
+    print(f"WARN: could not parse mlx-lm response: {e}", file=sys.stderr)
 
 # Parse <<<WIKI_PAGE: path>>> ... <<<END_PAGE>>> blocks
 page_re = re.compile(
@@ -584,7 +584,7 @@ ${LINT_TEXT}
 LINTEOF
       ok "Lint report written: ${LINT_REPORT_FILE}"
     else
-      warn "Lint mlx-vlm call failed (HTTP ${HTTP_LINT}) — skipping"
+      warn "Lint mlx-lm call failed (HTTP ${HTTP_LINT}) — skipping"
     fi
   fi
 fi

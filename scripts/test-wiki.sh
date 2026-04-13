@@ -5,15 +5,15 @@
 # runs wiki-compile.sh, then verifies the output files are valid.
 # Cleans up after itself (uses a temp wiki dir, not ~/.yabby/wiki/).
 #
-# Prerequisites: mlx-vlm.server running on 127.0.0.1:11435 with the
-# Qwen3.5 9B model (or whatever MLX_MODEL_ID points at) loaded.
-# wiki-compile.sh calls mlx-vlm directly via its OpenAI-compatible
+# Prerequisites: mlx-lm.server running on 127.0.0.1:11436 with the
+# reasoning model (or whatever MLX_MODEL_ID points at) loaded.
+# wiki-compile.sh calls mlx-lm directly via its OpenAI-compatible
 # /v1/chat/completions endpoint — see scripts/wiki-compile.sh and
 # docs/prompt-shield-architecture.md for the rationale.
 #
 # Usage:
 #   bash scripts/test-wiki.sh
-#   MLX_PORT=11435 bash scripts/test-wiki.sh
+#   MLX_REASON_PORT=11436 bash scripts/test-wiki.sh
 #   KEEP_OUTPUT=1 bash scripts/test-wiki.sh   # don't clean up for inspection
 set -euo pipefail
 
@@ -29,7 +29,7 @@ section() { printf "\n${BOLD}%s${RESET}\n" "$*"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 YABBY_DIR="$(dirname "$SCRIPT_DIR")"
 MLX_HOST="${MLX_HOST:-127.0.0.1}"
-MLX_PORT="${MLX_PORT:-11435}"
+MLX_PORT="${MLX_REASON_PORT:-${MLX_PORT:-11436}}"
 MLX_BASE="http://${MLX_HOST}:${MLX_PORT}"
 KEEP_OUTPUT="${KEEP_OUTPUT:-0}"
 
@@ -56,23 +56,23 @@ printf "  Test dir: %s\n" "$TEST_DIR"
 section "Prerequisites"
 
 if ! curl -sf --max-time 5 "${MLX_BASE}/v1/models" &>/dev/null; then
-  printf "${RED}mlx-vlm.server not responding at ${MLX_BASE} — start it first.${RESET}\n"
-  printf "${RED}Try: launchctl kickstart -k gui/\$(id -u)/com.yabby.mlx-vlm${RESET}\n"
+  printf "${RED}mlx-lm.server not responding at ${MLX_BASE} — start it first.${RESET}\n"
+  printf "${RED}Try: launchctl kickstart -k gui/\$(id -u)/com.yabby.mlx-reason${RESET}\n"
   exit 1
 fi
-pass "mlx-vlm.server responding"
+pass "mlx-lm.server responding"
 
 if ! curl -sf "${MLX_BASE}/v1/models" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 ids=[m.get('id','') for m in d.get('data',[])]
-# mlx-vlm only loads one model at a time; just verify the list is non-empty.
+# mlx-lm only loads one model at a time; just verify the list is non-empty.
 exit(0 if ids else 1)
 " 2>/dev/null; then
-  printf "${RED}mlx-vlm has no model loaded — check the server's --model flag${RESET}\n"
+  printf "${RED}mlx-lm has no model loaded — check the server's --model flag${RESET}\n"
   exit 1
 fi
-pass "mlx-vlm model loaded"
+pass "mlx-lm model loaded"
 
 # ── Create synthetic feed cache ───────────────────────────────────────────────
 section "Synthetic Feed Cache"
@@ -151,7 +151,7 @@ pass "Synthetic feed cache created (7 articles)"
 # writes to our temp dir instead of ~/.yabby/
 section "Running wiki-compile.sh"
 
-info "This will call mlx-vlm with the loaded 9B model — expect 30-120s..."
+info "This will call mlx-lm with the reasoning model — expect 30-120s..."
 
 # Override paths via env vars that wiki-compile.sh reads
 WIKI_DIR="$TEST_WIKI_DIR" \

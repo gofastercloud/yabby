@@ -101,36 +101,46 @@ write_plist() {
 # post-install:
 #   sudo sysctl iogpu.wired_limit_mb=VALUE
 #   sudo sed -i '' 's/^iogpu.wired_limit_mb=.*/iogpu.wired_limit_mb=VALUE/' /etc/sysctl.conf
-MLX_MODEL_ID_DEFAULT="${MLX_MODEL_ID:-mlx-community/Qwen3.5-9B-4bit}"
-write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+# Dual-model architecture (v0.8.0): two mlx_lm.server instances.
+#   Port 11435: tool model (Qwen3-8B, 4.3 GB) — agent cron, tool calling
+#   Port 11436: reasoning model (Qwen3.5-9B, 5.6 GB) — blog, digest, wiki
+# Both loaded simultaneously (~10 GB total), leaving ~10 GB for KV caches.
+MLX_TOOL_MODEL="${MLX_TOOL_MODEL:-mlx-community/Qwen3-8B-4bit}"
+MLX_REASON_MODEL="${MLX_REASON_MODEL:-mlx-community/Qwen3.5-9B-4bit}"
+
+# Common server flags for both instances
+MLX_LM_COMMON_ARGS="--kv-bits 3 --kv-group-size 64 --prefill-step-size 2048 --prompt-cache-size 2"
+
+write_plist "com.yabby.mlx-tool" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.yabby.mlx-vlm</string>
+    <string>com.yabby.mlx-tool</string>
 
     <key>ProgramArguments</key>
     <array>
-        <string>${HOME}/.local/bin/mlx_vlm.server</string>
+        <string>${HOME}/.local/bin/mlx_lm.server</string>
         <string>--model</string>
-        <string>${MLX_MODEL_ID_DEFAULT}</string>
+        <string>${MLX_TOOL_MODEL}</string>
         <string>--host</string>
         <string>127.0.0.1</string>
         <string>--port</string>
         <string>11435</string>
         <string>--kv-bits</string>
         <string>3</string>
-        <string>--kv-quant-scheme</string>
-        <string>turboquant</string>
+        <string>--kv-group-size</string>
+        <string>64</string>
         <string>--prefill-step-size</string>
         <string>2048</string>
-        <!-- prefill-step-size 2048 chunks the Metal command buffer so
-             the full 28k-token system prompt (workspace files + tool
-             definitions) can prefill without OOMing the GPU. The previous
-             experiment with 4096 (807ebf5 M3) was too large; 2048 keeps
-             peak Metal memory within the wired limit on M4 Pro 24 GB.
-             Validated during v0.7.4 dress rehearsal: 28,351 tokens
-             prefilled in 57s without OOM. See docs/performance.md. -->
+        <string>--prompt-cache-size</string>
+        <string>2</string>
+        <string>--chat-template-args</string>
+        <string>{\"enable_thinking\": false}</string>
+        <string>--temp</string>
+        <string>0.1</string>
+        <string>--max-tokens</string>
+        <string>512</string>
     </array>
 
     <!-- Start immediately when loaded -->
@@ -181,23 +191,94 @@ write_plist "com.yabby.mlx-vlm" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </dict>
 </plist>"
 
-# ── 0b. com.yabby.mlx-vlm-restart ─────────────────────────────────────
-# Daily kickstart of the mlx-vlm service at 04:00 to mitigate any cumulative
-# memory drift / Metal heap fragmentation. Cheap insurance — a full reload
-# takes ~8 s and we have no active agents at 04:00 local. Points at the user
-# domain via gui/\$UID/... — launchctl's manage-target syntax.
-write_plist "com.yabby.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+# ── 0b. com.yabby.mlx-reason (reasoning model, port 11436) ───────────
+write_plist "com.yabby.mlx-reason" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
 <dict>
     <key>Label</key>
-    <string>com.yabby.mlx-vlm-restart</string>
+    <string>com.yabby.mlx-reason</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>${HOME}/.local/bin/mlx_lm.server</string>
+        <string>--model</string>
+        <string>${MLX_REASON_MODEL}</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>11436</string>
+        <string>--kv-bits</string>
+        <string>3</string>
+        <string>--kv-group-size</string>
+        <string>64</string>
+        <string>--prefill-step-size</string>
+        <string>2048</string>
+        <string>--prompt-cache-size</string>
+        <string>1</string>
+        <string>--chat-template-args</string>
+        <string>{\"enable_thinking\": false}</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${LAUNCHD_PATH}</string>
+        <key>HOME</key>
+        <string>${HOME}</string>
+        <key>HF_HOME</key>
+        <string>${HOME}/.cache/huggingface</string>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>${HOME}</string>
+
+    <key>StandardOutPath</key>
+    <string>${LOG_DIR}/mlx-reason.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>${LOG_DIR}/mlx-reason.err.log</string>
+</dict>
+</plist>"
+
+# ── 0c. com.yabby.mlx-restart ────────────────────────────────────────
+# Daily kickstart of both mlx services at 03:00 to mitigate cumulative
+# memory drift / Metal heap fragmentation.
+write_plist "com.yabby.mlx-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>Label</key>
+    <string>com.yabby.mlx-restart</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>${BREW_PREFIX}/bin/bash</string>
         <string>-c</string>
-        <string>echo \"[mlx-vlm-restart] kickstarting at \$(date)\" &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.yabby.mlx-vlm\"</string>
+        <string>echo \"[mlx-restart] kickstarting at \$(date)\" &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.yabby.mlx-tool\" &amp;&amp; sleep 5 &amp;&amp; /bin/launchctl kickstart -k \"gui/\$(id -u)/com.yabby.mlx-reason\"</string>
     </array>
 
     <key>RunAtLoad</key>
@@ -209,15 +290,15 @@ write_plist "com.yabby.mlx-vlm-restart" "<?xml version=\"1.0\" encoding=\"UTF-8\
     <key>StartCalendarInterval</key>
     <dict>
         <key>Hour</key>
-        <integer>4</integer>
+        <integer>3</integer>
         <key>Minute</key>
         <integer>0</integer>
     </dict>
 
     <key>StandardOutPath</key>
-    <string>${LOG_DIR}/mlx-vlm-restart.log</string>
+    <string>${LOG_DIR}/mlx-restart.log</string>
     <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/mlx-vlm-restart.log</string>
+    <string>${LOG_DIR}/mlx-restart.log</string>
 
     <key>EnvironmentVariables</key>
     <dict>

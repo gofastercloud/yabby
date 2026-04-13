@@ -9,10 +9,12 @@
 [![Shell: bash 5+](https://img.shields.io/badge/shell-bash%205+-green.svg)](#requirements)
 
 yabby turns an Apple Silicon Mac into a hardened, fully local AI agent
-stack. LLM inference runs natively on-device
-([mlx-vlm](https://github.com/Blaizzy/mlx-vlm) + a 9B-parameter model
-with TurboQuant 3-bit KV compression — ~76 tokens/sec decode on an
-M4 Pro). Email, calendar, search, DNS, backups, and remote access all
+stack. LLM inference runs natively on-device via two dedicated
+[mlx-lm](https://github.com/ml-explore/mlx-lm) server instances — an
+8B tool model (Qwen3-8B, 86% tool-call accuracy) and a 9B reasoning
+model (Qwen3.5-9B, long-form generation) — both with 3-bit KV cache
+quantization, ~10 GB total weights, running simultaneously on a 24 GB
+M4 Pro. Email, calendar, search, DNS, backups, and remote access all
 run on your hardware. No cloud LLM providers. No hardcoded domain, IP,
 or identity anywhere. A guided wizard asks for everything.
 
@@ -39,7 +41,7 @@ and the hardware you already own.
 
 You have an Apple Silicon Mac gathering dust — or one you can buy used
 for about the price of two years of a chat-product subscription — and
-it can run a 9B-parameter MoE model at roughly
+it can run a dual-model stack (8B tool + 9B reasoning) at roughly
 the same speed as the hosted alternatives. The model, the inference
 runtime, the container stack, the DNS layer, the backup tool, and the
 mesh VPN are all already open source. The missing piece is the
@@ -57,14 +59,14 @@ throttle, deprecate, or turn off.
 | Component | What it does |
 |-----------|-------------|
 | **OpenClaw** (local agent) | AI assistant accessible via Telegram; reads email, checks calendar, searches the web, runs scheduled jobs, posts to your blog |
-| **mlx-vlm + Qwen3.5 9B** | Native Apple Silicon inference. TurboQuant 3-bit KV cache, 5.6 GB weights = generous KV headroom for 65k+ context. No API keys, no cloud, ~76 tok/s decode warm |
+| **mlx-lm (dual model)** | Two native Apple Silicon inference servers: Qwen3-8B (4.3 GB, port 11435) for tool calling, Qwen3.5-9B (5.6 GB, port 11436) for long-form generation. ~10 GB total weights, 3-bit KV cache quantization, ~10 GB left for KV caches. No API keys, no cloud |
 | **Resend** (email API) | Outbound + inbound mail via HTTPS. No local MTA, no port 25 exposed, no Spamhaus PBL nightmare |
 | **Radicale** (CalDAV) | Local CalDAV server; plain `.ics` files on disk that restic can trivially back up |
 | **Blocky** (DNS firewall) | Threat/ad/crypto denylists, strict per-container egress allowlist |
 | **SearXNG** (private search) | Self-hosted metasearch (DuckDuckGo + Brave + Startpage + Mojeek; Google/Bing off by default) |
 | **Tailscale** | Reach the agent from anywhere; optional exit node through your home network |
 | **restic** | Hourly encrypted backups to an external drive |
-| **Prompt Shield** | Distroless container running a ProtectAI DeBERTa-v3 classifier in front of mlx-vlm; transparent intercept enforced by the egress firewall so the gateway physically cannot bypass it (see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
+| **Prompt Shield** | Distroless container running a ProtectAI DeBERTa-v3 classifier in front of mlx-lm; transparent intercept enforced by the egress firewall so the gateway physically cannot bypass it (see [`docs/prompt-shield-architecture.md`](docs/prompt-shield-architecture.md)) |
 | **Specialist nodes** *(optional)* | Satellite agents on Raspberry Pi 5/4 that delegate work back to the primary over Tailscale |
 
 Everything runs inside a locked-down Docker Compose stack:
@@ -80,7 +82,7 @@ re-verified on every `scripts/update.sh`.
 
 ### Hardware
 
-- **Apple Silicon Mac** (M2 Pro or later recommended, **24 GB+ unified memory** — the 16 GB tier can't hold the KV cache at our prompt sizes even with the smaller Qwen3.5 9B weights)
+- **Apple Silicon Mac** (M2 Pro or later recommended, **24 GB+ unified memory** — both models loaded simultaneously consume ~10 GB of weights; the 16 GB tier can't hold both models plus KV caches at our prompt sizes)
 - **macOS 14 (Sonoma) or later**
 - **FileVault enabled** (the installer hard-requires it — all secrets at rest rely on it)
 - **External drive** for backups (optional but strongly recommended)
@@ -162,15 +164,15 @@ curl -fsSL https://getyabby.com/install.sh | bash
 This clones the repo, installs dependencies, deposits an SSH key on the
 Mini, and launches the interactive wizard. The wizard runs locally on
 your MacBook but executes all the heavy lifting remotely over SSH.
-Total wizard time: ~15 minutes plus the model download (~5.6 GB from
-Hugging Face).
+Total wizard time: ~15 minutes plus the model downloads (~10 GB total
+from Hugging Face — 4.3 GB tool model + 5.6 GB reasoning model).
 
 The wizard handles:
 
 - Domain + DNS (auto-configures via the Cloudflare API if you're on it)
 - Resend domain verification (DKIM/SPF/DMARC records)
 - Telegram bot registration + user allowlist
-- MLX model download + `mlx_vlm.server` launchd supervision
+- MLX model downloads (tool + reasoning) + `mlx_lm.server` launchd supervision
 - OpenClaw config generation
 - Docker stack deployment
 - Tailscale exit-node setup (optional)
@@ -188,8 +190,11 @@ the commands to check health or tail logs.
 
 ```text
 Host (macOS, Apple Silicon)
-├── mlx_vlm.server (native) ── LLM inference on 127.0.0.1:11435, Qwen3.5
-│                               9B via TurboQuant 3-bit KV cache.
+├── mlx_lm.server (tool)    ── Qwen3-8B on 127.0.0.1:11435, 3-bit KV cache.
+│                               Agent cron turns, tool calling (86% accuracy).
+│                               Supervised by launchd.
+├── mlx_lm.server (reason)  ── Qwen3.5-9B on 127.0.0.1:11436, 3-bit KV cache.
+│                               Blog, digest, wiki, research generation.
 │                               Supervised by launchd.
 ├── Tailscale ───────────────── WireGuard mesh VPN, optional exit node
 ├── restic ──────────────────── Hourly encrypted backups → external drive
@@ -280,9 +285,10 @@ without this, but direct connections are noticeably faster.
 Full details in [SECURITY.md](SECURITY.md), but the headlines:
 
 - **SHA256-pinned Docker images**, re-verified on every `scripts/update.sh`.
-- **mlx-vlm.server bound to `127.0.0.1` only** — never the Tailscale IP
-  unless specialist nodes are enabled. The gateway container reaches it
-  via `host.docker.internal:11435` through an egress-firewall allow rule.
+- **Both mlx-lm.server instances bound to `127.0.0.1` only** (ports
+  11435 and 11436) — never the Tailscale IP unless specialist nodes are
+  enabled. The gateway container reaches them via
+  `host.docker.internal:{11435,11436}` through egress-firewall allow rules.
 - **Every container `read_only`, `no-new-privileges`, `cap_drop: ALL`**,
   memory-limited.
 - **Blocky DNS firewall** with threat/crypto/ad denylists and a strict
@@ -307,7 +313,7 @@ Full details in [SECURITY.md](SECURITY.md), but the headlines:
 ## Common Commands
 
 ```bash
-scripts/start.sh           # Start mlx-vlm + the Docker stack
+scripts/start.sh           # Start mlx-lm servers + the Docker stack
 scripts/stop.sh            # Graceful shutdown
 scripts/health-check.sh    # Full health verification (all services)
 scripts/backup.sh          # Run a restic backup now
@@ -382,7 +388,7 @@ what's expected before opening a PR.
 ## Contributing
 
 PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow
-(feature branches → `development` → `main`, auto-released on merge).
+(feature branches → `main`, auto-released on merge).
 Short version:
 
 - Read [SECURITY.md](SECURITY.md) before touching networking,
@@ -409,7 +415,7 @@ Schneier, Troy Hunt, etc.) — edit them if that's not your thing.
 ## Thanks
 
 yabby stands on a mountain of open-source work by other people.
-See [THANKS.md](THANKS.md) for the full attribution — mlx-vlm, Radicale,
+See [THANKS.md](THANKS.md) for the full attribution — mlx-lm, Radicale,
 SearXNG, Blocky, Ghost, Tailscale, restic, uv, Cloudflare's tunnel,
 Dozzle, and dozens of smaller libraries that do most of the actual work.
 
@@ -420,14 +426,14 @@ wizard.
 
 ## Models and licensing
 
-The default model — Qwen3.5 9B from the Qwen team (Alibaba) — is
-released under Apache-2.0. Loading it does not require a click-through
-licence acceptance.
+Both default models — Qwen3-8B and Qwen3.5-9B from the Qwen team
+(Alibaba) — are released under Apache-2.0. Loading them does not
+require a click-through licence acceptance.
 
-[**`docs/MODELS.md`**](docs/MODELS.md) documents the licensing,
-hardware requirements, and step-by-step instructions for swapping in a
-different model. If you want to run a different model, read MODELS.md
-before running the wizard.
+[**`docs/MODELS.md`**](docs/MODELS.md) documents the dual-model
+architecture, licensing, hardware requirements, and swap instructions.
+If you want to run different models, read MODELS.md before running
+the wizard.
 
 ---
 

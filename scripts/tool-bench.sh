@@ -95,37 +95,6 @@ TOOLS_JSON='[
       }
     }
   },
-  {
-    "type": "function",
-    "function": {
-      "name": "write",
-      "description": "Write content to a file (creates or overwrites).",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "path": {"type": "string", "description": "Absolute path to the file"},
-          "content": {"type": "string", "description": "Content to write"}
-        },
-        "required": ["path", "content"]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "edit",
-      "description": "Edit a file by replacing a specific string with a new string.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "path": {"type": "string", "description": "Absolute path to the file"},
-          "old_string": {"type": "string", "description": "The string to find and replace"},
-          "new_string": {"type": "string", "description": "The replacement string"}
-        },
-        "required": ["path", "old_string", "new_string"]
-      }
-    }
-  }
 ]'
 
 # ── Test cases ───────────────────────────────────────────────────────────────
@@ -272,7 +241,7 @@ printf "${BOLD}${BLUE}║  yabby tool-bench — Tool calling adherence test  ║
 printf "${BOLD}${BLUE}╚══════════════════════════════════════════════════╝${RESET}\n"
 printf "  Model: %s\n" "$MODEL_ID"
 printf "  System prompt: %d chars\n" "${#SYSTEM_PROMPT}"
-printf "  Tools: 6 (web_search, web_fetch, exec, read, write, edit)\n\n"
+printf "  Tools: 4 (web_search, web_fetch, exec, read)\n\n"
 
 # ── Test suite ───────────────────────────────────────────────────────────────
 
@@ -293,13 +262,13 @@ run_test "read a file" \
   "Read the file at /etc/hostname" \
   "read" "path"
 
-run_test "write a file" \
+run_test "write via exec" \
   "Write 'hello world' to /tmp/test.txt" \
-  "write" "path"
+  "exec" "command"
 
-run_test "edit a file" \
+run_test "edit via exec" \
   "In /tmp/config.txt, replace 'old_value' with 'new_value'" \
-  "edit" "path"
+  "exec" "command"
 
 printf "\n${BOLD}2. Plain text responses (should NOT call tools)${RESET}\n"
 run_test "general knowledge" \
