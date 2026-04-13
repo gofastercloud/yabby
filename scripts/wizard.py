@@ -3566,8 +3566,11 @@ CRON_JOBS: list[dict[str, str]] = [
             "— if empty, say 'No new emails' and stop. "
             "If files exist, use exec to run: "
             "head -50 /home/node/.openclaw/inbox/new/* "
-            "— this shows headers of all emails. Classify each as "
-            "action-required, FYI, or noise based on subject/sender. "
+            "— read the headers. Classify each as "
+            "action-required, FYI, or noise. "
+            "Then use exec to run: "
+            "mv /home/node/.openclaw/inbox/new/* /home/node/.openclaw/inbox/cur/ "
+            "— this marks them as processed so they aren't re-read. "
             "Report: count by class, subjects of action-required items. "
             "Keep under 500 characters."
         ),
