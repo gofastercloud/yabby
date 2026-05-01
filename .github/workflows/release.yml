@@ -46,7 +46,7 @@ jobs:
     if: ${{ !startsWith(github.event.head_commit.message, '[skip-release]') }}
     steps:
       - name: Checkout (full history)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
